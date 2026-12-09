@@ -1426,8 +1426,7 @@ fn drain_decode_jobs<J, R>(
 
 /// Where the shared downscaled-thumbnail cache lives: the OS cache dir under
 /// this app's own identifier (cache data is regenerable, so it belongs where
-/// backups and migration skip it), not the `so.cap.desktop` app-data dir both
-/// apps share.
+/// backups and migration skip it), not the app-data dir.
 fn thumbnail_cache_dir() -> PathBuf {
     // Verification runs point CAP_GPUI_APP_DATA_DIR at a sandbox; a cache that
     // still wrote to the user's real one would leak state across runs.
@@ -1436,7 +1435,10 @@ fn thumbnail_cache_dir() -> PathBuf {
     }
     dirs::cache_dir().map_or_else(
         || crate::store::app_data_dir().join("thumbnail-cache"),
-        |base| base.join("so.cap.desktop.gpui").join("thumbnails"),
+        |base| {
+            base.join(format!("{}.gpui", crate::app_identity::APP_ID))
+                .join("thumbnails")
+        },
     )
 }
 

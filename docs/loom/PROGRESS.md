@@ -18,7 +18,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 - [ ] W4b: watch page /v/<id>: web session (30 days), player, transcript, timestamp comments, replies, edit/delete (scope 29 Nov)
 
 ## Phase 2 — desktop (apps/desktop-gpui)
-- [ ] W5: A2 one APP_ID constant (DT-01)
+- [x] W5: A2 one APP_ID constant (DT-01); `src/app_identity.rs` holds `APP_ID = "com.cosmoxyn.loom"` only (other constants land with W6/W7 to avoid dead code); 1877 tests pass
 - [ ] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03)
 - [ ] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04)
 - [ ] W8: C1, C2 sign-in against our server, cold start (DT-05)

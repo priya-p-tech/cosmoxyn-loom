@@ -3,6 +3,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod app_identity;
 mod app_sounds;
 mod app_windows;
 mod assets;
@@ -187,10 +188,10 @@ const DEFAULT_LOG_FILTER: &str =
 /// stdout, plus a rolling daily file the Feedback page can upload.
 ///
 /// Mirrors `src-tauri/src/main.rs`: `tracing_appender::rolling::daily` into
-/// `~/Library/Logs/so.cap.desktop` on macOS (the directory the Tauri app
-/// already writes into) under a **different** filename prefix, so the two apps
-/// never interleave lines into one file. Returns the non-blocking writer's
-/// guard, which has to outlive `main` or the last lines never reach the disk.
+/// [`diagnostics::logs_dir`] under a **different** filename prefix from the
+/// Tauri app's, so the two apps never interleave lines into one file. Returns
+/// the non-blocking writer's guard, which has to outlive `main` or the last
+/// lines never reach the disk.
 fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
 

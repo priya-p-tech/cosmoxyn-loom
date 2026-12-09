@@ -1,8 +1,7 @@
-//! Persisted state: this app's own, and the settings store it shares with
-//! 0.6.0 and earlier (the Tauri app, still downloadable and able to open the
-//! same data after a downgrade).
+//! Persisted state.
 //!
-//! Two files, both inside `so.cap.desktop`'s app-data dir:
+//! Two files, both inside this app's app-data dir
+//! ([`crate::app_identity::APP_ID`]):
 //!
 //! - `gpui-state.json` -- ours. The Tauri app kept the camera window's chrome
 //!   state in the webview's `localStorage` (`cameraWindowState`); there is no
@@ -12,9 +11,9 @@
 //! - `store` -- the tauri-plugin-store file 0.6.0 loads
 //!   (`Store.load("store")` in `apps/desktop/src/store.ts` at `cap-v0.6.2`),
 //!   holding `general_settings`, `recording_start_safety`, `auth`, `presets`
-//!   and the rest. Both apps read and write it, so every write here is a
-//!   read-modify-write on the raw JSON that touches exactly one key: see
-//!   [`set_store_setting`].
+//!   and the rest. Every write here is a read-modify-write on the raw JSON
+//!   that touches exactly one key, so keys this build does not know survive:
+//!   see [`set_store_setting`].
 
 use std::{
     collections::HashMap,
@@ -156,11 +155,7 @@ pub struct ExportPrefs {
     pub gif_quality: Option<String>,
 }
 
-/// `so.cap.desktop`'s app-data dir -- where both stores live.
-///
-/// The identifier every Cap release has used (`so.cap.desktop`), resolved
-/// the way each OS's app-data convention spells it, so recordings and
-/// settings from 0.6.0 and earlier are found where those builds left them.
+/// This app's app-data dir, named by [`crate::app_identity::APP_ID`].
 pub fn app_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("CAP_GPUI_APP_DATA_DIR")
         && !dir.trim().is_empty()
@@ -171,14 +166,15 @@ pub fn app_data_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join("Library/Application Support/so.cap.desktop")
+            .join("Library/Application Support")
+            .join(crate::app_identity::APP_ID)
     }
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("so.cap.desktop")
+            .join(crate::app_identity::APP_ID)
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -188,7 +184,7 @@ pub fn app_data_dir() -> PathBuf {
                 PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
                     .join(".local/share")
             });
-        base.join("so.cap.desktop")
+        base.join(crate::app_identity::APP_ID)
     }
 }
 
