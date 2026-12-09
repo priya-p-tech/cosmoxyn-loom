@@ -5,8 +5,11 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 
 ## Phase 0 — groundwork and spikes
 - [x] W0: PROGRESS.md
-- [ ] W1: spike S1 — build unmodified apps/desktop-gpui, run its tests (recording check needs a human: Screen Recording permission)
-- [ ] S3: YouTube upload test script (needs a human Google sign-in + channel)
+- [x] W1: spike S1 — unmodified apps/desktop-gpui builds with cargo +1.95.0; 1874 tests pass (see specs/spike-s1.md). Human still to do: record 10 s (Screen Recording permission)
+- [ ] S3: scripts/loom-spike-youtube-upload.mjs (needs a human Google sign-in + channel)
+- [ ] S2: self-signed build keeps Screen Recording permission (human, needs certificate)
+- [ ] S4: rendered MP4 plays on YouTube (human)
+- [ ] S5: Render wake time (human, after deploy)
 
 ## Phase 1 — server (loom-server/)
 - [ ] W2: scaffold, config, /healthz, Vitest, in-memory MongoDB (SV-01, SV-02)
@@ -19,6 +22,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 - [ ] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03)
 - [ ] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04)
 - [ ] W8: C1, C2 sign-in against our server, cold start (DT-05)
+- [ ] W9.0: desktop scaffold (Page variants, loom_mock.rs, loom i18n test, en.toml anchors)
 - [ ] W9: D1, D2, D3 YouTube OAuth, keychain, refresh, revoke, channel (DT-06..DT-09)
 - [ ] W10: D4 YouTube settings page
 - [ ] W11: D1, D5, D6 resumable upload in Share, retry, resume, record sent (DT-10..DT-17)
@@ -30,7 +34,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 
 ## Phase 3 — tests, CLI, release
 - [ ] W16: H1, H2 loom-release.yml, upstream workflows disabled, INSTALL.md
-- [ ] W17: T1 full test pass (DT-21)
+- [ ] W17: T1 full test pass (DT-21) + docs/loom/MANUAL-TESTS.md
 - [ ] W18: Playwright harness, SI + API suites
 - [ ] W19: B4 CLI upload rerouted, scripts/loom-e2e-desktop.mjs, LNK suite
 - [ ] W20: release standard (version, CHANGELOG, notes script, names, zips, SHA256SUMS, README)

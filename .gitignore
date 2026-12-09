@@ -69,7 +69,10 @@ scripts/releases-backfill-data.txt
 # SEO agent state (machine-local, contains sensitive ranking data)
 /seo/
 scripts/seo/
-/docs/
+/docs/*
+!/docs/loom/
+!/docs/assets/
+!/docs/CAP-README.md
 /.growth-agent/
 
 # OpenCode commands (local)
