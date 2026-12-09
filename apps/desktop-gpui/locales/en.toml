@@ -3289,6 +3289,29 @@ binary_missing = { text = "Bundled CLI binary not found at {path}", context = "{
 youtube = { text = "YouTube", max_px = 171, size = 13 }
 team_videos = { text = "Team videos", max_px = 171, size = 13 }
 # --- W9/W10: [loom.youtube] [loom.youtube.error] [loom.youtube.callback] ---
+[loom.youtube.error]
+not_configured = "This build has no YouTube sign-in configured."
+not_connected = "YouTube is not connected. Connect it in Settings → YouTube."
+reconnect = "YouTube access was removed. Reconnect YouTube."
+keychain_denied = "Allow Cosmoxyn Loom to use the keychain, then try again."
+keychain_unavailable = { text = "Cosmoxyn Loom could not use the keychain ({message}).", context = "The message is a short system error, for example: item busy." }
+state_mismatch = "That sign-in did not come from this app. Try again."
+access_denied = "Google sign-in was cancelled."
+timed_out = "Google sign-in took too long. Try again."
+no_channel = "This Google account has no YouTube channel yet."
+youtube_off = "YouTube is turned off for this account. Ask your admin."
+quota = "YouTube's daily upload limit is reached. Try again tomorrow."
+upload_limit = "YouTube's upload limit for this channel is reached."
+too_long = "Videos over 15 minutes need a verified YouTube channel."
+network = "No connection to YouTube. Waiting to retry…"
+generic = { text = "YouTube said: {message}", context = "The message is YouTube's own error text, in English." }
+local = { text = "Cosmoxyn Loom hit a problem: {message}", context = "The message is a short system error, for example: disk full." }
+
+[loom.youtube.callback]
+title = "YouTube connected"
+body = "You can close this tab and return to Cosmoxyn Loom."
+state_mismatch = "This sign-in link is not valid."
+
 # --- W11: [loom.share] [loom.share.phase] ---
 # --- W11b: [loom.recordings.status] [loom.recordings.action] ---
 # --- W14: [loom.team_videos] [loom.team_api.error] ---
