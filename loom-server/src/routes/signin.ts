@@ -16,6 +16,7 @@ import type { Clock } from "../clock.js";
 import type { Config } from "../config.js";
 import { collections, type UserDoc } from "../db.js";
 import { randomToken } from "../security/crypto.js";
+import { AUTH_PAGE_CSP } from "../security/headers.js";
 import {
 	createState,
 	STATE_MAX_AGE_SEC,
@@ -39,15 +40,18 @@ export interface SigninDeps {
 	google: GoogleClient;
 }
 
-export const AUTH_PAGE_CSP =
-	"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
-
 const PORT_RE = /^\d{1,5}$/;
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
 const NEXT_RE = /^\/v\/[A-Za-z0-9_-]{16}(\?t=\d{1,5})?$/;
 
 type Platform = "desktop" | "web";
+
+const CALLBACK_PATH = "/auth/google/callback";
+
+function bindingCookieName(nonce: string): string {
+	return `loom_oauth_${nonce}`;
+}
 
 function noStore(reply: FastifyReply): FastifyReply {
 	return reply
@@ -147,6 +151,13 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 			n: nonce,
 			iat: Math.floor(now.getTime() / 1000),
 		});
+		reply.setCookie(bindingCookieName(nonce), "1", {
+			httpOnly: true,
+			sameSite: "lax",
+			path: CALLBACK_PATH,
+			maxAge: STATE_MAX_AGE_SEC,
+			secure: config.cookieSecure,
+		});
 		return sendRedirect(reply, buildGoogleAuthUrl(config, { state, nonce }));
 	}
 
@@ -225,7 +236,7 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 		});
 	});
 
-	app.get("/auth/google/callback", async (request, reply) => {
+	app.get(CALLBACK_PATH, async (request, reply) => {
 		const expired = () =>
 			sendAuthPage(reply, 400, badLinkPage(EXPIRED_LINK_MESSAGE));
 		const refuse = (reason: string) =>
@@ -241,6 +252,17 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 			return expired();
 		}
 		const payload = verified.payload;
+		const binding = bindingCookieName(payload.n);
+		if (request.cookies[binding] !== "1") {
+			refuse("other_browser");
+			return expired();
+		}
+		reply.clearCookie(binding, {
+			httpOnly: true,
+			sameSite: "lax",
+			path: CALLBACK_PATH,
+			secure: config.cookieSecure,
+		});
 		const consumed = await c.oauthStates.findOneAndDelete({
 			_id: payload.n,
 			expiresAt: { $gt: now },

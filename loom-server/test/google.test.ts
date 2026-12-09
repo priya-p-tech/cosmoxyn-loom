@@ -202,6 +202,7 @@ describe("full sign-in against an HTTP fake Google (ALLOW_FAKE_GOOGLE URLs)", ()
 			const callback = await app.inject({
 				method: "GET",
 				url: `/auth/google/callback?${new URLSearchParams({ code: "c-9", state })}`,
+				headers: { cookie: `loom_oauth_${nonce}=1` },
 			});
 			expect(callback.statusCode).toBe(302);
 			expect(String(callback.headers.location)).toMatch(

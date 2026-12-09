@@ -1,0 +1,153 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
+import type { Db } from "mongodb";
+import { cookieName, cookieOptions } from "../auth/sessions.js";
+import { listComments } from "../comment-list.js";
+import type { Config } from "../config.js";
+import { collections } from "../db.js";
+import { ApiError } from "../errors.js";
+import { DURATION_MAX_SEC, WATCH_ID_RE } from "../schemas.js";
+import { WATCH_PAGE_CSP } from "../security/headers.js";
+import { toVideoDetailJson } from "../serialize.js";
+import {
+	homePage,
+	notFoundPage,
+	signInPage,
+	watchPage,
+} from "../views/watch-page.js";
+import { validNext } from "./signin.js";
+
+export interface WatchDeps {
+	db: Db;
+	config: Config;
+}
+
+const PUBLIC_DIR = fileURLToPath(new URL("../../public/", import.meta.url));
+const SCRIPT_RE = /^[a-z-]+\.js$/;
+const START_RE = /^\d{1,5}$/;
+const STATIC_CACHE = "public, max-age=300";
+
+function parseStartAt(raw: unknown): number | null {
+	if (typeof raw !== "string" || !START_RE.test(raw)) return null;
+	const value = Number(raw);
+	return value <= DURATION_MAX_SEC ? value : null;
+}
+
+function sendHtml(reply: FastifyReply, status: number, html: string) {
+	return reply.code(status).type("text/html; charset=utf-8").send(html);
+}
+
+async function sendStatic(reply: FastifyReply, relative: string, type: string) {
+	let content: Buffer;
+	try {
+		content = await readFile(`${PUBLIC_DIR}${relative}`);
+	} catch {
+		throw new ApiError(404, "not_found");
+	}
+	return reply
+		.code(200)
+		.header("cache-control", STATIC_CACHE)
+		.type(type)
+		.send(content);
+}
+
+export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
+	app,
+	{ db, config },
+) => {
+	const c = collections(db);
+	const expectedOrigin = new URL(config.publicBaseUrl).origin;
+
+	app.addContentTypeParser(
+		"application/x-www-form-urlencoded",
+		{ parseAs: "string", bodyLimit: 4096 },
+		(_request, _body, done) => done(null, {}),
+	);
+
+	app.get("/", async (request, reply) => {
+		const principal = request.principal;
+		if (principal.kind === "session") {
+			return sendHtml(reply, 200, homePage(principal.user.email));
+		}
+		return sendHtml(reply, 200, signInPage("/", config.workspaceDomain));
+	});
+
+	app.get<{ Params: { id: string }; Querystring: { t?: unknown } }>(
+		"/v/:id",
+		async (request, reply) => {
+			const { id } = request.params;
+			const startAt = parseStartAt(request.query.t);
+			const principal = request.principal;
+			if (principal.kind !== "session") {
+				const next = validNext(
+					startAt === null ? `/v/${id}` : `/v/${id}?t=${startAt}`,
+				);
+				return sendHtml(reply, 200, signInPage(next, config.workspaceDomain));
+			}
+			const video = WATCH_ID_RE.test(id)
+				? await c.videos.findOne({ watchId: id, deletedAt: null })
+				: null;
+			if (!video) return sendHtml(reply, 404, notFoundPage());
+			const { user } = principal;
+			const owner = await c.users.findOne({ _id: video.ownerId });
+			const html = watchPage({
+				video: toVideoDetailJson(video, {
+					publicBaseUrl: config.publicBaseUrl,
+					viewerId: user._id,
+					owner: owner ?? undefined,
+				}),
+				comments: await listComments(db, video, user._id),
+				me: { id: user._id.toHexString(), name: user.name, email: user.email },
+				startAt,
+			});
+			return reply
+				.header("content-security-policy", WATCH_PAGE_CSP)
+				.header("referrer-policy", "strict-origin-when-cross-origin")
+				.code(200)
+				.type("text/html; charset=utf-8")
+				.send(html);
+		},
+	);
+
+	app.post("/auth/web/signout", async (request, reply) => {
+		const principal = request.principal;
+		if (principal.kind === "session") {
+			if (request.headers.origin !== expectedOrigin) {
+				throw new ApiError(403, "forbidden");
+			}
+			await c.webSessions.deleteOne({ _id: principal.sessionId });
+		}
+		return reply
+			.clearCookie(cookieName(config), cookieOptions(config))
+			.header("cache-control", "no-store")
+			.header("referrer-policy", "no-referrer")
+			.code(303)
+			.header("location", "/")
+			.send();
+	});
+
+	app.get("/static/site.css", async (_request, reply) =>
+		sendStatic(reply, "site.css", "text/css; charset=utf-8"),
+	);
+
+	app.get<{ Params: { file: string } }>(
+		"/static/js/:file",
+		async (request, reply) => {
+			const { file } = request.params;
+			if (!SCRIPT_RE.test(file)) throw new ApiError(404, "not_found");
+			return sendStatic(reply, `js/${file}`, "text/javascript; charset=utf-8");
+		},
+	);
+
+	app.get("/robots.txt", async (_request, reply) =>
+		reply
+			.type("text/plain; charset=utf-8")
+			.header("cache-control", STATIC_CACHE)
+			.send("User-agent: *\nDisallow: /\n"),
+	);
+
+	app.get("/favicon.ico", async (_request, reply) =>
+		reply.code(204).header("cache-control", STATIC_CACHE).send(),
+	);
+};

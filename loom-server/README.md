@@ -21,10 +21,10 @@ npm run dev                 # http://localhost:8080, logs through pino-pretty
 | Command | What it runs |
 |---|---|
 | `npm test` | Vitest: unit and API tests through `fastify.inject`, against an in-memory MongoDB (`mongodb-memory-server`, downloads `mongod` 8.0.4 on first run), or against `MONGODB_TEST_URI` when it is set |
-| `npm run test:docker` | The same suite (and Playwright, once `playwright.config.ts` exists) against a real `mongo:8.0`. If `MONGODB_TEST_URI` is set it is used as is; otherwise the script starts `docker-compose.test.yml` on `127.0.0.1:27018` and removes it afterwards |
-| `npm run test:e2e` | Playwright against a real server process (from W4b) |
+| `npm run test:docker` | The same suite and Playwright against a real `mongo:8.0`. If `MONGODB_TEST_URI` is set it is used as is; otherwise the script starts `docker-compose.test.yml` on `127.0.0.1:27018` and removes it afterwards |
+| `npm run test:e2e` | Builds, then runs Playwright (Chromium) against a real server process on `127.0.0.1:18080`, a fake Google on `18081` and a fake YouTube player: `e2e/signin.spec.ts` (SI), `e2e/api.spec.ts` (API), `e2e/watch.spec.ts` (WP). Run `npx playwright install chromium` once. Takes about 3 minutes (SI-15 and API-15 wait for real) |
 | `npm run lint` / `npm run format` | Biome with the repo-root `biome.json` |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `tsc --noEmit` for the server, the tests and the browser code in `web/` |
 | `npm run ci` | `scripts/ci.sh`: `npm ci`, lint, typecheck, tests, e2e when present, Docker run when `LOOM_CI_DOCKER=1`, `actionlint` on `loom-ci.yml` |
 
 The API contract the desktop app relies on is pinned by example responses in `contract/fixtures/*.json`. `test/contract.test.ts` checks that each file and each live response parses with the strict response schemas in `src/schemas.ts`. The desktop's Rust tests load the same files with `include_str!`, so a change on one side breaks the other side's tests.
@@ -46,6 +46,16 @@ The API contract the desktop app relies on is pinned by example responses in `co
 | `LOG_LEVEL` | no | `info` | Pino level |
 
 Test-only switches (`ALLOW_FAKE_GOOGLE`, `GOOGLE_*_URL`, `GOOGLE_ISSUER`, `LOOM_TEST_FIRST_REQUEST_DELAY_MS`) make the server refuse to start unless `NODE_ENV=test`.
+
+Nothing in the Playwright run talks to real Google or YouTube: `e2e/fixtures/fakeGoogle.ts` is a small OpenID provider, `e2e/fixtures/fake-youtube.ts` answers `https://www.youtube.com/iframe_api` with a fake player and blocks every other YouTube host, and `watch.spec.ts` fails if any request leaves `127.0.0.1` (WP-35). Each test sends its own `X-Forwarded-For`, so signed-out requests from different tests never share a rate-limit bucket.
+
+## Watch page
+
+`GET /v/<id>` shows a "Sign in to watch" page to anyone without a session (the same page for real, unknown and deleted IDs, so it leaks nothing). "Sign in with Google" goes through `/auth/web/start?next=/v/<id>` and the same Google callback as the desktop; the browser then holds an HttpOnly, `SameSite=Lax` session cookie for 30 days (`__Host-loom_session` over https). A signed-in teammate sees the title, owner, date, the embedded YouTube player, the transcript (click a line to jump there) and the comments. Comments are pinned to the player's current second, show as markers under the player, can be replied to, and can be edited or deleted by their author. If YouTube refuses to play the video, the page says why. While the server wakes up, the page shows "Waking the server…" and retries for up to 90 seconds; drafts are never lost. Sign out is the button in the top bar (`POST /auth/web/signout`).
+
+The browser code is plain TypeScript in `web/`, compiled to `public/js/` by `npm run build` (the folder is not committed). The page has no inline scripts or styles; its Content-Security-Policy allows scripts only from this server and `https://www.youtube.com`.
+
+Each sign-in sets a short-lived `loom_oauth_<nonce>` cookie on `/auth/google/callback`, and the callback refuses a sign-in that the same browser did not start (the hardening DECISIONS D27 recommended).
 
 ## API summary
 

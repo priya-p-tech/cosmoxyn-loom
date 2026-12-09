@@ -5,6 +5,7 @@ import type { IssueClaims } from "./fake-google-client.js";
 export interface StartedSignIn {
 	state: string;
 	nonce: string;
+	cookie: string;
 	location: URL;
 	response: LightMyRequestResponse;
 }
@@ -63,7 +64,11 @@ function started(response: LightMyRequestResponse): StartedSignIn {
 	if (state === null || nonce === null) {
 		throw new Error("sign-in start did not send state and nonce");
 	}
-	return { state, nonce, location, response };
+	return { state, nonce, cookie: oauthCookie(nonce), location, response };
+}
+
+export function oauthCookie(nonce: string): string {
+	return `loom_oauth_${nonce}=1`;
 }
 
 export function callbackUrl(params: Record<string, string>): string {
@@ -96,8 +101,8 @@ export async function completeSignIn(
 		url: callbackUrl({ code, state: start.state }),
 		headers:
 			options.userAgent === undefined
-				? {}
-				: { "user-agent": options.userAgent },
+				? { cookie: start.cookie }
+				: { cookie: start.cookie, "user-agent": options.userAgent },
 	});
 	const location =
 		typeof response.headers.location === "string"

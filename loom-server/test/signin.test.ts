@@ -7,6 +7,8 @@ import { createTestApp, type TestApp } from "./helpers/app.js";
 import {
 	callbackUrl,
 	completeSignIn,
+	oauthCookie,
+	sessionCookie,
 	signIn,
 	startDesktopSignIn,
 	startWebSignIn,
@@ -158,6 +160,70 @@ describe("GET /api/desktop/session/request (SV-03)", () => {
 	});
 });
 
+describe("sign-in is bound to the browser that started it (D27)", () => {
+	it("sets a short-lived per-nonce cookie scoped to the callback", async () => {
+		const start = await startDesktopSignIn(t);
+		const cookie = start.response.cookies.find(
+			(c) => c.name === `loom_oauth_${start.nonce}`,
+		);
+		expect(cookie).toMatchObject({
+			value: "1",
+			path: "/auth/google/callback",
+			maxAge: 600,
+			httpOnly: true,
+			sameSite: "Lax",
+		});
+		expect(cookie?.secure).toBeFalsy();
+	});
+
+	it("refuses a callback from another browser and keeps the nonce for the right one", async () => {
+		const start = await startDesktopSignIn(t);
+		const code = t.google.issue({
+			email: "ana@cosmoxyn.com",
+			nonce: start.nonce,
+		});
+		const url = callbackUrl({ code, state: start.state });
+		for (const cookie of [undefined, oauthCookie("someone-elses-nonce")]) {
+			const response = await t.app.inject({
+				method: "GET",
+				url,
+				headers: cookie === undefined ? {} : { cookie },
+			});
+			expect(response.statusCode).toBe(400);
+			expect(response.body).toContain(EXPIRED_LINK);
+		}
+		expect(await counts()).toEqual({ users: 0, keys: 0, sessions: 0 });
+		expect(
+			await collections(t.db).oauthStates.findOne({ _id: start.nonce }),
+		).not.toBeNull();
+		const own = await t.app.inject({
+			method: "GET",
+			url,
+			headers: { cookie: start.cookie },
+		});
+		expect(own.statusCode).toBe(302);
+		const cleared = own.cookies.find(
+			(c) => c.name === `loom_oauth_${start.nonce}`,
+		);
+		expect(cleared).toMatchObject({ value: "", maxAge: 0 });
+	});
+
+	it("sets the cookie for web sign-in too, Secure over https", async () => {
+		const secure = await createTestApp({
+			env: { PUBLIC_BASE_URL: "https://loom.example.com" },
+		});
+		try {
+			const start = await startWebSignIn(secure, "/");
+			const cookie = start.response.cookies.find(
+				(c) => c.name === `loom_oauth_${start.nonce}`,
+			);
+			expect(cookie?.secure).toBe(true);
+		} finally {
+			await secure.close();
+		}
+	});
+});
+
 describe("GET /auth/google/callback, desktop", () => {
 	it("creates the user and redirects to the loopback with a key (SV-04)", async () => {
 		const result = await signIn(t, { port: 4280, email: "ana@cosmoxyn.com" });
@@ -238,7 +304,7 @@ describe("GET /auth/google/callback, desktop", () => {
 			"Use your cosmoxyn.com account. Personal Gmail accounts can&#39;t use Cosmoxyn Loom.",
 		);
 		expect(result.response.headers.location).toBeUndefined();
-		expect(result.response.headers["set-cookie"]).toBeUndefined();
+		expect(sessionCookie(result.response)).toBeNull();
 		expect(await counts()).toEqual(before);
 	});
 
@@ -278,9 +344,10 @@ describe("GET /auth/google/callback, desktop", () => {
 			nonce: start.nonce,
 		});
 		const url = callbackUrl({ code, state: start.state });
-		const first = await t.app.inject({ method: "GET", url });
+		const headers = { cookie: start.cookie };
+		const first = await t.app.inject({ method: "GET", url, headers });
 		expect(first.statusCode).toBe(302);
-		const replay = await t.app.inject({ method: "GET", url });
+		const replay = await t.app.inject({ method: "GET", url, headers });
 		expect(replay.statusCode).toBe(400);
 		expect(replay.body).toContain(EXPIRED_LINK);
 		expect(await collections(t.db).apiKeys.countDocuments()).toBe(1);
@@ -302,6 +369,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: callbackUrl({ code, state }),
+			headers: { cookie: oauthCookie("never-stored-nonce") },
 		});
 		expect(response.statusCode).toBe(400);
 		expect(await collections(t.db).apiKeys.countDocuments()).toBe(0);
@@ -335,6 +403,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: callbackUrl({ code, state: start.state }),
+			headers: { cookie: start.cookie },
 		});
 		expect(response.statusCode).toBe(400);
 		expect(await counts()).toEqual({ users: 0, keys: 0, sessions: 0 });
@@ -347,7 +416,11 @@ describe("GET /auth/google/callback, desktop", () => {
 			callbackUrl({ code: "x" }),
 			callbackUrl({ state: start.state }),
 		]) {
-			const response = await t.app.inject({ method: "GET", url });
+			const response = await t.app.inject({
+				method: "GET",
+				url,
+				headers: { cookie: start.cookie },
+			});
 			expect(response.statusCode).toBe(400);
 			expectNoStore(response.headers);
 		}
@@ -363,6 +436,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: `/auth/google/callback?code=${code}&code=${code}&state=${start.state}`,
+			headers: { cookie: start.cookie },
 		});
 		expect(response.statusCode).toBe(400);
 	});
@@ -372,6 +446,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: callbackUrl({ error: "access_denied", state: start.state }),
+			headers: { cookie: start.cookie },
 		});
 		expect(response.statusCode).toBe(200);
 		expect(response.body).toContain("Sign-in cancelled");
@@ -386,6 +461,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: callbackUrl({ error: "server_error", state: start.state }),
+			headers: { cookie: start.cookie },
 		});
 		expect(response.statusCode).toBe(400);
 		expect(response.body).toContain("Google sign-in failed. Try again.");
@@ -412,7 +488,7 @@ describe("GET /auth/google/callback, desktop", () => {
 		expect(result.response.body).toContain(
 			"Your account is disabled. Ask your admin.",
 		);
-		expect(result.response.headers["set-cookie"]).toBeUndefined();
+		expect(sessionCookie(result.response)).toBeNull();
 		expect(await counts()).toEqual(before);
 	});
 
@@ -504,6 +580,7 @@ describe("web sign-in through the same callback", () => {
 		const response = await t.app.inject({
 			method: "GET",
 			url: callbackUrl({ error: "access_denied", state: start.state }),
+			headers: { cookie: start.cookie },
 		});
 		expect(response.statusCode).toBe(200);
 		expect(response.body).toContain(

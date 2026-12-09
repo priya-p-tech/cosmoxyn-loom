@@ -6,6 +6,7 @@ import {
 	sameOriginGuard,
 } from "../auth/principal.js";
 import type { Clock } from "../clock.js";
+import { listComments } from "../comment-list.js";
 import type { Config } from "../config.js";
 import { type CommentDoc, collections, type VideoDoc } from "../db.js";
 import { ApiError } from "../errors.js";
@@ -24,16 +25,8 @@ export interface CommentDeps {
 	clock: Clock;
 }
 
-const COMMENT_LIST_MAX = 2_000;
-
 function notFound(): ApiError {
 	return new ApiError(404, "not_found");
-}
-
-function compareComments(a: CommentDoc, b: CommentDoc): number {
-	const byTime = a.createdAt.getTime() - b.createdAt.getTime();
-	if (byTime !== 0) return byTime;
-	return a._id.toHexString().localeCompare(b._id.toHexString());
 }
 
 function maxTimeSec(video: VideoDoc): number {
@@ -71,55 +64,13 @@ export const commentRoutes: FastifyPluginAsync<CommentDeps> = async (
 		return { comment, video };
 	}
 
-	async function authorsById(ids: ObjectId[]) {
-		const unique = [
-			...new Map(ids.map((id) => [id.toHexString(), id])).values(),
-		];
-		const users = await c.users.find({ _id: { $in: unique } }).toArray();
-		return new Map(users.map((user) => [user._id.toHexString(), user]));
-	}
-
 	app.get<{ Params: { id: string } }>(
 		"/api/videos/:id/comments",
 		read,
 		async (request) => {
 			const { user } = authenticated(request);
 			const video = await liveVideoByWatchId(request.params.id);
-			const live = await c.comments
-				.find({ videoId: video._id, deletedAt: null })
-				.sort({ createdAt: 1, _id: 1 })
-				.limit(COMMENT_LIST_MAX)
-				.toArray();
-			const parentIds = live
-				.map((comment) => comment.parentId)
-				.filter((id): id is ObjectId => id !== null);
-			const deletedParents =
-				parentIds.length === 0
-					? []
-					: await c.comments
-							.find({
-								_id: { $in: parentIds },
-								videoId: video._id,
-								parentId: null,
-								deletedAt: { $ne: null },
-							})
-							.toArray();
-			const items = [...live, ...deletedParents]
-				.sort(compareComments)
-				.slice(0, COMMENT_LIST_MAX);
-			const authors = await authorsById(
-				live.map((comment) => comment.authorId),
-			);
-			return {
-				items: items.map((comment) =>
-					toCommentJson(
-						comment,
-						video.watchId,
-						user._id,
-						authors.get(comment.authorId.toHexString()),
-					),
-				),
-			};
+			return { items: await listComments(db, video, user._id) };
 		},
 	);
 

@@ -8,7 +8,8 @@ import {
 } from "mongodb";
 import { ZodError } from "zod";
 import { serializeError } from "./log.js";
-import { stripQuery } from "./text.js";
+import { escapeHtml, stripQuery } from "./text.js";
+import { page } from "./views/layout.js";
 
 export interface ErrorBody {
 	error: string;
@@ -159,7 +160,7 @@ const FALLBACK_HTML_TEXT = {
 
 export function htmlErrorPage(status: number): string {
 	const { title, text } = HTML_TEXT[status] ?? FALLBACK_HTML_TEXT;
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Cosmoxyn Loom</title></head><body><main><h1>${title}</h1><p>${text}</p></main></body></html>`;
+	return page(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>`);
 }
 
 export function sendError(

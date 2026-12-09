@@ -18,7 +18,9 @@ import { desktopRoutes } from "./routes/desktop.js";
 import { healthRoutes } from "./routes/health.js";
 import { signinRoutes } from "./routes/signin.js";
 import { videoRoutes } from "./routes/videos.js";
+import { watchRoutes } from "./routes/watch.js";
 import { randomToken } from "./security/crypto.js";
+import { registerSecurityHeaders } from "./security/headers.js";
 
 export interface AppDeps {
 	config: Config;
@@ -72,6 +74,7 @@ export function buildApp({
 	}
 
 	app.removeContentTypeParser("text/plain");
+	registerSecurityHeaders(app, config);
 	app.setErrorHandler(errorHandler);
 	app.setNotFoundHandler(notFoundHandler);
 	app.register(fastifyCookie);
@@ -104,6 +107,7 @@ export function buildApp({
 	app.register(desktopRoutes, { db: mongo.db, clock });
 	app.register(videoRoutes, { db: mongo.db, config, clock });
 	app.register(commentRoutes, { db: mongo.db, config, clock });
+	app.register(watchRoutes, { db: mongo.db, config });
 
 	return app;
 }
