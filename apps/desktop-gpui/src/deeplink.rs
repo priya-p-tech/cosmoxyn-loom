@@ -1,14 +1,13 @@
-//! `cap-desktop://` deep-link actions -- the gpui port of
+//! App link actions -- the gpui port of
 //! `apps/desktop/src-tauri/src/deeplink_actions.rs`.
 //!
-//! The URL grammar is byte-identical to the Tauri app's: an action deep link
-//! is `<scheme>://action?value=<url-encoded JSON>`, where the JSON is the
-//! serde form of [`DeepLinkAction`] (externally tagged, `snake_case` variant
-//! names). The scheme itself is deliberately not checked -- the Tauri parser
-//! (`deeplink_actions.rs:155-183`) discriminates on the *host* alone, so
-//! `cap-desktop://` and `cap://` both work, and any URL whose host is not
-//! `action` is either "not ours" ([`ActionParseFromUrlError::NotAction`], the
-//! login callback's host is `auth`) or malformed. No URL is ever *built* from
+//! An action deep link is `cosmoxyn-loom://action?value=<url-encoded JSON>`,
+//! where the JSON is the serde form of [`DeepLinkAction`] (externally tagged,
+//! `snake_case` variant names). The scheme is checked at every entry point by
+//! [`crate::app_identity::is_app_link`]; the host by `TryFrom<&Url>`, so any
+//! URL whose host is not `action` is either "not ours"
+//! ([`ActionParseFromUrlError::NotAction`], the login callback's host is
+//! `auth`) or malformed. No URL is ever *built* from
 //! these parts, so the userinfo/port authority-injection class that bit the
 //! web session endpoint (2026-08, the `port=pwn@evil.example` takeover) has no
 //! sink here -- but the host match is still exact, never a substring, and every
@@ -24,7 +23,7 @@
 //!   to [`submit_deep_link`]. A URL opened while the app runs never spawns a
 //!   second instance on macOS -- the AppleEvent goes to the running process.
 //! * **App launched by the URL.** Tauri's single-instance plugin hands the new
-//!   launch's `cap-desktop://` argv to the surviving old instance
+//!   launch's app link argv to the surviving old instance
 //!   (`lib.rs:5193-5204`). Linux and Windows forward action URLs to the
 //!   surviving instance; [`init`] reads argv on the initial launch. On macOS the
 //!   launch URL additionally arrives as the same GURL event once the run loop
@@ -226,16 +225,24 @@ pub(crate) fn submit_reopen() -> bool {
     channel().0.send(QueuedAction::Reopen).is_ok()
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn accepts_os_url(raw: &str) -> bool {
+    crate::app_identity::is_app_link(raw) || raw.starts_with("file://")
+}
+
 /// The one entry point for a URL handed over by the OS -- what
 /// `platform::install_url_scheme_handler`'s AppleEvent handler calls. Safe
 /// from any thread; does no gpui work itself.
 ///
-/// Every URL is first forwarded to the sign-in flow ([`crate::auth`]), whose
+/// Only app links and macOS `file://` opens get past the scheme check. Each
+/// accepted URL is forwarded to the sign-in flow ([`crate::auth`]), whose
 /// slot only exists during an active sign-in and filters for its own
-/// `token`/`api_key` parameters -- the pre-existing behavior of the handler,
-/// unchanged. Action parsing happens on top.
+/// `token`/`api_key` parameters. Action parsing happens on top.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn submit_deep_link(raw: &str) {
+    if !accepts_os_url(raw) {
+        return;
+    }
     crate::auth::submit_deep_link(raw);
     submit_action_url(raw);
 }
@@ -284,7 +291,7 @@ fn submit_action_url(raw: &str) {
 /// window registry the actions dispatch into exists.
 pub fn init(cx: &mut App) {
     for argument in std::env::args().skip(1) {
-        if argument.starts_with("cap-desktop://") || argument.starts_with("cap://") {
+        if crate::app_identity::is_app_link(&argument) {
             submit_action_url(&argument);
         }
     }
@@ -679,9 +686,30 @@ mod tests {
     }
 
     #[test]
+    fn dt02_os_urls_must_use_the_app_scheme_or_be_a_file() {
+        for accepted in [
+            "cosmoxyn-loom://action?value=%22stop_recording%22",
+            "cosmoxyn-loom://signin?api_key=k&user_id=u",
+            "file:///tmp/Recording.cap",
+        ] {
+            assert!(accepts_os_url(accepted), "{accepted}");
+        }
+        for rejected in [
+            "cap-desktop://action?value=%22stop_recording%22",
+            "cap://action?value=%22stop_recording%22",
+            "cosmoxyn-loom-evil://action?value=%22stop_recording%22",
+            "https://action?value=%22stop_recording%22",
+            "",
+        ] {
+            assert!(!accepts_os_url(rejected), "{rejected}");
+        }
+    }
+
+    #[test]
     fn private_reopen_is_not_a_public_deep_link_action() {
         for value in ["\"reopen\"", "{\"reopen\":{}}"] {
-            let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+            let url =
+                Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
             assert!(DeepLinkAction::try_from(&url).is_err());
         }
     }
@@ -691,7 +719,7 @@ mod tests {
 
     #[test]
     fn parses_stop_recording_action_url() {
-        let url = Url::parse("cap-desktop://action?value=%22stop_recording%22").unwrap();
+        let url = Url::parse("cosmoxyn-loom://action?value=%22stop_recording%22").unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -708,7 +736,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -732,7 +760,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -750,8 +778,8 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn parses_pause_and_resume_action_urls() {
-        let pause_url = Url::parse("cap-desktop://action?value=%22pause_recording%22").unwrap();
-        let resume_url = Url::parse("cap-desktop://action?value=%22resume_recording%22").unwrap();
+        let pause_url = Url::parse("cosmoxyn-loom://action?value=%22pause_recording%22").unwrap();
+        let resume_url = Url::parse("cosmoxyn-loom://action?value=%22resume_recording%22").unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&pause_url),
@@ -784,7 +812,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -817,7 +845,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -834,7 +862,7 @@ mod tests {
     #[test]
     fn parses_start_recording_action_url() {
         let url = Url::parse(
-            "cap-desktop://action?value=%7B%22start_recording%22%3A%7B%22capture_mode%22%3A%7B%22screen%22%3A%22Odyssey%20G93SC%22%7D%2C%22camera%22%3Anull%2C%22mic_label%22%3A%22Shure%20MV7%2B%22%2C%22capture_system_audio%22%3Atrue%2C%22mode%22%3A%22studio%22%7D%7D",
+            "cosmoxyn-loom://action?value=%7B%22start_recording%22%3A%7B%22capture_mode%22%3A%7B%22screen%22%3A%22Odyssey%20G93SC%22%7D%2C%22camera%22%3Anull%2C%22mic_label%22%3A%22Shure%20MV7%2B%22%2C%22capture_system_audio%22%3Atrue%2C%22mode%22%3A%22studio%22%7D%7D",
         )
         .unwrap();
 
@@ -871,7 +899,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         let Ok(DeepLinkAction::StartRecording {
             camera,
@@ -893,7 +921,7 @@ mod tests {
 
     #[test]
     fn rejects_non_action_host() {
-        let url = Url::parse("cap-desktop://login?value=%22stop_recording%22").unwrap();
+        let url = Url::parse("cosmoxyn-loom://login?value=%22stop_recording%22").unwrap();
 
         assert_eq!(
             DeepLinkAction::try_from(&url),
@@ -910,7 +938,7 @@ mod tests {
             "open_editor": { "project_path": "/tmp/My Recording.cap" }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", editor)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", editor)]).unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Ok(DeepLinkAction::OpenEditor {
@@ -919,7 +947,7 @@ mod tests {
         );
 
         let settings = serde_json::json!({ "open_settings": { "page": "hotkeys" } }).to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", settings)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", settings)]).unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Ok(DeepLinkAction::OpenSettings {
@@ -928,7 +956,7 @@ mod tests {
         );
 
         let settings = serde_json::json!({ "open_settings": { "page": null } }).to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", settings)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", settings)]).unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Ok(DeepLinkAction::OpenSettings { page: None })
@@ -949,7 +977,7 @@ mod tests {
             }
         })
         .to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
 
         let Ok(DeepLinkAction::StartRecording { mode, .. }) = DeepLinkAction::try_from(&url) else {
             panic!("expected start recording action");
@@ -962,14 +990,14 @@ mod tests {
     #[test]
     fn rejects_malformed_urls() {
         // No authority at all -> no domain -> Invalid.
-        let url = Url::parse("cap-desktop:action?value=%22stop_recording%22").unwrap();
+        let url = Url::parse("cosmoxyn-loom:action?value=%22stop_recording%22").unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Err(ActionParseFromUrlError::Invalid)
         );
 
         // Right host, no `value` parameter.
-        let url = Url::parse("cap-desktop://action").unwrap();
+        let url = Url::parse("cosmoxyn-loom://action").unwrap();
         assert_eq!(
             DeepLinkAction::try_from(&url),
             Err(ActionParseFromUrlError::Invalid)
@@ -977,7 +1005,8 @@ mod tests {
 
         // `value` present but empty / not JSON / unknown action.
         for value in ["", "not json", "\"unknown_action\"", "{}", "[1,2,3]"] {
-            let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+            let url =
+                Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
             assert!(
                 matches!(
                     DeepLinkAction::try_from(&url),
@@ -989,7 +1018,7 @@ mod tests {
 
         // A known action with the wrong payload shape.
         let value = serde_json::json!({ "start_recording": { "capture_mode": 42 } }).to_string();
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", value)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", value)]).unwrap();
         assert!(matches!(
             DeepLinkAction::try_from(&url),
             Err(ActionParseFromUrlError::ParseFailed(_))
@@ -1002,9 +1031,9 @@ mod tests {
     #[test]
     fn rejects_foreign_hosts() {
         for hostile in [
-            "cap-desktop://evil.example?value=%22stop_recording%22",
-            "cap-desktop://action.evil.example?value=%22stop_recording%22",
-            "cap-desktop://xaction?value=%22stop_recording%22",
+            "cosmoxyn-loom://evil.example?value=%22stop_recording%22",
+            "cosmoxyn-loom://action.evil.example?value=%22stop_recording%22",
+            "cosmoxyn-loom://xaction?value=%22stop_recording%22",
         ] {
             let url = Url::parse(hostile).unwrap();
             assert_eq!(
@@ -1024,8 +1053,8 @@ mod tests {
     #[test]
     fn authority_decorations_match_tauri() {
         for accepted in [
-            "cap-desktop://action:8080?value=%22stop_recording%22",
-            "cap-desktop://user@action?value=%22stop_recording%22",
+            "cosmoxyn-loom://action:8080?value=%22stop_recording%22",
+            "cosmoxyn-loom://user@action?value=%22stop_recording%22",
         ] {
             let url = Url::parse(accepted).unwrap();
             assert_eq!(
@@ -1043,14 +1072,14 @@ mod tests {
     #[test]
     fn hostile_json_does_not_panic() {
         let bomb = format!("{}{}", "[".repeat(400), "]".repeat(400));
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", bomb)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", bomb)]).unwrap();
         assert!(matches!(
             DeepLinkAction::try_from(&url),
             Err(ActionParseFromUrlError::ParseFailed(_))
         ));
 
         let nul = "\"stop_recording\u{0}\"";
-        let url = Url::parse_with_params("cap-desktop://action", &[("value", nul)]).unwrap();
+        let url = Url::parse_with_params("cosmoxyn-loom://action", &[("value", nul)]).unwrap();
         assert!(DeepLinkAction::try_from(&url).is_err());
     }
 

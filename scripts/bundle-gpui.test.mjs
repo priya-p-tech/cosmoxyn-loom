@@ -18,18 +18,21 @@ const readJson = (relative) =>
 
 const gpuiConfig = readJson("../apps/desktop-gpui/tauri.conf.json");
 
-// Every Cap install since 0.6.0 checks for updates at this endpoint and only
-// accepts packages signed for this key, so neither can change.
-const shippedUpdaterPubkey =
-	"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyOTAzOTdFNzJFQkRFOTMKUldTVDN1dHlmam1RNHFXb1VYTXlrQk1iMFFkcjN0YitqZlA5WnZNY0ZtQ1dvM1dxK211M3VIYUQK";
-
 test("targets map to their packaging platform and main binary", () => {
 	assert.equal(targetPlatform("aarch64-apple-darwin"), "darwin");
 	assert.equal(targetPlatform("x86_64-pc-windows-msvc"), "win32");
 	assert.equal(targetPlatform("x86_64-unknown-linux-gnu"), "linux");
 	assert.equal(targetPlatform("wasm32-unknown-unknown"), null);
-	assert.equal(mainBinaryName("x86_64-pc-windows-msvc"), "Cap.exe");
-	assert.equal(mainBinaryName("aarch64-apple-darwin"), "Cap");
+	assert.equal(mainBinaryName("x86_64-pc-windows-msvc"), "CosmoxynLoom.exe");
+	assert.equal(mainBinaryName("aarch64-apple-darwin"), "CosmoxynLoom");
+	assert.equal(
+		mainBinaryName("aarch64-apple-darwin"),
+		gpuiConfig.mainBinaryName,
+	);
+	assert.equal(
+		mainBinaryName("x86_64-pc-windows-msvc"),
+		`${gpuiConfig.mainBinaryName}.exe`,
+	);
 	assert.equal(
 		gpuiBinaryPath("x86_64-pc-windows-msvc"),
 		path.join(
@@ -39,28 +42,53 @@ test("targets map to their packaging platform and main binary", () => {
 	);
 });
 
-test("the GPUI app keeps the identity every existing install updates into", () => {
-	assert.equal(gpuiConfig.productName, "Cap");
-	assert.equal(gpuiConfig.mainBinaryName, "Cap");
-	assert.equal(gpuiConfig.identifier, "so.cap.desktop");
-	assert.equal(gpuiConfig.plugins.updater.pubkey, shippedUpdaterPubkey);
-	assert.deepEqual(gpuiConfig.plugins.updater.endpoints, [
-		"https://cdn.crabnebula.app/update/cap/cap/{{target}}/{{current_version}}",
-	]);
-	const installer = readFileSync(
-		new URL("../apps/desktop-gpui/src/installer.rs", import.meta.url),
+test("the GPUI app has the Cosmoxyn Loom identity and no updater", () => {
+	assert.equal(gpuiConfig.productName, "Cosmoxyn Loom");
+	assert.equal(gpuiConfig.mainBinaryName, "CosmoxynLoom");
+	assert.equal(gpuiConfig.identifier, "com.cosmoxyn.loom");
+	assert.equal(gpuiConfig.plugins.updater, undefined);
+	assert.deepEqual(gpuiConfig.plugins["deep-link"], {
+		desktop: { schemes: ["cosmoxyn-loom"] },
+	});
+	assert.equal(gpuiConfig.bundle.createUpdaterArtifacts, false);
+	assert.equal(gpuiConfig.bundle.fileAssociations, undefined);
+	assert.doesNotMatch(gpuiConfig.bundle.longDescription, /^Cap\b/);
+	const raw = readFileSync(
+		new URL("../apps/desktop-gpui/tauri.conf.json", import.meta.url),
 		"utf8",
 	);
+	assert.ok(!raw.includes("crabnebula"));
+	assert.ok(!raw.includes("so.cap.desktop"));
+	assert.ok(!raw.includes("cap-desktop"));
+});
+
+test("macOS permission prompts and document types name Cosmoxyn Loom", () => {
+	const plist = readFileSync(path.join(gpuiDirectory, "Info.plist"), "utf8");
+	assert.match(plist, /Cosmoxyn Loom uses your camera/);
+	assert.match(plist, /Cosmoxyn Loom uses your microphone/);
+	assert.match(plist, /Cosmoxyn Loom captures your screen/);
+	assert.match(plist, /<string>Cosmoxyn Loom Recording<\/string>/);
 	assert.match(
-		installer,
-		new RegExp(
-			`const UPDATER_PUBLIC_KEY: &str = "${gpuiConfig.plugins.updater.pubkey}";`,
-		),
+		plist,
+		/<key>LSHandlerRank<\/key>\s*<string>Alternate<\/string>/,
 	);
-	assert.deepEqual(gpuiConfig.plugins["deep-link"], {
-		desktop: { schemes: ["cap-desktop"] },
-	});
-	assert.equal(gpuiConfig.bundle.createUpdaterArtifacts, true);
+	assert.doesNotMatch(plist, /\bCap (uses|captures|Recording)\b/);
+	for (const [served, source] of Object.entries(
+		gpuiConfig.bundle.macOS.files,
+	)) {
+		assert.match(served, /^Resources\/[\w-]+\.lproj\/InfoPlist\.strings$/);
+		const strings = readFileSync(path.join(gpuiDirectory, source), "utf8");
+		const lines = strings.split("\n").filter(Boolean);
+		assert.equal(lines.length, 3, source);
+		for (const line of lines) {
+			assert.match(
+				line,
+				/^NS\w+UsageDescription = "Cosmoxyn Loom.*";$/,
+				source,
+			);
+			assert.doesNotMatch(line, /\bCap\b/, source);
+		}
+	}
 });
 
 test("every committed file the GPUI bundle references exists", () => {

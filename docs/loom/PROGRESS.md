@@ -19,7 +19,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 
 ## Phase 2 — desktop (apps/desktop-gpui)
 - [x] W5: A2 one APP_ID constant (DT-01); `src/app_identity.rs` holds `APP_ID = "com.cosmoxyn.loom"` only (other constants land with W6/W7 to avoid dead code); 1877 tests pass
-- [ ] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03)
+- [x] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03); tauri.conf.json is Cosmoxyn Loom / CosmoxynLoom / com.cosmoxyn.loom / cosmoxyn-loom://, no updater, createUpdaterArtifacts false, no .cap file association; Info.plist + 7 lproj strings renamed, .cap handler rank Alternate; only cosmoxyn-loom:// is accepted (auth, deeplink, single_instance, Windows URL handler); DEFAULT_SERVER_URL = option_env!(LOOM_SERVER_URL) or http://localhost:8080, build.rs rejects a non-origin value; catalogs renamed except message.*, hidden pages and Cap Pro/Web/CLI/project/.so; PRICING_URL now points at REPO_URL (keeps REPO_URL used on Windows/Linux); icons and window titles unchanged (D10); 1886 tests pass, bundle-gpui tests 10/10. Human: run an unsigned `node scripts/bundle-gpui.mjs aarch64-apple-darwin --bundles app` and check the plist values (desktop-a §4 A1)
 - [ ] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04)
 - [ ] W8: C1, C2 sign-in against our server, cold start (DT-05)
 - [ ] W9.0: desktop scaffold (Page variants, loom_mock.rs, loom i18n test, en.toml anchors)

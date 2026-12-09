@@ -1,8 +1,27 @@
 pub const APP_ID: &str = "com.cosmoxyn.loom";
+pub const APP_NAME: &str = "Cosmoxyn Loom";
+pub const MAIN_BINARY_NAME: &str = "CosmoxynLoom";
+pub const LINK_SCHEME: &str = "cosmoxyn-loom";
+
+pub const DEFAULT_SERVER_URL: &str = match option_env!("LOOM_SERVER_URL") {
+    Some(url) => url,
+    None => "http://localhost:8080",
+};
+
+pub const REPO_URL: &str = match option_env!("LOOM_REPO_URL") {
+    Some(url) => url,
+    None => "https://github.com/priya-p-tech/cosmoxyn-loom",
+};
+
+pub fn is_app_link(raw: &str) -> bool {
+    reqwest::Url::parse(raw).is_ok_and(|url| url.scheme() == LINK_SCHEME)
+}
 
 #[cfg(test)]
 mod tests {
-    use super::APP_ID;
+    use super::{
+        APP_ID, APP_NAME, DEFAULT_SERVER_URL, LINK_SCHEME, MAIN_BINARY_NAME, REPO_URL, is_app_link,
+    };
     use std::path::{Path, PathBuf};
 
     fn rust_sources(directory: &Path, found: &mut Vec<PathBuf>) {
@@ -68,5 +87,101 @@ mod tests {
             "{}",
             models.display()
         );
+    }
+
+    #[test]
+    fn dt01_packaging_matches_the_identity() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        assert_eq!(config["identifier"], APP_ID);
+        assert_eq!(config["productName"], APP_NAME);
+        assert_eq!(config["mainBinaryName"], MAIN_BINARY_NAME);
+        assert_eq!(MAIN_BINARY_NAME, "CosmoxynLoom");
+        assert_eq!(
+            config["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!([LINK_SCHEME])
+        );
+        assert!(config["plugins"].get("updater").is_none());
+        assert_eq!(config["bundle"]["createUpdaterArtifacts"], false);
+        assert!(config["bundle"].get("fileAssociations").is_none());
+
+        let info_plist = include_str!("../Info.plist");
+        assert!(info_plist.contains("Cosmoxyn Loom uses your camera"));
+        assert!(!info_plist.contains("Cap uses"));
+        assert!(!info_plist.contains("Cap captures"));
+        assert!(info_plist.contains("<string>Alternate</string>"));
+    }
+
+    #[test]
+    fn dt01_every_macos_localization_names_the_app() {
+        let languages = ["en", "de", "es", "fr", "hi", "ja", "zh-Hans"];
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("macos");
+        for language in languages {
+            let path = directory
+                .join(format!("{language}.lproj"))
+                .join("InfoPlist.strings");
+            let strings = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            for key in [
+                "NSCameraUsageDescription",
+                "NSMicrophoneUsageDescription",
+                "NSScreenCaptureUsageDescription",
+            ] {
+                let line = strings
+                    .lines()
+                    .find(|line| line.starts_with(key))
+                    .unwrap_or_else(|| panic!("{language}: missing {key}"));
+                assert!(line.contains(APP_NAME), "{language}: {line}");
+                assert!(!line.contains("Cap "), "{language}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn dt02_only_the_app_scheme_is_an_app_link() {
+        for accepted in [
+            "cosmoxyn-loom://signin?api_key=k&user_id=u",
+            "COSMOXYN-LOOM://signin?api_key=k&user_id=u",
+            "cosmoxyn-loom://action?value=%7B%7D",
+        ] {
+            assert!(is_app_link(accepted), "{accepted}");
+        }
+        for rejected in [
+            "cap-desktop://signin?api_key=k&user_id=u",
+            "cap://action?value=x",
+            "cosmoxyn-loom-evil://signin?api_key=k&user_id=u",
+            "https://cosmoxyn-loom/",
+            "",
+            "cosmoxyn-loom",
+            "file:///tmp/recording.cap",
+        ] {
+            assert!(!is_app_link(rejected), "{rejected}");
+        }
+    }
+
+    #[test]
+    fn dt03_default_server_url_comes_from_the_build_env() {
+        assert_eq!(
+            DEFAULT_SERVER_URL,
+            option_env!("LOOM_SERVER_URL").unwrap_or("http://localhost:8080")
+        );
+        if let Ok(runtime) = std::env::var("LOOM_SERVER_URL") {
+            assert_eq!(DEFAULT_SERVER_URL, runtime);
+        }
+    }
+
+    #[test]
+    fn dt03_default_server_url_is_a_bare_origin() {
+        let url = reqwest::Url::parse(DEFAULT_SERVER_URL).expect("DEFAULT_SERVER_URL");
+        assert!(matches!(url.scheme(), "http" | "https"));
+        assert_eq!(url.path(), "/");
+        assert!(!DEFAULT_SERVER_URL.ends_with('/'));
+        assert!(url.query().is_none() && url.fragment().is_none());
+    }
+
+    #[test]
+    fn repo_url_is_an_https_link() {
+        assert!(REPO_URL.starts_with("https://"));
+        assert!(!REPO_URL.ends_with('/'));
     }
 }

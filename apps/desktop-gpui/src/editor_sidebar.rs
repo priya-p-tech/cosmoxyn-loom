@@ -505,7 +505,7 @@ pub fn wallpapers_for_theme(theme: &str) -> Vec<&'static str> {
 /// 25 MB of JPEGs would add 25 MB to the binary *and* still need them written
 /// back out somewhere. So this resolves the same files
 /// `resolveResource("assets/backgrounds/<id>.jpg")` does, preferring an
-/// installed Cap.app (whose paths are byte-identical to what the shipping app
+/// installed app bundle (whose paths are byte-identical to what the shipping app
 /// would write) and falling back to the repository the dev build runs from.
 pub fn wallpaper_dir() -> Option<PathBuf> {
     let override_dir = std::env::var_os("CAP_GPUI_WALLPAPERS_DIR").map(PathBuf::from);
@@ -532,7 +532,7 @@ fn wallpaper_dir_from(
         .map(|directory| directory.join("assets/backgrounds"))
         .collect::<Vec<_>>();
     candidates.push(PathBuf::from(
-        "/Applications/Cap.app/Contents/Resources/assets/backgrounds",
+        "/Applications/Cosmoxyn Loom.app/Contents/Resources/assets/backgrounds",
     ));
     candidates.push(manifest.join("assets/backgrounds"));
     candidates.into_iter().find(|path| path.is_dir())

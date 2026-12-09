@@ -773,18 +773,22 @@ mod mac {
 
     /// Each entry is one centred line. A `Some` URL makes the line a link.
     /// Kept short: a long credits block makes AppKit add a scroll view.
-    fn about_credit_lines() -> Vec<(String, Option<&'static str>)> {
+    fn about_credit_lines() -> Vec<(String, Option<String>)> {
+        use crate::app_identity::REPO_URL;
         use crate::i18n::tr;
         vec![
             (
-                "Copyright \u{a9} 2023-present Cap Software, Inc.".into(),
+                "Based on Cap. Copyright \u{a9} 2023-present Cap Software, Inc.".into(),
                 None,
             ),
             (
                 tr::menu::about::licensed().into(),
-                Some("https://github.com/CapSoftware/Cap/blob/main/LICENSE"),
+                Some(format!("{REPO_URL}/blob/loom/LICENSE")),
             ),
-            (tr::menu::about::website().into(), Some("https://cap.so")),
+            (
+                tr::menu::about::website().into(),
+                Some(REPO_URL.to_string()),
+            ),
         ]
     }
 
@@ -858,7 +862,7 @@ mod mac {
         let lines = about_credit_lines();
         for (index, (text, link)) in lines.iter().enumerate() {
             let paragraph = if index == 0 { spaced } else { centred };
-            append(text, *link, paragraph, false);
+            append(text, link.as_deref(), paragraph, false);
         }
         if let Some(commit) = commit_line() {
             append(&commit, None, commit_style, true);
@@ -2283,7 +2287,7 @@ mod mac {
     /// so the classic `icon.png` renders with its own pre-26 rounded-rect
     /// shape and looks visibly different next to the original. NSWorkspace's
     /// `iconForFile:` hands back the icon *as the system presents it*,
-    /// treatment included, so the installed Cap.app's is used when it exists
+    /// treatment included, so the installed app's is used when it exists
     /// and the raw asset only as a fallback. A future .app bundle with its
     /// own (Icon Composer) icon supersedes all of this.
     pub fn set_dock_icon(fallback_png: &[u8]) {
@@ -2292,7 +2296,10 @@ mod mac {
         unsafe {
             let mut image: Option<Retained<AnyObject>> = None;
 
-            let cap_app = NSString::from_str("/Applications/Cap.app");
+            let cap_app = NSString::from_str(&format!(
+                "/Applications/{}.app",
+                crate::app_identity::APP_NAME
+            ));
             let exists: bool = {
                 let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
                 !manager.is_null() && msg_send![manager, fileExistsAtPath: &*cap_app]
@@ -3797,7 +3804,7 @@ mod file_dialog_tests {
         assert!(
             LinuxFileDialogError::RestartRequired
                 .message()
-                .contains("restart Cap")
+                .contains("restart Cosmoxyn Loom")
         );
     }
 

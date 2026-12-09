@@ -356,7 +356,7 @@ fn main() {
     platform::install_appkit_exception_guards();
     platform::install_url_scheme_handler();
     for argument in std::env::args().skip(1) {
-        if argument.contains("token") || argument.contains("api_key") {
+        if crate::app_identity::is_app_link(&argument) {
             crate::auth::submit_deep_link(&argument);
         }
     }

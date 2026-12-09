@@ -753,7 +753,7 @@ pub fn init(main: WindowHandle<MainWindow>, session: Entity<RecordingSession>, c
     })
     .detach();
 
-    // The `cap-desktop://action` executor (see `crate::deeplink`): started
+    // The app link action executor (see `crate::deeplink`): started
     // here because the actions dispatch into this registry, which now exists.
     // The Tauri app orders it the same way -- `DeepLinkActionExecutor::new` in
     // `setup`, before `on_open_url` is wired (`lib.rs:5449`).

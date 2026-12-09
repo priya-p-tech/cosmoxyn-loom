@@ -26,7 +26,9 @@ export function targetPlatform(target) {
 }
 
 export function mainBinaryName(target) {
-	return targetPlatform(target) === "win32" ? "Cap.exe" : "Cap";
+	return targetPlatform(target) === "win32"
+		? "CosmoxynLoom.exe"
+		: "CosmoxynLoom";
 }
 
 export function gpuiBinaryPath(target, profile = "release") {

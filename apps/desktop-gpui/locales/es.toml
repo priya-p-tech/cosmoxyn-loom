@@ -17,10 +17,10 @@ search = "Buscar"
 yes = "Sí"
 
 [menu.app]
-about = "Acerca de Cap"
-hide = "Ocultar Cap"
+about = "Acerca de Cosmoxyn Loom"
+hide = "Ocultar Cosmoxyn Loom"
 hide_others = "Ocultar otros"
-quit = "Salir de Cap"
+quit = "Salir de Cosmoxyn Loom"
 services = "Servicios"
 settings = "Ajustes…"
 
@@ -74,7 +74,7 @@ no_recent_items = "No hay elementos recientes"
 open_main_window = "Abrir ventana principal"
 previous = "Recientes"
 recording_mode = "Modo de grabación"
-quit = "Salir de Cap"
+quit = "Salir de Cosmoxyn Loom"
 record_area = "Grabar área"
 record_display = "Grabar pantalla"
 record_window = "Grabar ventana"
@@ -85,9 +85,9 @@ screenshot_window = "Capturar ventana"
 select_mode = "Seleccionar modo"
 settings = "Ajustes"
 take_screenshot = "Hacer una captura de pantalla"
-tooltip_recording = "Cap - Detener grabación"
+tooltip_recording = "Cosmoxyn Loom - Detener grabación"
 upload_logs = "Subir registros"
-version = "Cap v{version}"
+version = "Cosmoxyn Loom v{version}"
 view_all_recordings = "Ver todas las grabaciones"
 view_all_screenshots = "Ver todas las capturas de pantalla"
 
@@ -112,28 +112,28 @@ shortcuts = "Atajos"
 transcription = "Transcripción"
 
 [settings.general.language]
-description = "Elige el idioma en el que se muestra Cap."
+description = "Elige el idioma en el que se muestra Cosmoxyn Loom."
 label = "Idioma de la app"
 system_default = "Predeterminado del sistema ({language})"
 title = "Idioma"
 
 [settings.general.appearance]
 dark = "Oscuro"
-description = "Adapta Cap al tema de tu sistema o elige un aspecto fijo."
+description = "Adapta Cosmoxyn Loom al tema de tu sistema o elige un aspecto fijo."
 light = "Claro"
 system = "Sistema"
 title = "Apariencia"
 
 [settings.general.app]
-description = "Elige cómo aparece Cap en tu sistema."
+description = "Elige cómo aparece Cosmoxyn Loom en tu sistema."
 title = "App"
 
 [settings.general.app.dock_icon]
-description = "Mantén Cap en el Dock aunque no haya ventanas abiertas."
+description = "Mantén Cosmoxyn Loom en el Dock aunque no haya ventanas abiertas."
 label = "Mostrar siempre el icono en el Dock"
 
 [settings.general.app.notifications]
-description = "Muestra notificaciones al copiar al portapapeles, guardar archivos y más. Puede que tengas que permitir Cap en los ajustes de notificaciones del sistema."
+description = "Muestra notificaciones al copiar al portapapeles, guardar archivos y más. Puede que tengas que permitir Cosmoxyn Loom en los ajustes de notificaciones del sistema."
 label = "Notificaciones del sistema"
 
 [settings.general.recording]
@@ -169,7 +169,7 @@ description = "Si la ventana de grabación debe volver a abrirse."
 label = "Después de eliminar una grabación"
 
 [settings.general.recording.delete_after_upload]
-description = "Cap elimina el archivo local cuando se ha subido correctamente."
+description = "Cosmoxyn Loom elimina el archivo local cuando se ha subido correctamente."
 label = "Eliminar las grabaciones Instant después de subirlas"
 
 [settings.general.recording.crash_recovery]
@@ -213,7 +213,7 @@ label = "Reproducir un sonido con los marcadores"
 [settings.general.storage]
 choose_folder = "Elegir carpeta"
 default_location = "Predeterminada (Application Support)"
-description = "Dónde guarda Cap tus grabaciones."
+description = "Dónde guarda Cosmoxyn Loom tus grabaciones."
 title = "Almacenamiento"
 
 [settings.general.project_name]
@@ -238,25 +238,25 @@ time_values = "la hora de la grabación"
 description = "Oculta ventanas en las grabaciones."
 empty = "No hay ninguna ventana excluida."
 missing_body = "Las ventanas de cámara, ajustes o grabación pueden aparecer como recuadros negros en las grabaciones de pantalla. Faltan: {names}."
-missing_title = "Hay ventanas de Cap recomendadas sin excluir"
+missing_title = "Hay ventanas de Cosmoxyn Loom recomendadas sin excluir"
 restore = "Restaurar"
 title = "Ventanas excluidas"
 
 [settings.general.updates]
-description = "Elige qué versiones de Cap recibes."
+description = "Elige qué versiones de Cosmoxyn Loom recibes."
 nightly_description = "Las versiones más recientes, que se actualizan automáticamente en segundo plano cuando no estás grabando ni exportando. Pueden ser inestables."
 nightly_switch_back = "Si vuelves a Stable, volverás a la última versión estable, que puede ser anterior a tu versión actual."
 stable_description = "Versiones numeradas (recomendado)"
 title = "Actualizaciones"
 
 [settings.general.updates.channel]
-description = "El canal de versiones desde el que se actualiza Cap."
+description = "El canal de versiones desde el que se actualiza Cosmoxyn Loom."
 label = "Canal de actualización"
 
 [settings.general.self_host]
 confirm_change = "¿Seguro que quieres cambiar la URL del servidor a «{origin}»? Tendrás que volver a iniciar sesión."
-description = "Cámbiala solo si tienes tu propia instancia de Cap Web."
-server_url = "URL del servidor de Cap"
+description = "Cámbiala solo para conectar la app a otro servidor de Cosmoxyn Loom."
+server_url = "URL del servidor"
 title = "Alojamiento propio"
 update = "Actualizar"
 
@@ -264,7 +264,7 @@ update = "Actualizar"
 title = "Privacidad"
 
 [settings.general.privacy.telemetry]
-description = "Cap usa telemetría anónima para mejorar la fiabilidad y corregir errores. Nunca recopilamos el contenido de las grabaciones, los títulos de las ventanas, las rutas de los archivos ni información personal."
+description = "Cosmoxyn Loom usa telemetría anónima para mejorar la fiabilidad y corregir errores. Nunca recopilamos el contenido de las grabaciones, los títulos de las ventanas, las rutas de los archivos ni información personal."
 label = "Compartir telemetría anónima"
 [settings.prompt]
 ok = "Aceptar"
@@ -367,7 +367,7 @@ screen_region = "Región de pantalla"
 [settings.options.post_studio]
 do_nothing = "No hacer nada"
 open_editor = "Abrir el editor"
-show_cap = "Mostrar Cap"
+show_cap = "Mostrar Cosmoxyn Loom"
 
 [settings.options.post_screenshot]
 copy = "Copiar al portapapeles"
@@ -386,14 +386,14 @@ quarter = "Un cuarto"
 
 [settings.shortcuts]
 blocked_while_recording = "No se pueden cambiar los atajos mientras esta grabación usa su tecla de detener. Detén la grabación primero."
-cancelling_description = "Para capturas y grabaciones iniciadas desde un atajo o el icono de Cap."
+cancelling_description = "Para capturas y grabaciones iniciadas desde un atajo o el icono de Cosmoxyn Loom."
 cancelling_title = "Cancelación"
 closing_editor_description = "Para el editor de capturas y el editor de vídeo."
 closing_editor_title = "Cierre del editor"
 needs_modifier_macos = "Incluye ⌘, ⌃ o ⌥ para que el atajo no interfiera al escribir."
 needs_modifier_other = "Incluye Ctrl, Alt o Win para que el atajo no interfiera al escribir."
 record_shortcut = "Asignar atajo"
-recording_description = "Empieza a grabar sin abrir Cap primero."
+recording_description = "Empieza a grabar sin abrir Cosmoxyn Loom primero."
 recording_hint = "Pulsa las teclas que quieras usar. Esc cancela y Supr lo quita."
 recording_title = "Grabación"
 saved = "Guardado. Pulsa {keys} en cualquier app para {effect}."
@@ -406,7 +406,7 @@ unsupported_key = "Esa tecla no se puede usar en un atajo. Prueba con una letra,
 while_recording_title = "Durante la grabación"
 
 [settings.shortcuts.after_screenshot]
-hint = "Para cada captura, desde un atajo o desde Cap"
+hint = "Para cada captura, desde un atajo o desde Cosmoxyn Loom"
 title = "Después de una captura"
 
 [settings.shortcuts.after_studio]
@@ -426,19 +426,19 @@ hint = "Cuando se cierra el último"
 title = "Al cerrar el editor"
 
 [settings.shortcuts.outcome]
-cancel_show_cap = "Mostrar Cap"
+cancel_show_cap = "Mostrar Cosmoxyn Loom"
 cancel_show_cap_hint = "Volver a la grabadora"
 cancel_stay_hidden = "Seguir oculto"
-cancel_stay_hidden_hint = "Salvo que Cap estuviera abierto"
-editor_close_show_cap = "Mostrar Cap"
+cancel_stay_hidden_hint = "Salvo que Cosmoxyn Loom estuviera abierto"
+editor_close_show_cap = "Mostrar Cosmoxyn Loom"
 editor_close_show_cap_hint = "Volver a la grabadora"
 editor_close_stay_hidden = "Seguir oculto"
-editor_close_stay_hidden_hint = "Hasta que abras Cap"
+editor_close_stay_hidden_hint = "Hasta que abras Cosmoxyn Loom"
 instant_copy_link = "Solo copiar el enlace"
 instant_copy_link_hint = "No se abre nada"
 instant_open_link = "Abrir el enlace"
 instant_open_link_hint = "En tu navegador"
-instant_show_cap = "Mostrar Cap"
+instant_show_cap = "Mostrar Cosmoxyn Loom"
 instant_show_cap_hint = "Volver a la grabadora"
 saved_to_library = "Se guarda en la biblioteca"
 screenshot_copy = "Copiar"
@@ -451,7 +451,7 @@ screenshot_open_editor_hint = "Anotar primero"
 studio_do_nothing = "No hacer nada"
 studio_open_editor = "Abrir el editor"
 studio_open_editor_hint = "Editar enseguida"
-studio_show_cap = "Mostrar Cap"
+studio_show_cap = "Mostrar Cosmoxyn Loom"
 studio_show_cap_hint = "Volver a la grabadora"
 
 [settings.shortcuts.label]
@@ -476,7 +476,7 @@ add_marker = "marcar este momento en una grabación Studio"
 cycle_mode = "cambiar entre los modos Studio, Instant y Captura de pantalla"
 instant_copy = "grabar la pantalla o ventana seleccionada en modo Instant y copiar el enlace para compartir al detenerla"
 instant_copy_and_open = "grabar la pantalla o ventana seleccionada en modo Instant y copiar y abrir el enlace para compartir al detenerla"
-open_picker = "abrir Cap para elegir qué grabar"
+open_picker = "abrir Cosmoxyn Loom para elegir qué grabar"
 pause = "pausar la grabación actual o reanudarla"
 picker_area_instant = "seleccionar un área y luego grabarla en modo Instant"
 picker_area_screenshot = "seleccionar un área y luego hacerle una captura de pantalla"
@@ -509,7 +509,7 @@ add_marker = "Marcar este momento en una grabación Studio."
 cycle_mode = "Cambiar entre los modos Studio, Instant y Captura de pantalla."
 instant_copy = "Grabar la pantalla o ventana seleccionada en modo Instant y copiar el enlace para compartir al detenerla."
 instant_copy_and_open = "Grabar la pantalla o ventana seleccionada en modo Instant y copiar y abrir el enlace para compartir al detenerla."
-open_picker = "Abrir Cap para elegir qué grabar."
+open_picker = "Abrir Cosmoxyn Loom para elegir qué grabar."
 pause = "Pausar la grabación actual o reanudarla."
 picker_area_instant = "Seleccionar un área y luego grabarla en modo Instant."
 picker_area_screenshot = "Seleccionar un área y luego hacerle una captura de pantalla."
@@ -745,12 +745,12 @@ add_condition = "Añadir condición"
 auto_name_empty = "Automatización: {trigger}"
 browse = "Examinar"
 check_compatibility = "Comprobar compatibilidad"
-compatibility_checked = "Compatibilidad comprobada: esta automatización todavía no se ejecuta en Cap. Las reglas guardadas siguen disponibles para la CLI de Cap. No se ejecutó ninguna acción."
+compatibility_checked = "Compatibilidad comprobada: esta automatización todavía no se ejecuta en Cosmoxyn Loom. Las reglas guardadas siguen disponibles para la CLI de Cap. No se ejecutó ninguna acción."
 condition_never_matches = "Esta condición nunca se cumple con el disparador seleccionado."
 copy_link = "Copiar el enlace al portapapeles"
 dangerous = "En la CLI de Cap, esta automatización ejecuta comandos o envía solicitudes de red con tus permisos. Usa solo valores de confianza."
 delete = "Eliminar"
-description = "Las reglas se comparten con la CLI de Cap. Cap guarda estas reglas, pero todavía no ejecuta automatizaciones."
+description = "Las reglas se comparten con la CLI de Cap. Cosmoxyn Loom guarda estas reglas, pero todavía no ejecuta automatizaciones."
 empty_description = "Elige una plantilla de abajo para empezar con un clic o crea la tuya desde cero."
 empty_title = "Aún no hay automatizaciones"
 enabled = "Activada"
@@ -942,7 +942,7 @@ description = "Haz una captura y la tendrás lista para pegar."
 name = "Copiar automáticamente las nuevas capturas"
 
 [settings.automations.template.ocr_screenshot]
-description = "Cap lee el texto de tu captura y lo copia por ti."
+description = "Cosmoxyn Loom lee el texto de tu captura y lo copia por ti."
 name = "Sacar el texto de las capturas"
 
 [settings.automations.template.save_screenshot]
@@ -997,10 +997,10 @@ system_audio_on = "Con audio del sistema"
 
 [main.device.access]
 allow_access = "Permitir acceso"
-camera_denied = "Cap no puede usar tu cámara. Actívala en Ajustes del Sistema."
-camera_needed = "Cap necesita tu permiso para usar tu cámara."
-microphone_denied = "Cap no puede usar tu micrófono. Actívalo en Ajustes del Sistema."
-microphone_needed = "Cap necesita tu permiso para usar tu micrófono."
+camera_denied = "Cosmoxyn Loom no puede usar tu cámara. Actívala en Ajustes del Sistema."
+camera_needed = "Cosmoxyn Loom necesita tu permiso para usar tu cámara."
+microphone_denied = "Cosmoxyn Loom no puede usar tu micrófono. Actívalo en Ajustes del Sistema."
+microphone_needed = "Cosmoxyn Loom necesita tu permiso para usar tu micrófono."
 open_system_settings = "Abrir Ajustes del Sistema"
 turn_on_in_settings = "Activar en Ajustes"
 
@@ -1094,7 +1094,7 @@ personal = "Personal"
 
 [main.recording]
 cancel = "Cancelar grabación"
-paused_notice = "Grabación en pausa. Cap se ocultará antes de reanudar."
+paused_notice = "Grabación en pausa. Cosmoxyn Loom se ocultará antes de reanudar."
 resume = "Reanudar"
 starting = "Iniciando..."
 starts_in = "La grabación empieza en {remaining}"
@@ -1113,14 +1113,14 @@ title = "Grabación incompleta"
 
 [main.recovery.error]
 nothing_saved = "No se guardó ningún vídeo antes de que se detuviera esta grabación, así que no hay nada que recuperar. Sus archivos siguen en {path}."
-rebuild_failed = "Cap no pudo reconstruir esta grabación ({error}). No se ha eliminado nada y los archivos originales están en {path}."
+rebuild_failed = "Cosmoxyn Loom no pudo reconstruir esta grabación ({error}). No se ha eliminado nada y los archivos originales están en {path}."
 storage = "No hay suficiente espacio libre para recuperar esta grabación ({error}). Libera espacio y vuelve a pulsar Recuperar. No se ha eliminado nada y los archivos están en {path}."
 
 [main.sign_in]
 message = "Con el modo Instant, la grabación se sube mientras grabas, así que tu enlace para compartir está listo en cuanto te detienes."
 not_now = "Ahora no"
 open_browser_again = "Volver a abrir el navegador"
-pending_message = "Termina de iniciar sesión en Cap en tu navegador. Cap volverá aquí y abrirá la grabadora cuando acabes."
+pending_message = "Termina de iniciar sesión en Cosmoxyn Loom en tu navegador. Cosmoxyn Loom volverá aquí y abrirá la grabadora cuando acabes."
 sign_in = "Iniciar sesión"
 timed_out = "Se agotó el tiempo para iniciar sesión. Inténtalo de nuevo."
 title = "Inicia sesión para usar el modo Instant"
@@ -1129,7 +1129,7 @@ waiting = "Esperando a tu navegador"
 
 [main.storage]
 blocked = "Solo hay {available} GB disponibles en tu unidad de grabación. Libera espacio para tener al menos 512 MB disponibles antes de grabar."
-can_start = "Solo hay {available} GB disponibles en tu unidad de grabación. Cap se detendrá automáticamente si queda poco espacio y conservará tu grabación."
+can_start = "Solo hay {available} GB disponibles en tu unidad de grabación. Cosmoxyn Loom se detendrá automáticamente si queda poco espacio y conservará tu grabación."
 check_failed = "No se pudo comprobar el almacenamiento de grabación: {error}"
 record_anyway = "Grabar de todos modos"
 title = "Poco almacenamiento"
@@ -1149,7 +1149,7 @@ window = "Ventana"
 
 [controls]
 disk_full_resume = "No hay espacio suficiente para reanudar. Libera espacio e inténtalo de nuevo, o pulsa Detener para guardar."
-low_storage = "Poco almacenamiento. Cap se detendrá pronto para guardar tu grabación."
+low_storage = "Poco almacenamiento. Cosmoxyn Loom se detendrá pronto para guardar tu grabación."
 paused_for_sleep = "La grabación se pausó porque tu Mac entró en reposo. Reanúdala cuando quieras o pulsa Detener para guardarla."
 
 [controls.confirm]
@@ -1190,7 +1190,7 @@ mirror_message = "La vista previa de tu cámara no está en espejo."
 mirror_title = "Espejo no disponible"
 
 [camera.issue]
-access_message = "Haz clic para permitir que Cap use tu cámara en Ajustes del Sistema."
+access_message = "Haz clic para permitir que Cosmoxyn Loom use tu cámara en Ajustes del Sistema."
 access_title = "Se necesita acceso a la cámara"
 generic = "No se pudo iniciar la cámara seleccionada. Elige otra cámara o vuelve a conectar esta."
 invalid_format = "Esta cámara no indicó ningún formato de captura utilizable."
@@ -1206,8 +1206,8 @@ cutout = "Recorte"
 
 [onboarding.customize]
 footer = "Puedes cambiar todo esto en cualquier momento en Ajustes"
-subtitle = "Personaliza todo, desde los atajos de teclado hasta el almacenamiento. Cap se adapta a tu forma de trabajar."
-title = "Haz que Cap sea tuyo"
+subtitle = "Personaliza todo, desde los atajos de teclado hasta el almacenamiento. Cosmoxyn Loom se adapta a tu forma de trabajar."
+title = "Haz que Cosmoxyn Loom sea tuyo"
 
 [onboarding.customize.domain]
 description = "Usa tu propio dominio en los enlaces para compartir en lugar de cap.so"
@@ -1230,7 +1230,7 @@ background = "FONDO"
 copied = "¡Copiado!"
 copied_to_clipboard = "Copiado al portapapeles"
 copy = "Copiar"
-editor = "Editor de Cap"
+editor = "Editor de Cosmoxyn Loom"
 export = "Exportar"
 export_complete = "¡Exportación completada!"
 exporting = "Exportando..."
@@ -1259,15 +1259,15 @@ subtitle = "Todo lo que necesitas saber para empezar."
 title = "Preguntas frecuentes"
 
 [onboarding.faq.free]
-answer = "Cap es gratis para uso personal. Para equipos y uso comercial, consulta nuestros planes."
-question = "¿Cap es gratis?"
+answer = "Cosmoxyn Loom es gratis para uso personal. Para equipos y uso comercial, consulta nuestros planes."
+question = "¿Cosmoxyn Loom es gratis?"
 
 [onboarding.faq.instant_vs_studio]
 answer = "Con el modo Instant, la grabación se sube mientras grabas: detén la grabación y tendrás un enlace para compartir al momento. El modo Studio graba localmente con calidad completa para que puedas editar con fondos, efectos y más antes de compartir."
 question = "¿Qué diferencia hay entre Instant y Studio?"
 
 [onboarding.faq.sharing]
-answer = "En el modo Instant obtienes un enlace para compartir automáticamente al detener la grabación. En el modo Studio, exporta tu vídeo editado y compártelo a través de la nube de Cap o guárdalo localmente."
+answer = "En el modo Instant obtienes un enlace para compartir automáticamente al detener la grabación. En el modo Studio, exporta tu vídeo editado y compártelo a través de la nube de Cosmoxyn Loom o guárdalo localmente."
 question = "¿Cómo funciona el uso compartido?"
 
 [onboarding.faq.shortcuts]
@@ -1275,7 +1275,7 @@ answer = "Ve a Ajustes → Atajos en cualquier momento para personalizar todos t
 question = "¿Puedo cambiar mis atajos más adelante?"
 
 [onboarding.faq.storage]
-answer = "Todas las grabaciones se guardan localmente en tu ordenador. En el modo Instant también se suben a la nube de Cap para compartirlas fácilmente. Puedes gestionar el almacenamiento en Ajustes."
+answer = "Todas las grabaciones se guardan localmente en tu ordenador. En el modo Instant también se suben a la nube de Cosmoxyn Loom para compartirlas fácilmente. Puedes gestionar el almacenamiento en Ajustes."
 question = "¿Dónde se guardan mis grabaciones?"
 
 [onboarding.modes.instant]
@@ -1307,20 +1307,20 @@ title = "Modo Studio"
 
 [onboarding.nav]
 back = "←  Atrás"
-continue_to_cap = "Continuar a Cap"
+continue_to_cap = "Continuar a Cosmoxyn Loom"
 keyboard_hint = "Pulsa Intro ↵ o usa las flechas ← →"
 next = "Continuar"
 permissions_needed = "Concede los permisos necesarios para continuar"
-relaunch = "Reiniciar Cap"
+relaunch = "Reiniciar Cosmoxyn Loom"
 skip = "Omitir el recorrido"
-start = "Empezar a usar Cap"
+start = "Empezar a usar Cosmoxyn Loom"
 
 [onboarding.overview]
-subtitle = "Ya busques rapidez, calidad de estudio o una captura rápida, Cap tiene un modo para ello."
+subtitle = "Ya busques rapidez, calidad de estudio o una captura rápida, Cosmoxyn Loom tiene un modo para ello."
 title = "Una app para cada forma de trabajar"
 
 [onboarding.toggle]
-subtitle = "Cambia de modo con un solo clic desde la ventana principal de Cap."
+subtitle = "Cambia de modo con un solo clic desde la ventana principal de Cosmoxyn Loom."
 title = "Cambia de modo cuando quieras"
 
 [onboarding.welcome]
@@ -1340,7 +1340,7 @@ restart = "Reiniciar para actualizar…"
 
 [settings.general.updates.download_policy]
 auto = "Automático"
-description = "Elige si Cap descarga las actualizaciones automáticamente."
+description = "Elige si Cosmoxyn Loom descarga las actualizaciones automáticamente."
 label = "Descargas de actualizaciones"
 manual = "Preguntar antes"
 never = "Nunca"
@@ -1392,20 +1392,20 @@ no_microphone_body = "Esta grabación no incluirá tu voz."
 open_recording_failed = "No se pudo abrir esta grabación: {error}"
 
 [dialog.capture]
-approve_shortcut = "Aprueba un atajo de grabación o activa el icono de detener de Cap en la bandeja cuando aparezca. La grabación no ha empezado."
+approve_shortcut = "Aprueba un atajo de grabación o activa el icono de detener de Cosmoxyn Loom en la bandeja cuando aparezca. La grabación no ha empezado."
 area_unavailable = "El área seleccionada cambió o ya no está disponible. Vuelve a seleccionarla."
 camera_needs_x11 = "En Linux, las superposiciones de cámara de Instant requieren un escritorio X11"
-camera_notice = "Cap ocultará la vista previa de la cámara y los controles de grabación. La cámara seleccionada seguirá grabándose como una pista editable aparte."
-camera_notice_instant = "Cap ocultará su vista previa y sus controles. La cámara seleccionada aparecerá en la posición de su vista previa con la forma y los efectos elegidos. Mantén toda la vista previa dentro del área de captura. Abrir Cap detendrá esta grabación Instant antes de mostrar sus controles."
+camera_notice = "Cosmoxyn Loom ocultará la vista previa de la cámara y los controles de grabación. La cámara seleccionada seguirá grabándose como una pista editable aparte."
+camera_notice_instant = "Cosmoxyn Loom ocultará su vista previa y sus controles. La cámara seleccionada aparecerá en la posición de su vista previa con la forma y los efectos elegidos. Mantén toda la vista previa dentro del área de captura. Abrir Cosmoxyn Loom detendrá esta grabación Instant antes de mostrar sus controles."
 camera_outside_area = "Mueve toda la vista previa de la cámara dentro del área de captura antes de iniciar la grabación Instant"
 camera_preview_closed = "Abre la vista previa de la cámara seleccionada antes de grabar en Instant"
 cleanup_incomplete = "La limpieza de la grabación no se completó: {error}. No se puede iniciar una nueva grabación."
 devices_changed = "Los dispositivos seleccionados cambiaron. Vuelve a empezar para confirmar las nuevas entradas de grabación."
 devices_changed_before_start = "Los dispositivos seleccionados cambiaron antes de empezar la grabación. Vuelve a empezar para confirmar las entradas."
-shortcut_conflict = "Ctrl+Shift+F9 está asignado a otra acción de Cap. Cambia ese atajo antes de grabar."
-shortcut_description = "Iniciar o detener esta grabación de Cap"
+shortcut_conflict = "Ctrl+Shift+F9 está asignado a otra acción de Cosmoxyn Loom. Cambia ese atajo antes de grabar."
+shortcut_description = "Iniciar o detener esta grabación de Cosmoxyn Loom"
 shortcut_hint = "Pulsa y suelta {shortcut} para empezar. Usa el mismo atajo para detener. Este atajo temporal no cambia tus ajustes."
-tray_stop_hint = "Activa el icono de detener de Cap en la bandeja para empezar. Vuelve a activarlo para detener. La grabación no empezará hasta que uses ese control."
+tray_stop_hint = "Activa el icono de detener de Cosmoxyn Loom en la bandeja para empezar. Vuelve a activarlo para detener. La grabación no empezará hasta que uses ese control."
 window_unavailable = "La ventana seleccionada ya no está disponible. Vuelve a seleccionarla."
 
 [dialog.clipboard]
@@ -1424,7 +1424,7 @@ editor_changed = "El editor cambió mientras se confirmaba la eliminación. La g
 editor_closed = "El editor ya se cerró. La grabación no se eliminó."
 failed = "No se pudo eliminar la grabación: {error}"
 failed_title = "No se pudo eliminar la grabación"
-finishing_body = "Cap está esperando a que termine la limpieza de la grabación antes de completar la eliminación."
+finishing_body = "Cosmoxyn Loom está esperando a que termine la limpieza de la grabación antes de completar la eliminación."
 finishing_title = "La eliminación aún está terminando"
 in_use = "Esta grabación aún está en uso. Termina o cancela su subida e inténtalo de nuevo: {error}"
 open_in_editor = "Esta grabación está abierta en el editor. Cierra el editor e inténtalo de nuevo."
@@ -1439,7 +1439,7 @@ export_filter = "Exportación"
 failed = "El cuadro de diálogo de archivos no pudo completarse: {error}"
 images_filter = "Imágenes"
 unavailable_title = "Cuadro de diálogo de archivos no disponible"
-unconfirmed = "Cap no pudo confirmar que el cuadro de diálogo de archivos se cerró. Cierra cualquier cuadro de diálogo abierto y reinicia Cap antes de volver a intentarlo."
+unconfirmed = "Cosmoxyn Loom no pudo confirmar que el cuadro de diálogo de archivos se cerró. Cierra cualquier cuadro de diálogo abierto y reinicia Cosmoxyn Loom antes de volver a intentarlo."
 
 [dialog.mode_select]
 instant = "Comparte al instante con un enlace. Se sube mientras grabas."
@@ -1455,7 +1455,7 @@ stopping = "Queda poco espacio. Deteniendo y guardando tu grabación…"
 
 [dialog.teleprompter]
 cue_markers = "Marcadores"
-hidden = "Esta ventana no aparece en las grabaciones de Cap"
+hidden = "Esta ventana no aparece en las grabaciones de Cosmoxyn Loom"
 mirror = "Texto en espejo"
 paused = "Desplazamiento en pausa junto con la grabación"
 placeholder = "Pega o escribe tu guion…"
@@ -1532,7 +1532,7 @@ take_screenshot = "Hacer captura de pantalla"
 size_title = "Cambiar el tamaño de la ventana"
 size_body = "Ajusta la ventana a una proporción o a un tamaño exacto antes de grabar."
 size_needs_accessibility_title = "Para cambiar el tamaño se necesita Accesibilidad"
-size_needs_accessibility_body = "Activa Cap en Accesibilidad, en Ajustes del Sistema, para cambiar el tamaño de las ventanas de otras apps."
+size_needs_accessibility_body = "Activa Cosmoxyn Loom en Accesibilidad, en Ajustes del Sistema, para cambiar el tamaño de las ventanas de otras apps."
 size_unavailable_title = "No se puede cambiar el tamaño"
 size_unavailable_body = "Wayland no permite que las apps cambien el tamaño de las ventanas de otras apps."
 focus_title = "Modo enfoque"
@@ -1548,7 +1548,7 @@ center_description = "Mueve la ventana al centro cuando la eliges"
 [permission.guide]
 accessibility_body = "Suéltalo en la lista «Accesibilidad» de arriba y asegúrate de que su interruptor esté activado."
 screen_body = "Suéltalo en la lista «Grabación de pantalla y audio del sistema» de arriba y asegúrate de que su interruptor esté activado."
-title = "Arrastra Cap a la lista"
+title = "Arrastra Cosmoxyn Loom a la lista"
 
 [permission.name]
 accessibility = "Accesibilidad"
@@ -1559,18 +1559,18 @@ screen_recording = "Grabación de pantalla"
 [permission.onboarding]
 open_settings_again = "Abrir Ajustes del Sistema otra vez"
 skip = "Omitir por ahora"
-switch_on_title = "Activa Cap en Ajustes del Sistema"
+switch_on_title = "Activa Cosmoxyn Loom en Ajustes del Sistema"
 
 [permission.onboarding.accessibility]
 allow = "Permitir accesibilidad"
-body = "La accesibilidad permite que Cap vea tus clics y tu cursor, solo en este Mac, para que el zoom automático sepa dónde mirar."
+body = "La accesibilidad permite que Cosmoxyn Loom vea tus clics y tu cursor, solo en este Mac, para que el zoom automático sepa dónde mirar."
 done_body = "El zoom automático puede seguir tus clics."
 done_title = "La accesibilidad está activada"
-title = "Deja que Cap siga tu cursor"
+title = "Deja que Cosmoxyn Loom siga tu cursor"
 
 [permission.onboarding.all_set]
-body = "Cap tiene todo lo que necesita. Ahora, un vistazo rápido a lo que puede hacer."
-regained = "Gracias. Cap ya puede volver a grabar."
+body = "Cosmoxyn Loom tiene todo lo que necesita. Ahora, un vistazo rápido a lo que puede hacer."
+regained = "Gracias. Cosmoxyn Loom ya puede volver a grabar."
 title = "Todo listo"
 
 [permission.onboarding.camera]
@@ -1578,41 +1578,41 @@ allow = "Permitir cámara"
 body = "Aparece en una esquina de tus grabaciones. Omítelo si no lo necesitas."
 done_body = "Puedes añadir tu cámara a cualquier grabación."
 done_title = "La cámara está activada"
-title = "Deja que Cap te vea"
+title = "Deja que Cosmoxyn Loom te vea"
 
 [permission.onboarding.checklist]
 lede = "macOS te pedirá primero que autorices algunas cosas. Solo lleva un minuto."
 regained_lede = "Algo se desactivó en Ajustes del Sistema. Vuelve a activarlo para seguir grabando."
-regained_title = "Cap necesita recuperar un permiso"
-title = "Preparemos Cap"
+regained_title = "Cosmoxyn Loom necesita recuperar un permiso"
+title = "Preparemos Cosmoxyn Loom"
 
 [permission.onboarding.hint]
-drag_into_list = "Arrastra Cap desde el panel bajo Ajustes del Sistema a la lista. ¿Ya aparece? Solo actívalo."
-find_in_list = "Busca Cap en la lista y actívalo. Si macOS te preguntó antes, elige «Abrir Ajustes del Sistema»."
-no_prompt = "¿No apareció ningún aviso? Activa Cap en Ajustes del Sistema."
-open_settings = "Abre Ajustes del Sistema, busca Cap en la lista y actívalo."
-turned_off = "Se desactivó antes, así que activa Cap en Ajustes del Sistema. O omítelo por ahora."
+drag_into_list = "Arrastra Cosmoxyn Loom desde el panel bajo Ajustes del Sistema a la lista. ¿Ya aparece? Solo actívalo."
+find_in_list = "Busca Cosmoxyn Loom en la lista y actívalo. Si macOS te preguntó antes, elige «Abrir Ajustes del Sistema»."
+no_prompt = "¿No apareció ningún aviso? Activa Cosmoxyn Loom en Ajustes del Sistema."
+open_settings = "Abre Ajustes del Sistema, busca Cosmoxyn Loom en la lista y actívalo."
+turned_off = "Se desactivó antes, así que activa Cosmoxyn Loom en Ajustes del Sistema. O omítelo por ahora."
 
 [permission.onboarding.microphone]
 allow = "Permitir micrófono"
 body = "Añade tu voz a tus grabaciones. Puedes omitirlo y activarlo más tarde."
 done_body = "Tu voz puede aparecer en tus grabaciones."
 done_title = "El micrófono está activado"
-title = "Deja que Cap te oiga"
+title = "Deja que Cosmoxyn Loom te oiga"
 
 [permission.onboarding.relaunch]
-body = "macOS activa la grabación de pantalla cuando Cap se reinicia. Continuarás justo aquí."
+body = "macOS activa la grabación de pantalla cuando Cosmoxyn Loom se reinicia. Continuarás justo aquí."
 button = "Reiniciar"
-hint = "¿Lo activaste y sigue esperando? Reinicia Cap para aplicarlo."
-later = "macOS lo aplica cuando Cap se reinicia. Puedes hacerlo cuando termines aquí."
+hint = "¿Lo activaste y sigue esperando? Reinicia Cosmoxyn Loom para aplicarlo."
+later = "macOS lo aplica cuando Cosmoxyn Loom se reinicia. Puedes hacerlo cuando termines aquí."
 title = "Un reinicio y listo"
 
 [permission.onboarding.screen]
 allow = "Permitir grabación de pantalla"
-body = "La grabación de pantalla permite que Cap capture tus pantallas, ventanas y el audio del sistema."
-done_body = "Cap puede capturar tu pantalla."
+body = "La grabación de pantalla permite que Cosmoxyn Loom capture tus pantallas, ventanas y el audio del sistema."
+done_body = "Cosmoxyn Loom puede capturar tu pantalla."
 done_title = "La grabación de pantalla está activada"
-title = "Deja que Cap vea tu pantalla"
+title = "Deja que Cosmoxyn Loom vea tu pantalla"
 
 [permission.onboarding.status]
 allowed = "Permitido"
@@ -1681,7 +1681,7 @@ renderer_not_running = "El renderizador de capturas de pantalla no está en ejec
 renderer_stopped = "El renderizador se detuvo antes de terminar la exportación"
 save_project = "Error al guardar el proyecto: {error}"
 serialize = "No se pudo serializar la configuración de la captura de pantalla: {error}"
-sign_in_to_share = "Inicia sesión en Cap en tu navegador y vuelve a compartir"
+sign_in_to_share = "Inicia sesión en Cosmoxyn Loom en tu navegador y vuelve a compartir"
 too_large = "Las dimensiones de la imagen superan el máximo: {width}x{height}"
 upgrade_required = "Esta función requiere un plan superior"
 upload_task = "La tarea de subida falló: {error}"
@@ -2041,7 +2041,7 @@ remove_default = "Quitar como predeterminado"
 rename = "Renombrar"
 rename_title = "Renombrar preajuste de estilo"
 save = "Guardar estilo como preajuste"
-save_failed = "No se pudieron guardar los preajustes. Cap no puede escribir su archivo de ajustes."
+save_failed = "No se pudieron guardar los preajustes. Cosmoxyn Loom no puede escribir su archivo de ajustes."
 set_default = "Establecer como predeterminado"
 tooltip = "Preajustes de estilo"
 update = "Actualizar con el estilo actual"
@@ -2132,8 +2132,8 @@ title = "Título"
 typewriter = "Máquina de escribir"
 
 [editor.panel.text_preset.sample]
-caption = "Grabado con Cap"
-cinematic = "Capítulo uno"
+caption = "Grabado con Cosmoxyn Loom"
+cinematic = "Cosmoxyn Loomítulo uno"
 gradient = "Texto bonito"
 headline = "Lanza más rápido"
 highlight = "la parte importante"
@@ -2143,7 +2143,7 @@ name_tag = "Richie · Fundador"
 neon = "Brilla"
 quote = "«Que parezca fácil»"
 sticker = "¡Bum!"
-title = "Te presentamos Cap"
+title = "Te presentamos Cosmoxyn Loom"
 typewriter = "escribiendo…"
 
 [editor.panel.text_segment]
@@ -2440,7 +2440,7 @@ open_file = "Abrir archivo"
 open_link = "Abrir enlace"
 retry_copy = "Reintentar copia"
 reuploaded = "Tu última edición está lista en el mismo enlace"
-uploaded = "Tu Cap se subió correctamente"
+uploaded = "Tu video se subió correctamente"
 
 [editor.export.estimate]
 gigabytes = "~{value} GB"
@@ -2623,11 +2623,11 @@ generate = "Generar subtítulos"
 generate_failed = "No se pudieron generar los subtítulos: {reason}"
 generating = "Generando..."
 highlight_color = "Color de resaltado"
-highlight_note = "Esta es la primera versión de los subtítulos en Cap. El resaltado de la palabra activa puede ser impreciso en algunas situaciones. Estamos trabajando en una solución que llegará en próximas versiones."
+highlight_note = "Esta es la primera versión de los subtítulos en Cosmoxyn Loom. El resaltado de la palabra activa puede ser impreciso en algunas situaciones. Estamos trabajando en una solución que llegará en próximas versiones."
 highlight_style = "Estilo de resaltado"
 horizontal_position = "Posición horizontal"
 intel_unavailable = "Los modelos de subtítulos Parakeet no están disponibles en Mac con Intel. Los modelos Whisper siguen disponibles."
-keep_open = "Mantén Cap abierto mientras se descarga el modelo. Si el editor se recarga, se volverá a conectar automáticamente."
+keep_open = "Mantén Cosmoxyn Loom abierto mientras se descarga el modelo. Si el editor se recarga, se volverá a conectar automáticamente."
 language_label = "Idioma"
 model_downloaded = "Modelo {model} descargado"
 model_label = "Modelo"
@@ -2773,7 +2773,7 @@ top_left = "Arriba a la izquierda"
 top_right = "Arriba a la derecha"
 
 [editor.tabs.sync]
-auto_description = "Cap calculó estos desfases automáticamente para mantener el audio sincronizado con el vídeo. Ajústalos si algo aún no suena bien."
+auto_description = "Cosmoxyn Loom calculó estos desfases automáticamente para mantener el audio sincronizado con el vídeo. Ajústalos si algo aún no suena bien."
 auto_synced = "Sincronizado automáticamente"
 camera = "Desfase de la cámara"
 clip = "Clip {number}"
@@ -3196,32 +3196,32 @@ zoom_all = { one = "{count} seleccionado", other = "Los {count} seleccionados" }
 zoom_some = { one = "{count} de {total} seleccionado", other = "{count} de {total} seleccionados" }
 
 [dialog.quit]
-canceled = "Se canceló la salida: {error}. Cap seguirá abierto para que puedas terminar o recuperar la grabación."
+canceled = "Se canceló la salida: {error}. Cosmoxyn Loom seguirá abierto para que puedas terminar o recuperar la grabación."
 files_kept = "Todo lo grabado hasta ahora se queda en la carpeta de la grabación."
-keep_open = "Mantener Cap abierto"
-pending = "Se canceló la salida porque la grabación todavía se está deteniendo. Cap seguirá abierto. Usa Detener cuando esté disponible y vuelve a intentar salir."
+keep_open = "Mantener Cosmoxyn Loom abierto"
+pending = "Se canceló la salida porque la grabación todavía se está deteniendo. Cosmoxyn Loom seguirá abierto. Usa Detener cuando esté disponible y vuelve a intentar salir."
 quit_anyway = "Salir de todos modos"
-still_open = "Cap sigue abierto"
-unconfirmed = "Se canceló la salida porque no se pudo confirmar que la grabación se detuviera. Cap seguirá abierto. Usa Detener y vuelve a intentar salir."
+still_open = "Cosmoxyn Loom sigue abierto"
+unconfirmed = "Se canceló la salida porque no se pudo confirmar que la grabación se detuviera. Cosmoxyn Loom seguirá abierto. Usa Detener y vuelve a intentar salir."
 
 [dialog.update]
-already_getting = "Cap ya está preparando la versión {version}."
-available = "La versión {version} de Cap está disponible. Cap la descargará en segundo plano y te avisará cuando esté lista para instalarse."
-busy = "Termina tu grabación, exportación, subida, importación o transcripción antes de actualizar Cap."
-busy_title = "Cap está ocupado"
+already_getting = "Cosmoxyn Loom ya está preparando la versión {version}."
+available = "La versión {version} de Cosmoxyn Loom está disponible. Cosmoxyn Loom la descargará en segundo plano y te avisará cuando esté lista para instalarse."
+busy = "Termina tu grabación, exportación, subida, importación o transcripción antes de actualizar Cosmoxyn Loom."
+busy_title = "Cosmoxyn Loom está ocupado"
 check_failed = "No se pudieron buscar actualizaciones: {error}"
 download = "Descargar"
 download_failed = "No se pudo descargar la versión {version}: {error}"
 failed = "{message}\n\nSiempre puedes descargar la última versión desde Cap.so/download."
 install_failed = "No se pudo instalar la versión {version}: {error}"
 later = "Más tarde"
-no_update = "Ya estás usando la última versión de Cap."
+no_update = "Ya estás usando la última versión de Cosmoxyn Loom."
 no_update_title = "No hay actualizaciones disponibles"
 not_now = "Ahora no"
 package_not_installed = "No se instaló el paquete. Acepta el aviso del sistema o instálalo desde Cap.so/download."
-ready = "Cap {version} está listo. Reinicia Cap para terminar de actualizar."
+ready = "Cosmoxyn Loom {version} está listo. Reinicia Cosmoxyn Loom para terminar de actualizar."
 restart_now = "Reiniciar ahora"
-title = "Actualizar Cap"
+title = "Actualizar Cosmoxyn Loom"
 
 [message.recording]
 task_failed = "La tarea de grabación ha fallado."

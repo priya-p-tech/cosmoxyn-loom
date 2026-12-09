@@ -3351,7 +3351,10 @@ mod tests {
         }
         let message =
             recovery_failure_message(&RecoveryError::VideoConcat(RemuxError::NoFragments), path);
-        assert!(message.starts_with("Cap could not rebuild"), "{message}");
+        assert!(
+            message.starts_with("Cosmoxyn Loom could not rebuild"),
+            "{message}"
+        );
     }
 
     #[test]

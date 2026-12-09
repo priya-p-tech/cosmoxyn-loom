@@ -10,20 +10,19 @@ pub(super) fn install() {
     std::thread::Builder::new()
         .name("cap-url-scheme".into())
         .spawn(move || {
-            if let Err(error) = claim_url_scheme("cap-desktop", &executable) {
-                tracing::warn!(%error, "could not register the cap-desktop link handler");
+            if let Err(error) = claim_url_scheme(crate::app_identity::LINK_SCHEME, &executable) {
+                tracing::warn!(%error, "could not register the app link handler");
             }
         })
         .ok();
 }
 
 fn is_installed_executable(executable: &Path) -> bool {
-    executable
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("Cap.exe"))
-        && !executable
-            .components()
-            .any(|component| component.as_os_str() == "target")
+    executable.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case(&format!("{}.exe", crate::app_identity::MAIN_BINARY_NAME))
+    }) && !executable
+        .components()
+        .any(|component| component.as_os_str() == "target")
 }
 
 fn wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
@@ -115,10 +114,13 @@ mod tests {
     #[test]
     fn only_installed_builds_claim_the_link_scheme() {
         assert!(super::is_installed_executable(Path::new(
-            r"C:\Users\x\AppData\Local\Cap\Cap.exe"
+            r"C:\Users\x\AppData\Local\Cosmoxyn Loom\CosmoxynLoom.exe"
         )));
         assert!(!super::is_installed_executable(Path::new(
-            r"C:\src\Cap\apps\desktop-gpui\target\release\Cap.exe"
+            r"C:\src\cosmoxyn-loom\apps\desktop-gpui\target\release\CosmoxynLoom.exe"
+        )));
+        assert!(!super::is_installed_executable(Path::new(
+            r"C:\Users\x\AppData\Local\Cap\Cap.exe"
         )));
         assert!(!super::is_installed_executable(Path::new(
             r"C:\Users\x\AppData\Local\Cap Classic\Cap Classic.exe"

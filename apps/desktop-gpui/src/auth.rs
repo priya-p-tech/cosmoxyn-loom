@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::store::{self, DEFAULT_SERVER_URL};
 
-pub const PRICING_URL: &str = "https://cap.so/pricing?ref=desktop";
+pub const PRICING_URL: &str = crate::app_identity::REPO_URL;
 
 const CALLBACK_HTML: &str = r#"<!DOCTYPE html>
 <html lang="en">
@@ -20,7 +20,7 @@ const CALLBACK_HTML: &str = r#"<!DOCTYPE html>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-  <title>Signed in — Cap</title>
+  <title>Signed in — Cosmoxyn Loom</title>
   <style>
     html { height: 100%; }
     body { min-height: 100%; margin: 0; padding: 24px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; font-family: system-ui, sans-serif; background: #f8f9fa; color: #12161f; }
@@ -36,7 +36,7 @@ const CALLBACK_HTML: &str = r#"<!DOCTYPE html>
 <body>
   <main>
     <h1>You’re signed in</h1>
-    <p>You can close this tab and return to Cap.</p>
+    <p>You can close this tab and return to Cosmoxyn Loom.</p>
   </main>
 </body>
 </html>
@@ -132,7 +132,7 @@ pub fn begin_sign_in() -> SignInSession {
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let callback = Arc::new(CallbackControl::default());
 
-    // Without a port the server redirects straight to the `cap-desktop://`
+    // Without a port the server redirects straight to the app link scheme's
     // deep link, so a failed bind degrades to the deep-link path instead of
     // failing sign-in outright.
     let local = match start_local_callback(callback.clone()) {
@@ -177,7 +177,7 @@ fn sign_in_request_url(server: &str, port: Option<u16>, local_only: bool) -> Str
 
 impl SignInSession {
     /// Resolve with whichever callback arrives first -- the loopback request or
-    /// the `cap-desktop://` deep link -- or time out.
+    /// the app link scheme's deep link -- or time out.
     pub async fn wait(
         &self,
         timeout: impl Future<Output = ()>,
@@ -232,6 +232,9 @@ impl Drop for SignInSession {
 }
 
 pub fn submit_deep_link(url: &str) {
+    if !crate::app_identity::is_app_link(url) {
+        return;
+    }
     let slot = deep_link_slot();
     let guard = slot.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(slot) = guard.as_ref() {
@@ -352,6 +355,9 @@ pub fn api_client() -> Result<reqwest::Client, AuthApiError> {
 
 static SHARED_API_CLIENT: Mutex<Option<(std::time::SystemTime, reqwest::Client)>> =
     Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) static DEEP_LINK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// Held by every test that resets the shared client or counts its
 /// connections, so a reset on one thread cannot land in another's count.
@@ -746,7 +752,7 @@ mod tests {
 
     #[test]
     fn parses_session_deep_link() {
-        let params = parse_auth_params("cap-desktop://auth?token=tok&user_id=user-2&expires=9")
+        let params = parse_auth_params("cosmoxyn-loom://auth?token=tok&user_id=user-2&expires=9")
             .expect("session");
         assert_eq!(
             params,
@@ -848,6 +854,9 @@ mod tests {
 
     #[test]
     fn a_finished_session_only_clears_its_own_deep_link_slot() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (old_tx, old_rx) = flume::bounded(1);
         let old = SignInSession {
             url: String::new(),
@@ -863,12 +872,61 @@ mod tests {
             tx: new_tx,
         });
         drop(old);
-        submit_deep_link("cap-desktop://signin?api_key=k&user_id=u");
+        submit_deep_link("cosmoxyn-loom://signin?api_key=k&user_id=u");
         assert_eq!(
             new_rx.try_recv().unwrap(),
-            "cap-desktop://signin?api_key=k&user_id=u"
+            "cosmoxyn-loom://signin?api_key=k&user_id=u"
         );
         *deep_link_slot().lock().unwrap() = None;
+    }
+
+    #[test]
+    fn dt02_sign_in_deep_link_accepts_only_the_app_scheme() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (tx, rx) = flume::bounded(8);
+        *deep_link_slot().lock().unwrap() = Some(DeepLinkSlot {
+            session: u64::MAX - 2,
+            tx,
+        });
+        submit_deep_link("cap-desktop://signin?api_key=bad&user_id=u");
+        submit_deep_link("cap://signin?api_key=bad&user_id=u");
+        submit_deep_link("cosmoxyn-loom-evil://signin?api_key=bad&user_id=u");
+        submit_deep_link("cosmoxyn-loom://signin?api_key=k&user_id=u");
+        let received: Vec<String> = rx.try_iter().collect();
+        *deep_link_slot().lock().unwrap() = None;
+        assert_eq!(received, ["cosmoxyn-loom://signin?api_key=k&user_id=u"]);
+        assert_eq!(
+            parse_auth_params(&received[0]),
+            Some(AuthParams::ApiKey {
+                api_key: "k".into(),
+                user_id: "u".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn dt03_a_custom_server_url_in_settings_wins() {
+        let directory = tempfile::tempdir().unwrap();
+        store::set_test_tauri_store_path(Some(directory.path().join("store")));
+        let empty = server_url();
+        assert!(store::set_store_setting(
+            store::GENERAL_SETTINGS,
+            "serverUrl",
+            "https://custom.example.test/".into()
+        ));
+        let custom = server_url();
+        assert!(store::set_store_setting(
+            store::GENERAL_SETTINGS,
+            "serverUrl",
+            "   ".into()
+        ));
+        let blank = server_url();
+        store::set_test_tauri_store_path(None);
+        assert_eq!(empty, crate::app_identity::DEFAULT_SERVER_URL);
+        assert_eq!(custom, "https://custom.example.test");
+        assert_eq!(blank, crate::app_identity::DEFAULT_SERVER_URL);
     }
 
     #[test]

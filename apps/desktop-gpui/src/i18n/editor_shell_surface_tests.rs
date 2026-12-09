@@ -228,7 +228,7 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::export::done::uploaded(),
-            "Your Cap has been uploaded successfully",
+            "Your video has been uploaded successfully",
         ),
         (tr::editor::export::estimate::under_megabyte(), "< 1 MB"),
         (tr::editor::export::estimate::under_second(), "< 1s"),
@@ -500,7 +500,7 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::tabs::captions::highlight_note(),
-            "This is the first version of captions in Cap. Active word highlighting may be inaccurate in some situations. We're working on a fix for this and it will be released in upcoming versions.",
+            "This is the first version of captions in Cosmoxyn Loom. Active word highlighting may be inaccurate in some situations. We're working on a fix for this and it will be released in upcoming versions.",
         ),
         (
             tr::editor::tabs::captions::highlight_style(),
@@ -516,7 +516,7 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::tabs::captions::keep_open(),
-            "Keep Cap open while the model downloads. Editor reloads will reconnect automatically.",
+            "Keep Cosmoxyn Loom open while the model downloads. Editor reloads will reconnect automatically.",
         ),
         (tr::editor::tabs::captions::language::ar(), "Arabic"),
         (tr::editor::tabs::captions::language::auto(), "Auto Detect"),
@@ -762,7 +762,7 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::tabs::position::top_right(), "Top Right"),
         (
             tr::editor::tabs::sync::auto_description(),
-            "Cap calculated these offsets automatically to keep audio in sync with the video. Adjust them if anything still sounds off.",
+            "Cosmoxyn Loom calculated these offsets automatically to keep audio in sync with the video. Adjust them if anything still sounds off.",
         ),
         (tr::editor::tabs::sync::auto_synced(), "Auto-synced"),
         (tr::editor::tabs::sync::camera(), "Camera Offset"),

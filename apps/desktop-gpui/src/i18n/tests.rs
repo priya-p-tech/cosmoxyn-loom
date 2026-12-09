@@ -74,7 +74,7 @@ fn english_matches_the_literals_it_replaced() {
         (tr::tray::recording_mode(), "Recording Mode".into()),
         (tr::tray::open_main_window(), "Open Main Window".into()),
         (tr::tray::previous(), "Previous".into()),
-        (tr::tray::quit(), "Quit Cap".into()),
+        (tr::tray::quit(), "Quit Cosmoxyn Loom".into()),
         (tr::tray::record_area(), "Record Area".into()),
         (tr::tray::record_display(), "Record Display".into()),
         (tr::tray::record_window(), "Record Window".into()),
@@ -88,7 +88,7 @@ fn english_matches_the_literals_it_replaced() {
         (tr::tray::select_mode(), "Select Mode".into()),
         (tr::tray::settings(), "Settings".into()),
         (tr::tray::take_screenshot(), "Take a Screenshot".into()),
-        (tr::tray::tooltip_recording(), "Cap - Stop Recording".into()),
+        (tr::tray::tooltip_recording(), "Cosmoxyn Loom - Stop Recording".into()),
         (tr::tray::upload_logs(), "Upload Logs".into()),
         (
             tr::tray::view_all_recordings(),
@@ -116,7 +116,7 @@ fn english_matches_the_literals_it_replaced() {
         (tr::settings::nav::transcription(), "Transcription".into()),
         (
             tr::settings::general::appearance::description(),
-            "Match Cap to your system theme or pick a fixed look.".into(),
+            "Match Cosmoxyn Loom to your system theme or pick a fixed look.".into(),
         ),
         (
             tr::settings::general::appearance::title(),
@@ -127,12 +127,12 @@ fn english_matches_the_literals_it_replaced() {
         (tr::settings::general::appearance::dark(), "Dark".into()),
         (
             tr::settings::general::app::description(),
-            "Choose how Cap shows up on your system.".into(),
+            "Choose how Cosmoxyn Loom shows up on your system.".into(),
         ),
         (tr::settings::general::app::title(), "App".into()),
         (
             tr::settings::general::app::dock_icon::description(),
-            "Keep Cap in the dock even when no windows are open.".into(),
+            "Keep Cosmoxyn Loom in the dock even when no windows are open.".into(),
         ),
         (
             tr::settings::general::app::dock_icon::label(),
@@ -141,7 +141,7 @@ fn english_matches_the_literals_it_replaced() {
         (
             tr::settings::general::app::notifications::description(),
             "Show notifications for clipboard copies, saved files, and more. \
-                             You may need to allow Cap in your system's notification settings."
+                             You may need to allow Cosmoxyn Loom in your system's notification settings."
                 .into(),
         ),
         (
@@ -229,7 +229,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::recording::delete_after_upload::description(),
-            "Cap removes the local file once it has uploaded successfully.".into(),
+            "Cosmoxyn Loom removes the local file once it has uploaded successfully.".into(),
         ),
         (
             tr::settings::general::recording::delete_after_upload::label(),
@@ -347,7 +347,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::storage::description(),
-            "Where Cap saves your recordings.".into(),
+            "Where Cosmoxyn Loom saves your recordings.".into(),
         ),
         (tr::settings::general::storage::title(), "Storage".into()),
         (
@@ -416,7 +416,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::excluded_windows::missing_title(),
-            "Recommended Cap windows are not excluded".into(),
+            "Recommended Cosmoxyn Loom windows are not excluded".into(),
         ),
         (
             tr::settings::general::excluded_windows::restore(),
@@ -428,7 +428,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::updates::description(),
-            "Choose which Cap builds you receive.".into(),
+            "Choose which Cosmoxyn Loom builds you receive.".into(),
         ),
         (
             tr::settings::general::updates::nightly_description(),
@@ -453,7 +453,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::updates::download_policy::description(),
-            "Choose whether Cap downloads updates automatically.".into(),
+            "Choose whether Cosmoxyn Loom downloads updates automatically.".into(),
         ),
         (
             tr::settings::general::updates::download_policy::manual(),
@@ -469,7 +469,7 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::updates::channel::description(),
-            "Which release channel Cap updates from.".into(),
+            "Which release channel Cosmoxyn Loom updates from.".into(),
         ),
         (
             tr::settings::general::updates::channel::label(),
@@ -477,11 +477,11 @@ fn english_matches_the_literals_it_replaced() {
         ),
         (
             tr::settings::general::self_host::description(),
-            "Only change this if you are running your own instance of Cap Web.".into(),
+            "Only change this to point the app at a different Cosmoxyn Loom server.".into(),
         ),
         (
             tr::settings::general::self_host::server_url(),
-            "Cap Server URL".into(),
+            "Server URL".into(),
         ),
         (
             tr::settings::general::self_host::title(),
@@ -491,7 +491,7 @@ fn english_matches_the_literals_it_replaced() {
         (tr::settings::general::privacy::title(), "Privacy".into()),
         (
             tr::settings::general::privacy::telemetry::description(),
-            "Cap uses anonymous telemetry to improve reliability and fix bugs. We \
+            "Cosmoxyn Loom uses anonymous telemetry to improve reliability and fix bugs. We \
                          never collect recording contents, window titles, file paths, or \
                          personal information."
                 .into(),
@@ -581,7 +581,7 @@ fn language_picker_english() {
     assert_eq!(tr::settings::general::language::title(), "Language");
     assert_eq!(
         tr::settings::general::language::description(),
-        "Choose the language Cap is shown in."
+        "Choose the language Cosmoxyn Loom is shown in."
     );
     assert_eq!(tr::settings::general::language::label(), "App language");
     assert_eq!(
@@ -814,7 +814,10 @@ fn translations_fit_their_width_budgets() {
 #[test]
 fn english_messages_format_like_the_literals_they_replaced() {
     let version = "0.6.1";
-    assert_eq!(tr::tray::version(version), format!("Cap v{version}"));
+    assert_eq!(
+        tr::tray::version(version),
+        format!("Cosmoxyn Loom v{version}")
+    );
     let names = "Cap Camera, Cap Settings".to_string();
     assert_eq!(
         tr::settings::general::excluded_windows::missing_body(&names),

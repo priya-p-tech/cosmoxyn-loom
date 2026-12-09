@@ -58,7 +58,7 @@ const SELFTEST_BIN_ENV: &str = "CAP_GPUI_SELFTEST_BIN";
 /// The shipping app. The gpui binary is unbundled in dev and carries no
 /// sidecar of its own, so it borrows the installed app's -- the same fallback
 /// the editor's wallpaper lookup makes.
-const INSTALLED_APP: &str = "/Applications/Cap.app";
+const INSTALLED_APP: &str = "/Applications/Cosmoxyn Loom.app";
 
 // ---------------------------------------------------------------------------
 // Log file

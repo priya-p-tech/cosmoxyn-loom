@@ -40,9 +40,7 @@ use crate::{
     updates,
 };
 
-/// `productName` in `tauri.conf.json`, which is what macOS renames the first
-/// submenu to.
-pub const APP_NAME: &str = "Cap";
+pub use crate::app_identity::APP_NAME;
 
 struct MenuRegistration(UpdateRow);
 
@@ -977,8 +975,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         store::set_test_tauri_store_path(Some(directory.path().join("store.json")));
         cx.update(init);
+        let default_dashboard = format!("{}/dashboard", store::DEFAULT_SERVER_URL);
         let cases = [
-            (None, "https://cap.so/dashboard"),
+            (None, default_dashboard.as_str()),
             (
                 Some("https://cap.example.com/"),
                 "https://cap.example.com/dashboard",
@@ -987,7 +986,7 @@ mod tests {
                 Some("http://localhost:3000"),
                 "http://localhost:3000/dashboard",
             ),
-            (Some(""), "https://cap.so/dashboard"),
+            (Some(""), default_dashboard.as_str()),
         ];
         let mut opened = Vec::new();
         for (server, _) in cases {
@@ -1349,19 +1348,19 @@ mod tests {
             menus,
             vec![
                 (
-                    "Cap".to_string(),
+                    "Cosmoxyn Loom".to_string(),
                     vec![
-                        "About Cap".to_string(),
+                        "About Cosmoxyn Loom".to_string(),
                         "Check for Update".into(),
                         "-".into(),
                         tr::menu::app::settings().into(),
                         "-".into(),
                         "Services".into(),
                         "-".into(),
-                        "Hide Cap".into(),
+                        "Hide Cosmoxyn Loom".into(),
                         "Hide Others".into(),
                         "-".into(),
-                        "Quit Cap".into(),
+                        "Quit Cosmoxyn Loom".into(),
                     ]
                 ),
                 ("File".into(), expected_file_items,),

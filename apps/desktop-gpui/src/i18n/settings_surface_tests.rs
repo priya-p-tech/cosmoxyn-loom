@@ -242,7 +242,10 @@ fn settings_surfaces_match_the_literals_they_replaced() {
             tr::settings::options::post_studio::open_editor(),
             "Open editor",
         ),
-        (tr::settings::options::post_studio::show_cap(), "Show Cap"),
+        (
+            tr::settings::options::post_studio::show_cap(),
+            "Show Cosmoxyn Loom",
+        ),
         (
             tr::settings::options::post_studio::do_nothing(),
             "Do nothing",
@@ -282,7 +285,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::shortcuts::recording_title(), "Recording"),
         (
             tr::settings::shortcuts::recording_description(),
-            "Start a recording without opening Cap first.",
+            "Start a recording without opening Cosmoxyn Loom first.",
         ),
         (tr::settings::shortcuts::cancelling_title(), "Cancelling"),
         (
@@ -307,7 +310,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::after_screenshot::hint(),
-            "For every screenshot, from a shortcut or from Cap",
+            "For every screenshot, from a shortcut or from Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::after_studio::title(),
@@ -364,7 +367,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::studio_show_cap(),
-            "Show Cap",
+            "Show Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::outcome::studio_show_cap_hint(),
@@ -384,7 +387,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::instant_show_cap(),
-            "Show Cap",
+            "Show Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::outcome::instant_show_cap_hint(),
@@ -408,7 +411,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::cancel_show_cap(),
-            "Show Cap",
+            "Show Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::outcome::cancel_show_cap_hint(),
@@ -420,7 +423,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::cancel_stay_hidden_hint(),
-            "Unless Cap was open",
+            "Unless Cosmoxyn Loom was open",
         ),
         (
             tr::settings::shortcuts::on_editor_close::title(),
@@ -432,7 +435,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::editor_close_show_cap(),
-            "Show Cap",
+            "Show Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::outcome::editor_close_show_cap_hint(),
@@ -444,7 +447,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::shortcuts::outcome::editor_close_stay_hidden_hint(),
-            "Until you open Cap",
+            "Until you open Cosmoxyn Loom",
         ),
         (
             tr::settings::shortcuts::label::screenshot_area(),
@@ -934,7 +937,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::automations::title(), "Automations"),
         (
             tr::settings::automations::description(),
-            "Rules are shared with the Cap CLI. Cap saves these rules but does not run automations yet.",
+            "Rules are shared with the Cap CLI. Cosmoxyn Loom saves these rules but does not run automations yet.",
         ),
         (tr::settings::automations::templates_title(), "Templates"),
         (
@@ -992,7 +995,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::automations::compatibility_checked(),
-            "Compatibility checked: this automation doesn't run in Cap yet. Saved rules remain available to the Cap CLI. No actions were run.",
+            "Compatibility checked: this automation doesn't run in Cosmoxyn Loom yet. Saved rules remain available to the Cap CLI. No actions were run.",
         ),
         (
             tr::settings::automations::condition_never_matches(),
@@ -1347,7 +1350,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::settings::automations::template::ocr_screenshot::description(),
-            "Cap reads the text in your screenshot and copies it for you.",
+            "Cosmoxyn Loom reads the text in your screenshot and copies it for you.",
         ),
         (
             tr::settings::automations::template::save_screenshot::name(),

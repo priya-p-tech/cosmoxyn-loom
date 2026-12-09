@@ -1,3 +1,3 @@
-NSCameraUsageDescription = "Cap utilise votre caméra pour vous enregistrer dans vos Caps.";
-NSMicrophoneUsageDescription = "Cap utilise votre micro pour vous enregistrer dans vos Caps.";
-NSScreenCaptureUsageDescription = "Cap enregistre votre écran pour créer vos Caps.";
+NSCameraUsageDescription = "Cosmoxyn Loom utilise votre caméra pour vous enregistrer.";
+NSMicrophoneUsageDescription = "Cosmoxyn Loom utilise votre micro pour enregistrer votre voix.";
+NSScreenCaptureUsageDescription = "Cosmoxyn Loom enregistre votre écran pour créer vos enregistrements.";
