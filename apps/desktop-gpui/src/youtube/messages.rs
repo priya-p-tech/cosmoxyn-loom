@@ -2,6 +2,7 @@ use super::{
     core_types::YouTubeError,
     keychain::KeychainError,
     oauth::{CallbackPages, callback_page},
+    state::StoredError,
 };
 use crate::i18n::tr;
 
@@ -45,6 +46,39 @@ impl LoomUserMessage for YouTubeError {
             }
             Self::Io(message) => tr::loom::youtube::error::local(message),
         }
+    }
+}
+
+pub(crate) fn failure_message(error: &StoredError) -> String {
+    let message = error.message.as_str();
+    match error.code.as_str() {
+        "not_configured" => tr::loom::youtube::error::not_configured().to_string(),
+        "not_connected" | "youtube_not_connected" => {
+            tr::loom::youtube::error::not_connected().to_string()
+        }
+        "reconnect_required" => tr::loom::youtube::error::reconnect().to_string(),
+        "keychain_denied" => tr::loom::youtube::error::keychain_denied().to_string(),
+        "keychain_unavailable" => tr::loom::youtube::error::keychain_unavailable(message),
+        "no_channel" => tr::loom::youtube::error::no_channel().to_string(),
+        "youtube_off" => tr::loom::youtube::error::youtube_off().to_string(),
+        "quota_exceeded" => tr::loom::youtube::error::quota().to_string(),
+        "upload_limit_exceeded" => tr::loom::youtube::error::upload_limit().to_string(),
+        "video_too_long" => tr::loom::youtube::error::too_long().to_string(),
+        "network" | "session_expired" => tr::loom::youtube::error::network().to_string(),
+        "http" => tr::loom::youtube::error::generic(message),
+        "render_failed" | "render_interrupted" => {
+            tr::loom::share::error::render_failed().to_string()
+        }
+        "file_missing" | "no_state" => tr::loom::share::error::file_missing().to_string(),
+        "disk_space" => tr::loom::share::error::disk_space().to_string(),
+        "signed_out" => tr::editor::export::sign_in_required().to_string(),
+        "server_unavailable" | "rate_limited" | "server" => {
+            tr::loom::share::error::server_unavailable().to_string()
+        }
+        "conflict" | "validation" | "server_decode" => {
+            tr::loom::share::error::server_refused(message)
+        }
+        _ => tr::loom::youtube::error::local(message),
     }
 }
 
@@ -153,6 +187,55 @@ mod tests {
             .user_message(),
             "YouTube said: HTTP 502"
         );
+    }
+
+    #[test]
+    fn share_failures_are_localized_from_their_code() {
+        let message = |code: &str, text: &str| failure_message(&StoredError::new(code, text));
+        assert_eq!(
+            message("quota_exceeded", "ignored"),
+            tr::loom::youtube::error::quota()
+        );
+        assert_eq!(
+            message("upload_limit_exceeded", ""),
+            tr::loom::youtube::error::upload_limit()
+        );
+        assert_eq!(
+            message("youtube_not_connected", ""),
+            tr::loom::youtube::error::not_connected()
+        );
+        assert_eq!(
+            message("signed_out", ""),
+            tr::editor::export::sign_in_required()
+        );
+        assert_eq!(message("http", "Bad title"), "YouTube said: Bad title");
+        assert_eq!(
+            message("conflict", "Already shared"),
+            "The server refused the video: Already shared"
+        );
+        assert_eq!(
+            message("render_interrupted", ""),
+            tr::loom::share::error::render_failed()
+        );
+        assert_eq!(
+            message("io", "disk full"),
+            "Cosmoxyn Loom hit a problem: disk full"
+        );
+        for code in [
+            "file_missing",
+            "disk_space",
+            "server_unavailable",
+            "network",
+            "reconnect_required",
+            "no_channel",
+            "youtube_off",
+            "video_too_long",
+            "not_configured",
+            "keychain_denied",
+        ] {
+            let text = message(code, "x");
+            assert!(!text.trim().is_empty() && !text.contains("Cap "), "{code}");
+        }
     }
 
     #[test]

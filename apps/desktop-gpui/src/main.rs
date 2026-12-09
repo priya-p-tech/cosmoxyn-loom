@@ -517,6 +517,7 @@ fn main() {
         updates::schedule_startup_check(cx);
         app_windows::schedule_launch_render_warmup(cx);
         upload::queue::init(cx);
+        youtube::upload::init(cx);
         upload::instant_cleanup::init(cx);
 
         // The app menu (and with it ⌘W/⌘M/⌘Q) and the status-bar item. Both

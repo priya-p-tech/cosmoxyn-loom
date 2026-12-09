@@ -2399,13 +2399,10 @@ preview = "Preview"
 preview_info = "This is a rendered frame from your video. Adjust the settings to see the quality of the final export."
 preview_unavailable = "Preview unavailable"
 reupload = "Reupload"
-reupload_tooltip = "Upload your latest edit to the same link"
 reupload_transparent = "Share links require a background without transparency"
 sign_in_required = "You need to sign in to share recordings"
 task_failed = "Export task failed"
 title = "Export"
-upgrade_message = "This feature requires an upgraded plan"
-upgrade_title = "Upgrade required"
 upload_failed = "Failed to upload recording"
 
 [editor.export.advanced]
@@ -2438,7 +2435,6 @@ link_copied = "Link copied"
 open_file = "Open File"
 open_link = "Open link"
 retry_copy = "Retry Copy"
-reuploaded = "Your latest edit is ready at the same link"
 uploaded = "Your video has been uploaded successfully"
 
 [editor.export.estimate]
@@ -2467,8 +2463,6 @@ copying_to_clipboard = "Copying to clipboard"
 rendering_cursor = "Rendering cursor track"
 rendering_gif = "Rendering GIF"
 rendering_video = "Rendering video"
-reupload_complete = "Reupload complete"
-reuploading = "Reuploading to your link"
 saving_to_file = "Saving to file"
 starting = "Preparing export"
 upload_complete = "Upload complete"
@@ -3329,5 +3323,26 @@ body = "You can close this tab and return to Cosmoxyn Loom."
 state_mismatch = "This sign-in link is not valid."
 
 # --- W11: [loom.share] [loom.share.phase] ---
+[loom.share]
+reshare_confirm = "Upload a new copy? The current link keeps the current video."
+reshare_accept = "Upload a new copy"
+copy_link = "Copy link"
+share_again = "Share again"
+cancel_upload = "Cancel upload"
+keeps_running = "The upload keeps going if you close this."
+connect_youtube = "Connect YouTube in Settings → YouTube to share."
+
+[loom.share.phase]
+transcribing = "Transcribing…"
+waiting_for_network = "Waiting for network…"
+saving_link = "Saving link…"
+
+[loom.share.error]
+render_failed = "The video could not be rendered. Try again."
+file_missing = "The rendered video is missing. Share it again."
+disk_space = "There is not enough disk space to render the video."
+server_unavailable = "Can't reach the server. The link is saved when it's back."
+server_refused = { text = "The server refused the video: {message}", context = "The message is the server's own reason, in English." }
+
 # --- W11b: [loom.recordings.status] [loom.recordings.action] ---
 # --- W14: [loom.team_videos] [loom.team_api.error] ---

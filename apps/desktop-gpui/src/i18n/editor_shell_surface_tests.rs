@@ -223,10 +223,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::export::done::open_link(), "Open link"),
         (tr::editor::export::done::retry_copy(), "Retry Copy"),
         (
-            tr::editor::export::done::reuploaded(),
-            "Your latest edit is ready at the same link",
-        ),
-        (
             tr::editor::export::done::uploaded(),
             "Your video has been uploaded successfully",
         ),
@@ -279,14 +275,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             "Rendering video",
         ),
         (
-            tr::editor::export::phase::reupload_complete(),
-            "Reupload complete",
-        ),
-        (
-            tr::editor::export::phase::reuploading(),
-            "Reuploading to your link",
-        ),
-        (
             tr::editor::export::phase::saving_to_file(),
             "Saving to file",
         ),
@@ -324,10 +312,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (tr::editor::export::reupload(), "Reupload"),
         (
-            tr::editor::export::reupload_tooltip(),
-            "Upload your latest edit to the same link",
-        ),
-        (
             tr::editor::export::reupload_transparent(),
             "Share links require a background without transparency",
         ),
@@ -353,11 +337,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::export::stats::unavailable(), "Unavailable"),
         (tr::editor::export::task_failed(), "Export task failed"),
         (tr::editor::export::title(), "Export"),
-        (
-            tr::editor::export::upgrade_message(),
-            "This feature requires an upgraded plan",
-        ),
-        (tr::editor::export::upgrade_title(), "Upgrade required"),
         (
             tr::editor::export::upload_failed(),
             "Failed to upload recording",

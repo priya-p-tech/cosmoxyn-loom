@@ -1,4 +1,7 @@
-use std::sync::{Arc, OnceLock};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::Value;
 
@@ -7,7 +10,9 @@ use super::{
         ClientConfig, Connection, ConnectionStore, Endpoints, STORE_SECTION, YouTubeEnv,
         YouTubeError,
     },
+    job::Progress,
     keychain::OsKeychain,
+    state::{self, Phase},
 };
 use crate::store;
 
@@ -62,6 +67,131 @@ pub(crate) fn live_env() -> Result<Arc<YouTubeEnv>, YouTubeError> {
         )))
     })
     .clone()
+}
+
+pub(crate) fn connected() -> bool {
+    connection().is_some_and(|connection| !connection.needs_reconnect)
+}
+
+pub(crate) fn probe_duration_secs(path: &Path) -> Option<f64> {
+    let input = ffmpeg::format::input(path).ok()?;
+    let seconds = input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+pub(crate) fn recording_length_secs(project: &Path) -> Option<f64> {
+    let seconds = cap_project::ProjectConfiguration::load(project)
+        .ok()?
+        .timeline?
+        .duration();
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ShareStatus {
+    NotShared,
+    Rendering { fraction: Option<f32> },
+    Queued,
+    Uploading { percent: u8 },
+    WaitingForNetwork { percent: u8 },
+    Paused { percent: u8 },
+    Failed { code: String, message: String },
+    SavingLink,
+    Shared { watch_url: String },
+}
+
+impl ShareStatus {
+    pub(crate) fn from_state(
+        upload: &state::LoomUpload,
+        live: Option<&Progress>,
+        meta_sharing: Option<&str>,
+    ) -> Self {
+        let total = upload.file.as_ref().map_or(0, |file| file.size);
+        let saved = Progress {
+            phase: upload.phase,
+            bytes: upload.youtube.bytes_confirmed,
+            total,
+        };
+        let live = live.filter(|progress| progress.phase == upload.phase);
+        let percent = live.unwrap_or(&saved).percent();
+        match upload.phase {
+            Phase::Rendering => Self::Rendering {
+                fraction: live.filter(|progress| progress.total > 0).map(|progress| {
+                    (progress.bytes as f32 / progress.total as f32).clamp(0.0, 1.0)
+                }),
+            },
+            Phase::Queued => Self::Queued,
+            Phase::Uploading => Self::Uploading { percent },
+            Phase::WaitingForNetwork => Self::WaitingForNetwork { percent },
+            Phase::Paused => Self::Paused { percent },
+            Phase::Failed => {
+                let error = upload
+                    .last_error
+                    .clone()
+                    .unwrap_or_else(|| state::StoredError::new("unknown", ""));
+                Self::Failed {
+                    message: super::messages::failure_message(&error),
+                    code: error.code,
+                }
+            }
+            Phase::SavingLink => Self::SavingLink,
+            Phase::Shared => match upload
+                .server
+                .watch_url
+                .clone()
+                .or_else(|| meta_sharing.map(str::to_string))
+            {
+                Some(watch_url) => Self::Shared { watch_url },
+                None => Self::SavingLink,
+            },
+        }
+    }
+
+    pub(crate) fn can_retry(&self) -> bool {
+        matches!(self, Self::Failed { .. } | Self::Paused { .. })
+    }
+
+    pub(crate) fn can_cancel(&self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Uploading { .. } | Self::WaitingForNetwork { .. }
+        )
+    }
+
+    pub(crate) fn can_share(&self) -> bool {
+        match self {
+            Self::NotShared => true,
+            Self::Failed { code, .. } => code.starts_with("render_"),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn link(&self) -> Option<&str> {
+        match self {
+            Self::Shared { watch_url } => Some(watch_url),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn share_status(project: &Path, meta_sharing: Option<&str>) -> ShareStatus {
+    match state::read(project) {
+        Ok(Some(upload)) => ShareStatus::from_state(
+            &upload,
+            super::upload::snapshot(project).as_ref(),
+            meta_sharing,
+        ),
+        Ok(None) => match meta_sharing {
+            Some(link) => ShareStatus::Shared {
+                watch_url: link.to_string(),
+            },
+            None => ShareStatus::NotShared,
+        },
+        Err(error) => ShareStatus::Failed {
+            message: super::messages::failure_message(&state::StoredError::new("bad_state", error)),
+            code: "bad_state".to_string(),
+        },
+    }
 }
 
 #[cfg(test)]

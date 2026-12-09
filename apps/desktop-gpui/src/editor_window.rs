@@ -2418,6 +2418,7 @@ impl EditorWindow {
             input.set_disabled(false, cx);
         });
         self.state = LoadState::Ready(Box::new(summary));
+        self.start_requested_share(window, cx);
         cx.notify();
         window.refresh();
     }
@@ -10814,7 +10815,7 @@ impl EditorWindow {
                     )
                     .child(div().w(px(6.)).flex_none())
                     .when(self.sharing.is_some(), |group| {
-                        group.child(self.render_reupload_button(cx))
+                        group.child(self.render_copy_watch_link_button(cx))
                     })
                     .child(self.render_export_button(cx))
                     .relative()

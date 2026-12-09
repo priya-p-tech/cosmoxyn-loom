@@ -28,7 +28,9 @@ use crate::editor_window::EditorWindow;
 use crate::i18n::tr;
 use crate::sign_in::{SignIn, SignInEvent, SignInOrigin, SignInOutcome};
 use crate::store::{self, ExportPrefs};
+use crate::transcription;
 use crate::ui;
+use crate::youtube::{state::Phase as SharePhase, status::ShareStatus};
 use crate::{library, platform};
 
 const SIDEBAR_WIDTH: f32 = 400.;
@@ -216,6 +218,7 @@ pub enum ExportPhase {
     Idle,
     ChoosingFile,
     Starting,
+    Transcribing,
     Rendering,
     Copying,
     Uploading,
@@ -227,7 +230,12 @@ impl ExportPhase {
     pub(crate) fn is_busy(self) -> bool {
         matches!(
             self,
-            Self::ChoosingFile | Self::Starting | Self::Rendering | Self::Copying | Self::Uploading
+            Self::ChoosingFile
+                | Self::Starting
+                | Self::Transcribing
+                | Self::Rendering
+                | Self::Copying
+                | Self::Uploading
         )
     }
 
@@ -279,7 +287,8 @@ pub struct ExportUi {
     sign_in_subscriptions: Option<[gpui::Subscription; 2]>,
     pub organization_id: Option<String>,
     pub share_link: Option<String>,
-    pub reuploading: bool,
+    pub handed_off: bool,
+    pub upload_phase: Option<SharePhase>,
     pub upload_progress: f32,
     pub copy_link_pressed: bool,
     bpp_track: ui::SliderTrack,
@@ -370,7 +379,8 @@ impl ExportUi {
             sign_in_subscriptions: None,
             organization_id: prefs.organization_id,
             share_link: None,
-            reuploading: false,
+            handed_off: false,
+            upload_phase: None,
             upload_progress: 0.0,
             copy_link_pressed: false,
             bpp_track: ui::SliderTrack::default(),
@@ -463,6 +473,47 @@ impl ExportUi {
         copy_link(link);
     }
 
+    fn apply_share_status(&mut self, status: &ShareStatus) -> Option<ShareEnd> {
+        match status {
+            ShareStatus::Rendering { .. } | ShareStatus::Queued => {
+                self.upload_phase = Some(SharePhase::Queued);
+                None
+            }
+            ShareStatus::Uploading { percent } => {
+                self.upload_phase = Some(SharePhase::Uploading);
+                self.upload_progress = f32::from(*percent) / 100.0;
+                None
+            }
+            ShareStatus::WaitingForNetwork { percent } => {
+                self.upload_phase = Some(SharePhase::WaitingForNetwork);
+                self.upload_progress = f32::from(*percent) / 100.0;
+                None
+            }
+            ShareStatus::SavingLink => {
+                self.upload_phase = Some(SharePhase::SavingLink);
+                self.upload_progress = 0.99;
+                None
+            }
+            ShareStatus::Shared { watch_url } => {
+                self.upload_phase = Some(SharePhase::Shared);
+                Some(ShareEnd::Shared(watch_url.clone()))
+            }
+            ShareStatus::Failed { message, .. } => {
+                self.phase = ExportPhase::Failed;
+                self.handed_off = false;
+                self.upload_phase = None;
+                self.error = Some(message.clone());
+                Some(ShareEnd::Failed(message.clone()))
+            }
+            ShareStatus::Paused { .. } | ShareStatus::NotShared => {
+                self.phase = ExportPhase::Idle;
+                self.handed_off = false;
+                self.upload_phase = None;
+                Some(ShareEnd::Stopped)
+            }
+        }
+    }
+
     fn clipboard_retry_path(&self) -> Option<&Path> {
         if self.phase == ExportPhase::Failed && self.destination == ExportDestination::Clipboard {
             self.output_path.as_deref()
@@ -491,6 +542,55 @@ impl ExportUi {
                 self.error = Some(error);
             }
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ShareEnd {
+    Shared(String),
+    Failed(String),
+    Stopped,
+}
+
+async fn follow_share(
+    this: &gpui::WeakEntity<EditorWindow>,
+    cx: &mut gpui::AsyncWindowContext,
+    project_path: &Path,
+) {
+    loop {
+        let status = crate::youtube::status::share_status(project_path, None);
+        let end = this
+            .update(cx, |this, cx| {
+                let end = this
+                    .export
+                    .as_mut()
+                    .and_then(|ui| ui.apply_share_status(&status));
+                if let Some(ShareEnd::Shared(link)) = &end {
+                    if let Ok(meta) = RecordingMeta::load_for_project(&this.project_path) {
+                        this.sharing = meta.sharing;
+                    }
+                    if let Some(ui) = this.export.as_mut() {
+                        ui.complete_share_export(link.clone(), |link| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                            crate::app_sounds::play_notification();
+                        });
+                    }
+                }
+                cx.notify();
+                end
+            })
+            .unwrap_or(Some(ShareEnd::Stopped));
+        match end {
+            Some(ShareEnd::Failed(message)) => {
+                platform::alert_dialog(tr::editor::export::upload_failed(), &message);
+                return;
+            }
+            Some(_) => return,
+            None => {}
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(250))
+            .await;
     }
 }
 
@@ -592,42 +692,93 @@ fn decode_jpeg_bytes(bytes: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 impl EditorWindow {
-    pub(crate) fn render_reupload_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_copy_watch_link_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let link = self
+            .sharing
+            .as_ref()
+            .map(|sharing| sharing.link.clone())
+            .unwrap_or_default();
+        let share_again_disabled =
+            !self.project_ready() || has_transparent_background(&self.project);
         div()
-            .rounded(px(8.))
-            .bg(Hsla::from(self.theme.blue_3))
-            .border_1()
-            .border_color(Hsla::from(self.theme.blue_5))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
             .child(
-                ui::EditorButton::plain(&self.theme, "editor-reupload")
+                div()
+                    .rounded(px(8.))
+                    .bg(Hsla::from(self.theme.blue_3))
+                    .border_1()
+                    .border_color(Hsla::from(self.theme.blue_5))
+                    .child(
+                        ui::EditorButton::plain(&self.theme, "editor-copy-watch-link")
+                            .left_icon("icons/copy.svg")
+                            .label(tr::loom::share::copy_link())
+                            .tooltip(&self.theme, link.clone())
+                            .disabled(link.is_empty())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    link.clone(),
+                                ));
+                                crate::app_sounds::play_notification();
+                            })),
+                    ),
+            )
+            .child(
+                ui::EditorButton::plain(&self.theme, "editor-share-again")
                     .left_icon("icons/cloud-upload.svg")
-                    .label(tr::editor::export::reupload())
                     .tooltip(
                         &self.theme,
                         if has_transparent_background(&self.project) {
                             tr::editor::export::reupload_transparent()
                         } else {
-                            tr::editor::export::reupload_tooltip()
+                            tr::loom::share::share_again()
                         },
                     )
-                    .disabled(!self.project_ready() || has_transparent_background(&self.project))
+                    .disabled(share_again_disabled)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if !this.project_ready() {
-                            return;
-                        }
-                        this.open_export(window, cx);
-                        if !has_transparent_background(&this.project)
-                            && let Some(ui) = this.export.as_mut()
-                        {
-                            ui.destination = ExportDestination::Link;
-                            ui.format = ExportFormatKind::Mp4;
-                            ui.cursor_only = false;
-                        }
-                        this.normalize_loaded_export_options();
-                        this.refresh_export_preview(window, cx);
-                        cx.notify();
+                        this.confirm_share_again(window, cx);
                     })),
             )
+    }
+
+    fn confirm_share_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.project_ready() || has_transparent_background(&self.project) {
+            return;
+        }
+        let project_path = self.project_path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let confirmed = platform::confirm_dialog(
+                crate::app_identity::APP_NAME,
+                tr::loom::share::reshare_confirm(),
+                tr::loom::share::reshare_accept(),
+                tr::common::cancel(),
+                false,
+            );
+            if !confirmed {
+                return;
+            }
+            if crate::youtube::upload::is_active(&project_path) {
+                return;
+            }
+            if let Err(error) = crate::youtube::state::remove(&project_path) {
+                tracing::warn!(error, "could not clear the previous share");
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_export(window, cx);
+                if let Some(ui) = this.export.as_mut() {
+                    ui.destination = ExportDestination::Link;
+                    ui.format = ExportFormatKind::Mp4;
+                    ui.cursor_only = false;
+                }
+                this.normalize_loaded_export_options();
+                this.refresh_export_preview(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -659,7 +810,7 @@ impl EditorWindow {
 
     pub(crate) fn close_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ui) = self.export.as_mut() {
-            if ui.phase.is_busy() {
+            if ui.phase.is_busy() && !ui.handed_off {
                 ui.close_requested = true;
                 ui.cancel.store(true, Ordering::Relaxed);
                 cx.notify();
@@ -1177,20 +1328,79 @@ impl EditorWindow {
     }
 
     fn start_link_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let duration = self.total_duration();
+        let project_path = self.project_path.clone();
+        let has_captions = self
+            .project
+            .captions
+            .as_ref()
+            .is_some_and(|captions| !captions.segments.is_empty());
+        let caption_model = self.selected_caption_model().name;
         let Some(ui) = self.export.as_mut() else {
             return;
         };
         if ui.phase.is_busy() || ui.close_requested {
             return;
         }
-
-        let upgraded = store::auth_snapshot().is_upgraded();
-        if !upgraded && duration >= 300.0 {
-            cx.open_url(crate::auth::PRICING_URL);
+        if crate::youtube::core_types::ClientConfig::from_build().is_none() {
+            ui.phase = ExportPhase::Failed;
+            ui.error = Some(tr::loom::youtube::error::not_configured().to_string());
+            cx.notify();
+            return;
+        }
+        if !crate::youtube::status::connected() {
+            ui.error = Some(tr::loom::share::connect_youtube().to_string());
+            cx.notify();
+            cx.defer(|cx| {
+                crate::app_windows::open_settings(crate::settings_window::Page::YouTube, cx);
+            });
             return;
         }
 
+        let status = crate::youtube::status::share_status(&project_path, None);
+        let resume = match &status {
+            ShareStatus::Shared { watch_url } => {
+                let link = watch_url.clone();
+                ui.cancel = Arc::new(AtomicBool::new(false));
+                ui.complete_share_export(link, |link| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                });
+                cx.notify();
+                return;
+            }
+            ShareStatus::Queued
+            | ShareStatus::Uploading { .. }
+            | ShareStatus::WaitingForNetwork { .. }
+            | ShareStatus::SavingLink => true,
+            ShareStatus::Rendering { .. } => crate::youtube::upload::is_active(&project_path),
+            ShareStatus::Paused { .. } | ShareStatus::Failed { .. } => matches!(
+                crate::youtube::upload::retry(&project_path),
+                Ok(crate::youtube::upload::RetryRoute::Queued)
+            ),
+            ShareStatus::NotShared => false,
+        };
+        ui.cancel = Arc::new(AtomicBool::new(false));
+        ui.error = None;
+        ui.share_link = None;
+        ui.upload_progress = 0.0;
+        ui.upload_phase = None;
+        ui.rendered = 0;
+        ui.total_frames = 0;
+        if resume {
+            ui.phase = ExportPhase::Uploading;
+            ui.handed_off = true;
+            ui.export_task = Some(cx.spawn_in(window, async move |this, cx| {
+                follow_share(&this, cx, &project_path).await;
+            }));
+            cx.notify();
+            return;
+        }
+
+        let transcribe = !has_captions && {
+            transcription::refresh_downloaded_models();
+            transcription::ui_snapshot(&project_path)
+                .downloaded
+                .contains(caption_model)
+        };
         let estimate = ui
             .estimate
             .as_ref()
@@ -1212,26 +1422,50 @@ impl EditorWindow {
         let optimize = ui.optimize_filesize;
         let turbo = ui.turbo;
         let force = ui.force_ffmpeg;
-        let project_path = self.project_path.clone();
-        let project = self.project.clone();
-        let organization_id = ui.organization_id.clone().or_else(|| {
-            store::auth_snapshot()
-                .organizations
-                .first()
-                .map(|org| org.id.clone())
-        });
-        ui.cancel = Arc::new(AtomicBool::new(false));
         let cancel = ui.cancel.clone();
-        ui.phase = ExportPhase::Starting;
-        ui.reuploading = self.sharing.is_some();
-        ui.error = None;
-        ui.share_link = None;
-        ui.upload_progress = 0.0;
-        ui.rendered = 0;
-        ui.total_frames = 0;
+        ui.phase = if transcribe {
+            ExportPhase::Transcribing
+        } else {
+            ExportPhase::Starting
+        };
+        ui.handed_off = false;
         cx.notify();
+        if transcribe {
+            self.generate_transcript(false, window, cx);
+        }
 
+        let Some(ui) = self.export.as_mut() else {
+            return;
+        };
         ui.export_task = Some(cx.spawn_in(window, async move |this, cx| {
+            while transcribe
+                && !cancel.load(Ordering::Relaxed)
+                && transcription::ui_snapshot(&project_path).generating
+            {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(ui) = this.export.as_mut() {
+                        ui.phase = ExportPhase::Idle;
+                    }
+                    this.finish_requested_export_close(window, cx);
+                });
+                return;
+            }
+            let project = match this.update(cx, |this, cx| {
+                if let Some(ui) = this.export.as_mut() {
+                    ui.phase = ExportPhase::Starting;
+                }
+                cx.notify();
+                this.project.clone()
+            }) {
+                Ok(project) => project,
+                Err(_) => return,
+            };
+
             let save_path = RecordingMeta::load_for_project(&project_path)
                 .ok()
                 .map(|meta| meta.output_path());
@@ -1255,6 +1489,14 @@ impl EditorWindow {
                 return;
             }
 
+            if let Err(error) = crate::youtube::upload::begin_render(
+                &project_path,
+                crate::youtube::state::Origin::Editor,
+                cancel.clone(),
+            ) {
+                show_upload_failure(&this, cx, &error, false);
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 if let Some(ui) = this.export.as_mut() {
                     ui.phase = ExportPhase::Rendering;
@@ -1298,6 +1540,7 @@ impl EditorWindow {
                     latest = Some((rendered, total));
                 }
                 if let Some((rendered, total)) = latest {
+                    crate::youtube::upload::render_progress(&project_path, rendered, total);
                     let _ = this.update(cx, |this, cx| {
                         if let Some(ui) = this.export.as_mut() {
                             ui.rendered = rendered;
@@ -1316,130 +1559,37 @@ impl EditorWindow {
             }
 
             match export.await {
-                Ok(Ok(path)) => {
+                Ok(Ok(_)) => {
+                    let queue_path = project_path.clone();
+                    let queued = gpui_tokio::Tokio::spawn(cx, async move {
+                        crate::youtube::upload::enqueue(&queue_path)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+                    if let Err(error) = queued {
+                        let _ = crate::youtube::upload::render_failed(&project_path, &error);
+                        show_upload_failure(&this, cx, &error, true);
+                        return;
+                    }
                     let _ = this.update(cx, |this, cx| {
                         if let Some(ui) = this.export.as_mut() {
                             ui.phase = ExportPhase::Uploading;
-                            ui.output_path = Some(path);
+                            ui.handed_off = true;
                             ui.upload_progress = 0.0;
                         }
                         cx.notify();
                     });
-
-                    let (upload_tx, upload_rx) = flume::unbounded::<f64>();
-                    let upload_cancel = cancel.clone();
-                    let upload_project = project_path.clone();
-                    let upload = gpui_tokio::Tokio::spawn(cx, async move {
-                        crate::upload::upload_exported_video(
-                            upload_project,
-                            organization_id,
-                            |progress| {
-                                let _ = upload_tx.send(progress);
-                            },
-                            upload_cancel,
-                        )
-                        .await
-                    });
-
-                    loop {
-                        let mut latest: Option<f64> = None;
-                        while let Ok(progress) = upload_rx.try_recv() {
-                            latest = Some(progress);
-                        }
-                        if let Some(progress) = latest {
-                            let _ = this.update(cx, |this, cx| {
-                                if let Some(ui) = this.export.as_mut() {
-                                    ui.upload_progress = progress as f32;
-                                    ui.phase = ExportPhase::Uploading;
-                                }
-                                cx.notify();
-                            });
-                        }
-                        if upload_rx.is_disconnected() {
-                            break;
-                        }
-                        cx.background_executor()
-                            .timer(Duration::from_millis(50))
-                            .await;
-                    }
-
-                    match upload.await {
-                        Ok(Ok(crate::upload::UploadResult::Success(link))) => {
-                            let _ = this.update(cx, |this, cx| {
-                                if let Ok(meta) =
-                                    RecordingMeta::load_for_project(&this.project_path)
-                                {
-                                    this.sharing = meta.sharing;
-                                }
-                                if let Some(ui) = this.export.as_mut() {
-                                    ui.complete_share_export(link, |link| {
-                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                            link,
-                                        ));
-                                        crate::app_sounds::play_notification();
-                                    });
-                                }
-                                cx.notify();
-                            });
-                        }
-                        Ok(Ok(crate::upload::UploadResult::NotAuthenticated)) => {
-                            let _ = this.update(cx, |this, _| {
-                                if let Some(ui) = this.export.as_mut() {
-                                    ui.auth_rejected = true;
-                                }
-                            });
-                            show_upload_failure(
-                                &this,
-                                cx,
-                                tr::editor::export::sign_in_required(),
-                                true,
-                            );
-                        }
-                        Ok(Ok(crate::upload::UploadResult::UpgradeRequired)) => {
-                            let _ = this.update(cx, |this, cx| {
-                                if let Some(ui) = this.export.as_mut() {
-                                    ui.phase = ExportPhase::Idle;
-                                }
-                                cx.notify();
-                            });
-                            let _ = this.update(cx, |_, cx| {
-                                cx.open_url(crate::auth::PRICING_URL);
-                            });
-                            platform::alert_dialog(
-                                tr::editor::export::upgrade_title(),
-                                tr::editor::export::upgrade_message(),
-                            );
-                        }
-                        Ok(Err(error)) => {
-                            if error == "Export cancelled" || cancel.load(Ordering::Relaxed) {
-                                let _ = this.update(cx, |this, cx| {
-                                    if let Some(ui) = this.export.as_mut() {
-                                        ui.phase = ExportPhase::Idle;
-                                    }
-                                    cx.notify();
-                                });
-                            } else {
-                                show_upload_failure(&this, cx, &error, true);
-                            }
-                        }
-                        Err(error) => {
-                            tracing::error!(%error, "share upload task ended without a result");
-                            show_upload_failure(
-                                &this,
-                                cx,
-                                tr::editor::export::upload_failed(),
-                                true,
-                            );
-                        }
-                    }
+                    follow_share(&this, cx, &project_path).await;
                 }
                 Ok(Err(error)) => {
                     let cancelled = !is_resource_stop(&error)
                         && (error == "Export cancelled" || cancel.load(Ordering::Relaxed));
                     if cancelled {
                         tracing::info!(error, "share export cancelled");
+                        let _ = crate::youtube::upload::render_cancelled(&project_path);
                     } else {
                         tracing::error!(error, "share export failed");
+                        let _ = crate::youtube::upload::render_failed(&project_path, &error);
                     }
                     let _ = this.update(cx, |this, cx| {
                         if let Some(ui) = this.export.as_mut() {
@@ -1458,6 +1608,7 @@ impl EditorWindow {
                 }
                 Err(error) => {
                     tracing::error!(%error, "share export task ended without a result");
+                    let _ = crate::youtube::upload::render_failed(&project_path, "task stopped");
                     show_upload_failure(&this, cx, tr::editor::export::task_failed(), false);
                 }
             }
@@ -1465,6 +1616,36 @@ impl EditorWindow {
                 this.finish_requested_export_close(window, cx)
             });
         }));
+    }
+
+    pub(crate) fn start_requested_share(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::youtube::upload::take_editor_share(&self.project_path) {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..600 {
+                let ready = this
+                    .update(cx, |this, _| this.project_ready())
+                    .unwrap_or(false);
+                if ready {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.open_export(window, cx);
+                        if let Some(ui) = this.export.as_mut() {
+                            ui.destination = ExportDestination::Link;
+                            ui.format = ExportFormatKind::Mp4;
+                            ui.cursor_only = false;
+                        }
+                        this.normalize_loaded_export_options();
+                        this.start_export(window, cx);
+                    });
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn render_export_page(
@@ -2684,7 +2865,9 @@ impl EditorWindow {
     fn render_export_overlay(&self, ui: &ExportUi, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let editor = theme.editor;
-        let fraction = if ui.phase == ExportPhase::Uploading {
+        let fraction = if ui.phase == ExportPhase::Transcribing {
+            None
+        } else if ui.phase == ExportPhase::Uploading {
             Some(ui.upload_progress.clamp(0.0, 1.0))
         } else if ui.total_frames == 0 {
             None
@@ -2693,6 +2876,7 @@ impl EditorWindow {
         };
         let heading = match ui.phase {
             ExportPhase::Starting => tr::editor::export::phase::starting(),
+            ExportPhase::Transcribing => tr::loom::share::phase::transcribing(),
             ExportPhase::Rendering if ui.cursor_only => {
                 tr::editor::export::phase::rendering_cursor()
             }
@@ -2704,13 +2888,15 @@ impl EditorWindow {
                 tr::editor::export::phase::copying_to_clipboard()
             }
             ExportPhase::Copying => tr::editor::export::phase::saving_to_file(),
-            ExportPhase::Uploading if ui.reuploading => tr::editor::export::phase::reuploading(),
-            ExportPhase::Uploading => tr::editor::export::phase::uploading(),
+            ExportPhase::Uploading => match ui.upload_phase {
+                Some(SharePhase::SavingLink) => tr::loom::share::phase::saving_link(),
+                Some(SharePhase::WaitingForNetwork) => {
+                    tr::loom::share::phase::waiting_for_network()
+                }
+                _ => tr::editor::export::phase::uploading(),
+            },
             ExportPhase::Done if ui.destination == ExportDestination::Clipboard => {
                 tr::editor::export::phase::copied()
-            }
-            ExportPhase::Done if ui.destination == ExportDestination::Link && ui.reuploading => {
-                tr::editor::export::phase::reupload_complete()
             }
             ExportPhase::Done if ui.destination == ExportDestination::Link => {
                 tr::editor::export::phase::upload_complete()
@@ -2770,11 +2956,7 @@ impl EditorWindow {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(Hsla::from(editor.text_2))
-                                    .child(if ui.reuploading {
-                                        tr::editor::export::done::reuploaded()
-                                    } else {
-                                        tr::editor::export::done::uploaded()
-                                    }),
+                                    .child(tr::editor::export::done::uploaded()),
                             )
                         },
                     ),
@@ -2803,7 +2985,64 @@ impl EditorWindow {
                         .child(error),
                 )
             })
-            .when(ui.phase.is_busy(), |this| {
+            .when(
+                ui.handed_off && ui.phase == ExportPhase::Uploading,
+                |this| {
+                    let project = self.project_path.clone();
+                    this.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.))
+                            .when(ui.upload_phase != Some(SharePhase::SavingLink), |row| {
+                                row.child(
+                                    ui::Button::plain(
+                                        &theme,
+                                        "export-cancel-upload",
+                                        ui::ButtonVariant::Gray,
+                                        ui::ButtonSize::Md,
+                                    )
+                                    .label(tr::loom::share::cancel_upload())
+                                    .on_click(
+                                        move |_, _, _| {
+                                            if let Err(error) =
+                                                crate::youtube::upload::cancel(&project)
+                                            {
+                                                tracing::warn!(
+                                                    error,
+                                                    "could not cancel the upload"
+                                                );
+                                            }
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(
+                                ui::Button::plain(
+                                    &theme,
+                                    "export-back-upload",
+                                    ui::ButtonVariant::Gray,
+                                    ui::ButtonSize::Md,
+                                )
+                                .label(tr::editor::export::back())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.close_export(window, cx)
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(320.))
+                            .text_size(px(12.))
+                            .text_color(Hsla::from(editor.text_2))
+                            .text_center()
+                            .child(tr::loom::share::keeps_running()),
+                    )
+                },
+            )
+            .when(ui.phase.is_busy() && !ui.handed_off, |this| {
                 this.child(
                     ui::Button::plain(
                         &theme,
@@ -3223,7 +3462,7 @@ fn matches_compression(current: ExportCompression, expected: ExportCompression) 
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn run_export(
+pub(crate) async fn run_export(
     project_path: PathBuf,
     project: cap_project::ProjectConfiguration,
     format: ExportFormatKind,
@@ -3385,9 +3624,10 @@ mod tests {
 
     use super::{
         ExportDestination, ExportFormatKind, ExportPhase, ExportResolution, ExportUi,
-        GifQualityPreset, cancel_matching_export, export_file_name, export_fps_options,
-        export_resolutions, normalize_export_options,
+        GifQualityPreset, ShareEnd, SharePhase, ShareStatus, cancel_matching_export,
+        export_file_name, export_fps_options, export_resolutions, normalize_export_options,
     };
+    use crate::i18n::tr;
     use crate::store::ExportPrefs;
     use std::path::PathBuf;
     use std::sync::{
@@ -3687,6 +3927,75 @@ mod tests {
     fn cancelling_file_selection_returns_to_the_idle_page() {
         assert!(!ExportPhase::Idle.is_busy());
         assert!(!ExportPhase::Idle.shows_progress());
+    }
+
+    #[test]
+    fn transcribing_before_a_share_is_busy_work() {
+        assert!(ExportPhase::Transcribing.is_busy());
+        assert!(ExportPhase::Transcribing.shows_progress());
+    }
+
+    #[test]
+    fn handed_off_share_follows_the_upload_until_shared() {
+        let mut ui = clipboard_export();
+        ui.destination = ExportDestination::Link;
+        ui.phase = ExportPhase::Uploading;
+        ui.handed_off = true;
+
+        assert_eq!(ui.apply_share_status(&ShareStatus::Queued), None);
+        assert_eq!(ui.upload_phase, Some(SharePhase::Queued));
+        assert_eq!(
+            ui.apply_share_status(&ShareStatus::Uploading { percent: 42 }),
+            None
+        );
+        assert_eq!(ui.upload_progress, 0.42);
+        assert_eq!(
+            ui.apply_share_status(&ShareStatus::WaitingForNetwork { percent: 42 }),
+            None
+        );
+        assert_eq!(ui.upload_phase, Some(SharePhase::WaitingForNetwork));
+        assert_eq!(ui.apply_share_status(&ShareStatus::SavingLink), None);
+        assert_eq!(ui.upload_phase, Some(SharePhase::SavingLink));
+        assert!(ui.phase.is_busy());
+
+        let watch = "https://loom.example.test/v/w1".to_string();
+        assert_eq!(
+            ui.apply_share_status(&ShareStatus::Shared {
+                watch_url: watch.clone()
+            }),
+            Some(ShareEnd::Shared(watch.clone()))
+        );
+        let mut copied = None;
+        ui.complete_share_export(watch.clone(), |link| copied = Some(link));
+        assert_eq!(ui.phase, ExportPhase::Done);
+        assert_eq!(copied, Some(watch));
+    }
+
+    #[test]
+    fn handed_off_share_reports_failure_and_pause() {
+        let mut ui = clipboard_export();
+        ui.phase = ExportPhase::Uploading;
+        ui.handed_off = true;
+        let failed = ShareStatus::Failed {
+            code: "quota_exceeded".into(),
+            message: tr::loom::youtube::error::quota().into(),
+        };
+        assert_eq!(
+            ui.apply_share_status(&failed),
+            Some(ShareEnd::Failed(tr::loom::youtube::error::quota().into()))
+        );
+        assert_eq!(ui.phase, ExportPhase::Failed);
+        assert_eq!(ui.error.as_deref(), Some(tr::loom::youtube::error::quota()));
+        assert!(!ui.handed_off);
+
+        ui.phase = ExportPhase::Uploading;
+        ui.handed_off = true;
+        assert_eq!(
+            ui.apply_share_status(&ShareStatus::Paused { percent: 10 }),
+            Some(ShareEnd::Stopped)
+        );
+        assert_eq!(ui.phase, ExportPhase::Idle);
+        assert!(!ui.phase.is_busy());
     }
 
     #[test]
