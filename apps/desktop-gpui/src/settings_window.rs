@@ -811,7 +811,7 @@ impl SettingsWindow {
         Self::new_with_theme(page, theme, window, cx)
     }
 
-    fn new_with_theme(
+    pub(crate) fn new_with_theme(
         page: Page,
         theme: Theme,
         window: &mut Window,

@@ -3289,6 +3289,22 @@ binary_missing = { text = "Bundled CLI binary not found at {path}", context = "{
 youtube = { text = "YouTube", max_px = 171, size = 13 }
 team_videos = { text = "Team videos", max_px = 171, size = 13 }
 # --- W9/W10: [loom.youtube] [loom.youtube.error] [loom.youtube.callback] ---
+[loom.youtube]
+title = "YouTube"
+description = "Videos you share upload to this channel as Unlisted."
+connect = "Connect YouTube"
+waiting = "Finish in your browser…"
+cancel = "Cancel"
+switch = "Switch channel"
+disconnect = "Disconnect"
+disconnect_confirm = "Disconnect YouTube? You can connect again any time."
+open_studio = "Open YouTube Studio"
+connected_as = { text = "Google account: {email}", context = "The email address of the Google account that owns the channel." }
+connected_since = { text = "Connected {date}", context = "The date is short and already localized, for example: Dec 10, 2026." }
+not_connected = "Not connected"
+reconnect = "Reconnect YouTube"
+create_channel = "Create a channel"
+
 [loom.youtube.error]
 not_configured = "This build has no YouTube sign-in configured."
 not_connected = "YouTube is not connected. Connect it in Settings → YouTube."
