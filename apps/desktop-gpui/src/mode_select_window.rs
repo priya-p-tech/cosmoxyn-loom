@@ -83,7 +83,7 @@ impl ModeSelectWindow {
     /// Re-target an already-open window, the way `showWindow("ModeSelect")`
     /// reuses a live one.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.mode = mode;
+        self.mode = mode.offered();
         cx.notify();
     }
 
@@ -93,6 +93,7 @@ impl ModeSelectWindow {
     /// reaches another window, and reaching one inside this update would
     /// double-lease the view.
     pub fn choose(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let mode = mode.offered();
         self.mode = mode;
         cx.notify();
         cx.defer(move |cx: &mut gpui::App| crate::app_windows::set_recording_mode(mode, cx));
@@ -312,7 +313,9 @@ impl Render for ModeSelectWindow {
                             .flex_row()
                             .items_stretch()
                             .gap(px(16.))
-                            .child(self.render_card(Mode::Instant, cx))
+                            .when(crate::main_window::INSTANT_MODE_ENABLED, |this| {
+                                this.child(self.render_card(Mode::Instant, cx))
+                            })
                             .child(self.render_card(Mode::Studio, cx))
                             .child(self.render_card(Mode::Screenshot, cx)),
                     ),

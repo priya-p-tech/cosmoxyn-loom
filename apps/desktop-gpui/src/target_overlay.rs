@@ -486,7 +486,7 @@ impl TargetSelect {
     pub fn init(cx: &mut App) -> Entity<Self> {
         let select = cx.new(|_| Self {
             mode: None,
-            recording_mode: Mode::Instant,
+            recording_mode: Mode::Instant.offered(),
             cursor_display: None,
             hovered_window: None,
             pinned_window: None,
@@ -1258,17 +1258,30 @@ struct OverlayDeviceMenu {
     choices: Vec<OverlayDeviceChoice>,
 }
 
+type ModeMenuEntry = (fn() -> &'static str, Mode);
+
 /// `menuModes` (`target-select-overlay.tsx:2064-2090`): three check items, in
 /// this order, checked on the current mode. Picking one switches the mode and
 /// never starts a recording.
-const MODE_MENU: [(fn() -> &'static str, Mode); 3] = [
+const MODE_MENU: [ModeMenuEntry; 3] = [
     (tr::main::mode::header::studio, Mode::Studio),
     (tr::main::mode::header::instant, Mode::Instant),
     (tr::main::mode::header::screenshot, Mode::Screenshot),
 ];
 
-fn mode_menu_items(current: Mode) -> Vec<crate::ui::MenuItem> {
+fn mode_menu(instant_enabled: bool) -> Vec<ModeMenuEntry> {
     MODE_MENU
+        .into_iter()
+        .filter(|(_, mode)| instant_enabled || *mode != Mode::Instant)
+        .collect()
+}
+
+fn mode_menu_items(current: Mode) -> Vec<crate::ui::MenuItem> {
+    mode_menu_items_in(current, crate::main_window::INSTANT_MODE_ENABLED)
+}
+
+fn mode_menu_items_in(current: Mode, instant_enabled: bool) -> Vec<crate::ui::MenuItem> {
+    mode_menu(instant_enabled)
         .into_iter()
         .map(|(label, mode)| crate::ui::MenuItem::new(label(), mode == current))
         .collect()
@@ -2298,7 +2311,10 @@ impl OverlayWindow {
             cx.notify();
             return;
         }
-        if let Some((_, mode)) = MODE_MENU.get(index).copied() {
+        if let Some((_, mode)) = mode_menu(crate::main_window::INSTANT_MODE_ENABLED)
+            .get(index)
+            .copied()
+        {
             app_windows::set_recording_mode(mode, cx);
         }
         cx.notify();
@@ -4974,7 +4990,7 @@ mod tests {
     fn mode_menu_matches_menu_modes() {
         // `menuModes` order (`target-select-overlay.tsx:2064-2090`) with the
         // check on the current mode.
-        let items = mode_menu_items(Mode::Instant);
+        let items = mode_menu_items_in(Mode::Instant, true);
         assert_eq!(
             items
                 .iter()
@@ -4987,6 +5003,32 @@ mod tests {
             ],
         );
         assert_eq!(MODE_MENU[2].1, Mode::Screenshot);
+    }
+
+    #[test]
+    fn mode_menu_leaves_out_a_hidden_instant_mode() {
+        for items in [
+            mode_menu_items_in(Mode::Studio, false),
+            mode_menu_items(Mode::Studio),
+        ] {
+            assert_eq!(
+                items
+                    .iter()
+                    .map(|item| (item.label.to_string(), item.checked))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("Studio Mode".to_string(), true),
+                    ("Screenshot Mode".to_string(), false),
+                ],
+            );
+        }
+        assert_eq!(
+            mode_menu(false)
+                .into_iter()
+                .map(|(_, mode)| mode)
+                .collect::<Vec<_>>(),
+            vec![Mode::Studio, Mode::Screenshot]
+        );
     }
 
     #[test]

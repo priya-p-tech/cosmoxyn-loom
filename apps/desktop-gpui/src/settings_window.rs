@@ -3845,9 +3845,11 @@ impl SettingsWindow {
     }
 
     fn render_recording_quality(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        vec![
-            self.render_studio_quality(cx).into_any_element(),
-            self.render_instant_quality(cx).into_any_element(),
+        let mut sections = vec![self.render_studio_quality(cx).into_any_element()];
+        if crate::main_window::INSTANT_MODE_ENABLED {
+            sections.push(self.render_instant_quality(cx).into_any_element());
+        }
+        sections.push(
             self.section(
                 tr::settings::quality::sharing::title(),
                 None,
@@ -3879,7 +3881,8 @@ impl SettingsWindow {
                 ],
             )
             .into_any_element(),
-        ]
+        );
+        sections
     }
 
     fn effective_instant_resolution(&self) -> u32 {

@@ -58,6 +58,8 @@ pub const SCREENSHOT_EDITOR_HEIGHT: f32 = 800.;
 pub const SCREENSHOT_EDITOR_MIN_WIDTH: f32 = 800.;
 pub const SCREENSHOT_EDITOR_MIN_HEIGHT: f32 = 600.;
 
+const SCREENSHOT_SHARE_ENABLED: bool = false;
+
 /// `MAX_DIMENSION` (`screenshot_editor.rs:38` over there).
 const MAX_DIMENSION: u32 = 16_384;
 
@@ -2984,17 +2986,19 @@ impl ScreenshotEditorWindow {
                                 this.export_image(ExportDestination::File, window, cx);
                             })),
                     )
-                    .child(
-                        ui::EditorButton::plain(&theme, "screenshot-share")
-                            .left_icon("icons/link.svg")
-                            .icon_size(px(16.))
-                            .disabled(exporting)
-                            .tooltip(&theme, share_tooltip)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.share_screenshot(window, cx);
-                            })),
-                    )
+                    .when(SCREENSHOT_SHARE_ENABLED, |actions| {
+                        actions.child(
+                            ui::EditorButton::plain(&theme, "screenshot-share")
+                                .left_icon("icons/link.svg")
+                                .icon_size(px(16.))
+                                .disabled(exporting)
+                                .tooltip(&theme, share_tooltip)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.share_screenshot(window, cx);
+                                })),
+                        )
+                    })
                     .child(
                         self.anchored(
                             Anchor::More,

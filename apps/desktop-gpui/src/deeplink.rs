@@ -373,15 +373,8 @@ impl DeepLinkAction {
                     CaptureMode::CameraOnly => ScreenCaptureTarget::CameraOnly,
                 };
 
-                let mode = match mode {
-                    cap_recording::RecordingMode::Studio => recording::RecordingMode::Studio,
-                    cap_recording::RecordingMode::Instant => recording::RecordingMode::Instant,
-                    // The Tauri parser admits it and its `start_recording`
-                    // refuses it (`recording.rs:1699-1704`); same split here.
-                    cap_recording::RecordingMode::Screenshot => {
-                        return Err("Use take_screenshot for screenshots".to_string());
-                    }
-                };
+                let mode =
+                    deep_link_recording_mode(mode, crate::main_window::INSTANT_MODE_ENABLED)?;
 
                 let main = cx.global::<app_windows::AppWindows>().main;
                 let permit = main
@@ -594,6 +587,25 @@ impl DeepLinkAction {
     }
 }
 
+fn deep_link_recording_mode(
+    mode: cap_recording::RecordingMode,
+    instant_enabled: bool,
+) -> Result<recording::RecordingMode, String> {
+    match mode {
+        cap_recording::RecordingMode::Instant if instant_enabled => {
+            Ok(recording::RecordingMode::Instant)
+        }
+        cap_recording::RecordingMode::Studio | cap_recording::RecordingMode::Instant => {
+            Ok(recording::RecordingMode::Studio)
+        }
+        // The Tauri parser admits it and its `start_recording`
+        // refuses it (`recording.rs:1699-1704`); same split here.
+        cap_recording::RecordingMode::Screenshot => {
+            Err("Use take_screenshot for screenshots".to_string())
+        }
+    }
+}
+
 fn camera_selection(id: DeviceOrModelID) -> SelectedCamera {
     let info = cap_camera::list_cameras().find(|info| match &id {
         DeviceOrModelID::DeviceID(device) => info.device_id() == device,
@@ -630,6 +642,30 @@ fn camera_selection(id: DeviceOrModelID) -> SelectedCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deep_link_instant_recording_starts_in_studio_while_instant_is_hidden() {
+        assert_eq!(
+            deep_link_recording_mode(cap_recording::RecordingMode::Instant, false),
+            Ok(recording::RecordingMode::Studio)
+        );
+        assert_eq!(
+            deep_link_recording_mode(cap_recording::RecordingMode::Instant, true),
+            Ok(recording::RecordingMode::Instant)
+        );
+        assert_eq!(
+            deep_link_recording_mode(cap_recording::RecordingMode::Studio, false),
+            Ok(recording::RecordingMode::Studio)
+        );
+        assert!(deep_link_recording_mode(cap_recording::RecordingMode::Screenshot, false).is_err());
+        assert_eq!(
+            deep_link_recording_mode(
+                cap_recording::RecordingMode::Instant,
+                crate::main_window::INSTANT_MODE_ENABLED
+            ),
+            Ok(recording::RecordingMode::Studio)
+        );
+    }
 
     #[test]
     fn stop_dispatch_cancels_idle_preflight_and_preserves_live_session_stop() {

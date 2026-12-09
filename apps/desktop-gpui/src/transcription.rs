@@ -56,7 +56,10 @@ use crate::{editor_timeline::clip_timeline_offsets, store};
 
 mod align;
 mod refine;
+pub(crate) mod share_text;
 mod verbatim;
+
+pub(crate) use share_text::share_transcript_for_project;
 
 pub use refine::{
     RefinedCaptions, RefinementRequest, apply_refined_captions, clear_refinement_request,

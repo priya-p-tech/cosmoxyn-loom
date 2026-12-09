@@ -487,6 +487,10 @@ fn mode_heading(mode: Mode) -> &'static str {
 /// `create_mode_submenu`: a `✓ ` prefix on the current mode and three spaces on
 /// the others, so the labels stay aligned without a real check mark.
 fn mode_submenu(mode: Mode) -> Entry {
+    mode_submenu_in(mode, crate::main_window::INSTANT_MODE_ENABLED)
+}
+
+fn mode_submenu_in(mode: Mode, instant_enabled: bool) -> Entry {
     let label = |target: Mode, text: &str| {
         Entry::item(
             if mode == target {
@@ -505,11 +509,14 @@ fn mode_submenu(mode: Mode) -> Entry {
         title: tr::tray::select_mode().into(),
         enabled: true,
         icon: None,
-        items: vec![
-            label(Mode::Studio, tr::tray::mode::studio()),
-            label(Mode::Instant, tr::tray::mode::instant()),
-            label(Mode::Screenshot, tr::tray::mode::screenshot()),
-        ],
+        items: [
+            Some(label(Mode::Studio, tr::tray::mode::studio())),
+            instant_enabled.then(|| label(Mode::Instant, tr::tray::mode::instant())),
+            Some(label(Mode::Screenshot, tr::tray::mode::screenshot())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }
 
@@ -749,7 +756,7 @@ pub fn handle_item(item: TrayItem, cx: &mut App) {
         TrayItem::Quit => menus::quit(cx),
         TrayItem::PreviousItem(path) => open_previous_item(path, cx),
         TrayItem::ModeStudio => set_mode(Mode::Studio, cx),
-        TrayItem::ModeInstant => set_mode(Mode::Instant, cx),
+        TrayItem::ModeInstant => set_mode(Mode::Instant.offered(), cx),
         TrayItem::ModeScreenshot => set_mode(Mode::Screenshot, cx),
     }
 }
@@ -848,7 +855,11 @@ pub fn describe_menu(entries: &[Entry]) -> String {
                 Entry::Separator => out.push_str(&format!("{pad}---\n")),
                 Entry::ModePicker { mode } => {
                     out.push_str(&format!("{pad}{}\n", mode_name(*mode)));
-                    for name in ["Studio", "Instant", "Screenshot"] {
+                    for name in [Mode::Studio, Mode::Instant, Mode::Screenshot]
+                        .into_iter()
+                        .filter(|mode| mode.offered() == *mode)
+                        .map(Mode::panel_title)
+                    {
                         out.push_str(&format!("{}{name}\n", "  ".repeat(depth + 1)));
                     }
                 }
@@ -2272,10 +2283,32 @@ mod tests {
                 ["   Studio", "   Instant", "\u{2713} Screenshot"],
             ),
         ] {
-            let Entry::Submenu { items, .. } = mode_submenu(mode) else {
+            let Entry::Submenu { items, .. } = mode_submenu_in(mode, true) else {
                 panic!("the mode picker is a submenu");
             };
             assert_eq!(titles(&items), expected.to_vec());
+        }
+    }
+
+    #[test]
+    fn the_mode_picker_leaves_out_a_hidden_instant_mode() {
+        for (mode, expected) in [
+            (Mode::Studio, ["\u{2713} Studio", "   Screenshot"]),
+            (Mode::Screenshot, ["   Studio", "\u{2713} Screenshot"]),
+        ] {
+            for entry in [mode_submenu_in(mode, false), mode_submenu(mode)] {
+                let Entry::Submenu { items, .. } = entry else {
+                    panic!("the mode picker is a submenu");
+                };
+                assert_eq!(titles(&items), expected.to_vec());
+                assert!(!items.iter().any(|item| matches!(
+                    item,
+                    Entry::Item {
+                        item: Some(TrayItem::ModeInstant),
+                        ..
+                    }
+                )));
+            }
         }
     }
 

@@ -29,13 +29,19 @@ use objc2_quartz_core::{CALayer, CATransaction, kCACornerCurveContinuous};
 use super::mac::{post, set_status_mode};
 use super::{TrayItem, mode_heading, mode_name, mode_picker_icon};
 use crate::i18n::tr;
-use crate::main_window::Mode;
+use crate::main_window::{INSTANT_MODE_ENABLED, Mode};
 
-const PICKER_MODES: [(Mode, TrayItem); 3] = [
+const ALL_PICKER_MODES: [(Mode, TrayItem); 3] = [
     (Mode::Instant, TrayItem::ModeInstant),
     (Mode::Studio, TrayItem::ModeStudio),
     (Mode::Screenshot, TrayItem::ModeScreenshot),
 ];
+
+const PICKER_MODES: &[(Mode, TrayItem)] = if INSTANT_MODE_ENABLED {
+    &ALL_PICKER_MODES
+} else {
+    ALL_PICKER_MODES.split_at(1).1
+};
 
 const FLASH_INTERVAL: f64 = 0.08;
 const FLASH_ON_PICK: bool = true;
@@ -768,4 +774,26 @@ fn install_key_hook_once() {
     }
     std::mem::forget(block); // the replacement must outlive the process
     tracing::info!("key hook installed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picker_leaves_out_a_hidden_instant_mode() {
+        let modes: Vec<Mode> = PICKER_MODES.iter().map(|(mode, _)| *mode).collect();
+        let expected: Vec<Mode> = crate::main_window::shown_modes(INSTANT_MODE_ENABLED)
+            .map(|(_, mode)| mode)
+            .collect();
+        assert_eq!(modes, expected);
+        assert!(PICKER_MODES.iter().all(|(mode, item)| {
+            matches!(
+                (mode, item),
+                (Mode::Instant, TrayItem::ModeInstant)
+                    | (Mode::Studio, TrayItem::ModeStudio)
+                    | (Mode::Screenshot, TrayItem::ModeScreenshot)
+            )
+        }));
+    }
 }

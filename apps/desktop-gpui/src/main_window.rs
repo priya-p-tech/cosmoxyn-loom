@@ -100,11 +100,26 @@ fn take_pending_recording_inputs(
     Some(std::mem::take(pending))
 }
 
+pub(crate) const INSTANT_MODE_ENABLED: bool = false;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Instant,
     Studio,
     Screenshot,
+}
+
+pub(crate) fn shown_modes(instant_enabled: bool) -> impl Iterator<Item = (usize, Mode)> {
+    Mode::ALL
+        .into_iter()
+        .enumerate()
+        .filter(move |(_, mode)| instant_enabled || *mode != Mode::Instant)
+}
+
+fn stored_mode(slug: Option<&str>, instant_enabled: bool) -> Mode {
+    slug.and_then(Mode::from_slug)
+        .unwrap_or(Mode::Instant)
+        .offered_in(instant_enabled)
 }
 
 fn effective_recording_mode(preferred: Mode, editor_recording: bool) -> Mode {
@@ -116,6 +131,20 @@ fn effective_recording_mode(preferred: Mode, editor_recording: bool) -> Mode {
 }
 
 impl Mode {
+    pub(crate) const ALL: [Self; 3] = [Self::Instant, Self::Studio, Self::Screenshot];
+
+    pub(crate) fn offered_in(self, instant_enabled: bool) -> Self {
+        if self == Self::Instant && !instant_enabled {
+            Self::Studio
+        } else {
+            self
+        }
+    }
+
+    pub(crate) fn offered(self) -> Self {
+        self.offered_in(INSTANT_MODE_ENABLED)
+    }
+
     /// `cap_recording::RecordingMode`'s serialized spelling -- the value the
     /// store's `recording_settings.mode` holds, shared with the Tauri app.
     pub fn slug(self) -> &'static str {
@@ -138,10 +167,10 @@ impl Mode {
     /// `get_current_mode` (`src-tauri/src/tray.rs:355-361`): the stored mode,
     /// falling back to `RecordingMode::default()`, which is Instant.
     pub fn from_store() -> Self {
-        crate::store::recording_mode_slug()
-            .as_deref()
-            .and_then(Self::from_slug)
-            .unwrap_or(Self::Instant)
+        stored_mode(
+            crate::store::recording_mode_slug().as_deref(),
+            INSTANT_MODE_ENABLED,
+        )
     }
 
     pub fn icon(self) -> &'static str {
@@ -2035,6 +2064,7 @@ impl MainWindow {
     /// select window all land here, so there is one place a mode change
     /// happens.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let mode = mode.offered();
         self.clear_mode_hover();
         cx.notify();
         if self.mode == mode
@@ -2994,11 +3024,9 @@ impl Render for MainWindow {
             ui::keyboard_nav::leave(window, cx);
         }
         self.keyboard_nav = ui::keyboard_nav::active(window, cx);
-        let mode_info_focused = [Mode::Instant, Mode::Studio, Mode::Screenshot]
-            .into_iter()
-            .zip(&self.mode_info_focus)
-            .find(|(_, focus)| self.keyboard_nav && focus.is_focused(window))
-            .map(|(mode, _)| mode);
+        let mode_info_focused = shown_modes(INSTANT_MODE_ENABLED)
+            .find(|(index, _)| self.keyboard_nav && self.mode_info_focus[*index].is_focused(window))
+            .map(|(_, mode)| mode);
         if mode_info_focused.is_some() && mode_info_focused != self.mode_info_focused {
             self.mode_info_preview = None;
         }
@@ -6212,76 +6240,73 @@ impl MainWindow {
         let detail = crate::onboarding_window::mode_detail(shown);
 
         let cards = div().flex().flex_row().gap(px(6.)).w_full().children(
-            [Mode::Instant, Mode::Studio, Mode::Screenshot]
-                .into_iter()
-                .enumerate()
-                .map(|(index, mode)| {
-                    let selected = mode == effective_mode;
-                    let hover_border: Hsla = if theme.is_dark() {
-                        theme.gray_8
-                    } else {
-                        theme.gray_7
-                    }
-                    .into();
+            shown_modes(INSTANT_MODE_ENABLED).map(|(index, mode)| {
+                let selected = mode == effective_mode;
+                let hover_border: Hsla = if theme.is_dark() {
+                    theme.gray_8
+                } else {
+                    theme.gray_7
+                }
+                .into();
 
-                    div()
-                        .id(SharedString::from(mode.panel_title()))
-                        .when(self.keyboard_nav, |this| {
-                            ui::keyboard_nav::stop(this.track_focus(&self.mode_info_focus[index]))
-                        })
-                        .role(gpui::Role::Button)
-                        .aria_label(mode.display_name())
-                        .aria_selected(selected)
-                        .when(locked && !selected, |this| this.opacity(0.5))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .flex_auto()
-                        .gap(px(2.))
-                        .pt(px(10.))
-                        .pb(px(12.))
-                        .px(px(4.))
-                        .rounded(px(16.))
-                        .border(px(1.5))
-                        .border_color(if selected { paper.accent } else { paper.track })
-                        .bg(paper.card)
-                        .when(!selected, |this| {
-                            this.hover(move |style| style.border_color(hover_border))
-                        })
-                        .child(crate::doodle::doodle(
-                            crate::onboarding_window::mode_doodle(mode),
-                            paper.palette(),
-                            opened_at + std::time::Duration::from_millis(index as u64 * 150),
-                            still,
-                            64.,
-                            56.,
-                        ))
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(paper.ink)
-                                .child(mode.display_name()),
-                        )
-                        .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                            let preview = if *hovered {
-                                Some(mode)
-                            } else if this.mode_info_preview == Some(mode) {
-                                None
-                            } else {
-                                return;
-                            };
-                            if this.mode_info_preview != preview {
-                                this.mode_info_preview = preview;
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.set_mode(mode, cx);
-                            this.close_panel(cx);
-                        }))
-                }),
+                div()
+                    .id(SharedString::from(mode.panel_title()))
+                    .when(self.keyboard_nav, |this| {
+                        ui::keyboard_nav::stop(this.track_focus(&self.mode_info_focus[index]))
+                    })
+                    .role(gpui::Role::Button)
+                    .aria_label(mode.display_name())
+                    .aria_selected(selected)
+                    .when(locked && !selected, |this| this.opacity(0.5))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_auto()
+                    .gap(px(2.))
+                    .pt(px(10.))
+                    .pb(px(12.))
+                    .px(px(4.))
+                    .rounded(px(16.))
+                    .border(px(1.5))
+                    .border_color(if selected { paper.accent } else { paper.track })
+                    .bg(paper.card)
+                    .when(!selected, |this| {
+                        this.hover(move |style| style.border_color(hover_border))
+                    })
+                    .child(crate::doodle::doodle(
+                        crate::onboarding_window::mode_doodle(mode),
+                        paper.palette(),
+                        opened_at + std::time::Duration::from_millis(index as u64 * 150),
+                        still,
+                        64.,
+                        56.,
+                    ))
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(paper.ink)
+                            .child(mode.display_name()),
+                    )
+                    .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                        let preview = if *hovered {
+                            Some(mode)
+                        } else if this.mode_info_preview == Some(mode) {
+                            None
+                        } else {
+                            return;
+                        };
+                        if this.mode_info_preview != preview {
+                            this.mode_info_preview = preview;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.set_mode(mode, cx);
+                        this.close_panel(cx);
+                    }))
+            }),
         );
 
         let features =
@@ -6796,7 +6821,9 @@ impl MainWindow {
             .p(px(3.))
             .rounded_full()
             .bg(glass_tint(theme, 0.06, 0.09))
-            .child(button(Mode::Instant, "mode-instant", 0))
+            .when(INSTANT_MODE_ENABLED, |this| {
+                this.child(button(Mode::Instant, "mode-instant", 0))
+            })
             .child(button(Mode::Studio, "mode-studio", 1))
             .child(button(Mode::Screenshot, "mode-screenshot", 2))
             // `absolute -left-1.5 -top-2 p-1 rounded-full bg-gray-5`, hanging
@@ -7859,5 +7886,54 @@ mod recovery_label_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod instant_mode_tests {
+    use super::*;
+
+    #[test]
+    fn this_build_hides_instant_mode() {
+        assert_eq!(
+            shown_modes(INSTANT_MODE_ENABLED)
+                .map(|(_, mode)| mode)
+                .collect::<Vec<_>>(),
+            vec![Mode::Studio, Mode::Screenshot]
+        );
+        assert_eq!(Mode::Instant.offered(), Mode::Studio);
+    }
+
+    #[test]
+    fn shown_modes_keep_their_positions_in_the_full_list() {
+        assert_eq!(
+            shown_modes(true).collect::<Vec<_>>(),
+            vec![(0, Mode::Instant), (1, Mode::Studio), (2, Mode::Screenshot)]
+        );
+        assert_eq!(
+            shown_modes(false).collect::<Vec<_>>(),
+            vec![(1, Mode::Studio), (2, Mode::Screenshot)]
+        );
+    }
+
+    #[test]
+    fn a_hidden_instant_mode_falls_back_to_studio() {
+        assert_eq!(Mode::Instant.offered_in(false), Mode::Studio);
+        assert_eq!(Mode::Instant.offered_in(true), Mode::Instant);
+        for mode in [Mode::Studio, Mode::Screenshot] {
+            assert_eq!(mode.offered_in(false), mode);
+            assert_eq!(mode.offered_in(true), mode);
+        }
+    }
+
+    #[test]
+    fn stored_mode_defaults_to_studio_and_never_restores_a_hidden_instant() {
+        assert_eq!(stored_mode(None, false), Mode::Studio);
+        assert_eq!(stored_mode(Some("instant"), false), Mode::Studio);
+        assert_eq!(stored_mode(Some("unknown"), false), Mode::Studio);
+        assert_eq!(stored_mode(Some("studio"), false), Mode::Studio);
+        assert_eq!(stored_mode(Some("screenshot"), false), Mode::Screenshot);
+        assert_eq!(stored_mode(None, true), Mode::Instant);
+        assert_eq!(stored_mode(Some("instant"), true), Mode::Instant);
     }
 }

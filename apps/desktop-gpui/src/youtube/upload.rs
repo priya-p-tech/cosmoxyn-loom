@@ -441,25 +441,18 @@ pub(crate) fn records_for(
 }
 
 fn live_transcript(project: &Path) -> Option<Vec<TranscriptSegment>> {
-    let captions = cap_project::ProjectConfiguration::load(project)
-        .ok()?
-        .captions?;
-    let mut lines: Vec<TranscriptSegment> = captions
-        .segments
-        .into_iter()
-        .map(|segment| TranscriptSegment {
-            start_sec: f64::from(segment.start),
-            end_sec: f64::from(segment.end),
-            text: segment
-                .text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        })
-        .filter(|line| !line.text.is_empty())
-        .collect();
-    lines.sort_by(|left, right| left.start_sec.total_cmp(&right.start_sec));
-    (!lines.is_empty()).then_some(lines)
+    let transcript = crate::transcription::share_transcript_for_project(project)?;
+    Some(
+        transcript
+            .lines
+            .into_iter()
+            .map(|line| TranscriptSegment {
+                start_sec: line.start_sec,
+                end_sec: line.end_sec,
+                text: line.text,
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn has_transcript(project: &Path) -> bool {
@@ -1137,5 +1130,38 @@ mod tests {
         );
         assert_eq!(lines[0].start_sec, 0.5);
         assert!(has_transcript(dir.path()));
+    }
+
+    #[test]
+    fn live_transcript_sends_lines_in_exported_video_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let config: cap_project::ProjectConfiguration = serde_json::from_value(serde_json::json!({
+            "captions": {
+                "segments": [
+                    { "id": "a", "start": 12.0, "end": 14.0, "text": "after the cut" }
+                ],
+                "settings": {},
+                "sourceTimed": true
+            },
+            "timeline": {
+                "segments": [
+                    { "recordingSegment": 0, "timescale": 1.0, "start": 10.0, "end": 20.0 }
+                ],
+                "zoomSegments": [],
+                "captionSegments": [
+                    { "id": "a", "start": 2.0, "end": 4.0, "text": "after the cut" }
+                ]
+            }
+        }))
+        .unwrap();
+        config.write(dir.path()).unwrap();
+        assert_eq!(
+            live_transcript(dir.path()).unwrap(),
+            vec![TranscriptSegment {
+                start_sec: 2.0,
+                end_sec: 4.0,
+                text: "after the cut".into(),
+            }]
+        );
     }
 }

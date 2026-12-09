@@ -992,7 +992,7 @@ fn dispatch(action: HotkeyAction, pressed_at: std::time::Instant, cx: &mut App) 
                 .update(cx, |session, cx| session.add_marker(pressed_at, cx));
         }
         HotkeyAction::StartStudioRecording => start_from_hotkey(Mode::Studio, cx),
-        HotkeyAction::StartInstantRecording => start_from_hotkey(Mode::Instant, cx),
+        HotkeyAction::StartInstantRecording => start_from_hotkey(Mode::Instant.offered(), cx),
         HotkeyAction::StopRecording => {
             RecordingSession::global(cx).update(cx, |session, cx| session.stop(cx));
         }
@@ -1004,11 +1004,7 @@ fn dispatch(action: HotkeyAction, pressed_at: std::time::Instant, cx: &mut App) 
         }
         HotkeyAction::CycleRecordingMode => {
             // `Studio -> Instant -> Screenshot -> Studio` (`hotkeys.rs:262`).
-            let next = match Mode::from_store() {
-                Mode::Studio => Mode::Instant,
-                Mode::Instant => Mode::Screenshot,
-                Mode::Screenshot => Mode::Studio,
-            };
+            let next = next_mode(Mode::from_store(), crate::main_window::INSTANT_MODE_ENABLED);
             app_windows::set_recording_mode(next, cx);
         }
         HotkeyAction::OpenRecordingPicker => {
@@ -1073,6 +1069,14 @@ fn microphone_available(name: &str) -> bool {
 /// where it was. Deliberate: this app's start path reads the window's mode,
 /// and a recording visibly in Studio mode with the pill saying Instant is the
 /// worse mismatch.
+fn next_mode(current: Mode, instant_enabled: bool) -> Mode {
+    match current {
+        Mode::Studio if instant_enabled => Mode::Instant,
+        Mode::Studio | Mode::Instant => Mode::Screenshot,
+        Mode::Screenshot => Mode::Studio,
+    }
+}
+
 fn start_from_hotkey(mode: Mode, cx: &mut App) {
     app_windows::set_recording_mode(mode, cx);
     let main = cx.global::<app_windows::AppWindows>().main;
@@ -1220,6 +1224,21 @@ fn stored_target() -> Option<ScreenCaptureTarget> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cycling_skips_a_hidden_instant_mode() {
+        use super::{Mode, next_mode};
+        assert_eq!(next_mode(Mode::Studio, true), Mode::Instant);
+        assert_eq!(next_mode(Mode::Instant, true), Mode::Screenshot);
+        assert_eq!(next_mode(Mode::Screenshot, true), Mode::Studio);
+        assert_eq!(next_mode(Mode::Studio, false), Mode::Screenshot);
+        assert_eq!(next_mode(Mode::Screenshot, false), Mode::Studio);
+        assert_eq!(next_mode(Mode::Instant, false), Mode::Screenshot);
+        assert_eq!(
+            next_mode(Mode::Studio, crate::main_window::INSTANT_MODE_ENABLED),
+            Mode::Screenshot
+        );
+    }
+
     #[test]
     fn the_manager_is_only_kept_while_a_shortcut_is_registered() {
         use super::{Code, HotKey, HotkeyAction, Hotkeys, Modifiers};

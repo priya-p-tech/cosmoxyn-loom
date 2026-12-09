@@ -10,7 +10,7 @@ use gpui::{
 use crate::i18n::tr;
 use crate::theme::LocaleFont as _;
 use crate::{
-    main_window::Mode,
+    main_window::{INSTANT_MODE_ENABLED, Mode, shown_modes},
     onboarding_audio::OnboardingAudio,
     permissions::{self, OSPermission, OSPermissionStatus},
     permissions_ui::{PermissionsState, RowAction},
@@ -145,18 +145,56 @@ impl Step {
         }
     }
 
+    fn shown(self, instant_enabled: bool) -> bool {
+        instant_enabled || self != Self::Instant
+    }
+
     fn next(self, permissions_only: bool, core_granted: bool) -> Option<Self> {
+        self.next_in(permissions_only, core_granted, INSTANT_MODE_ENABLED)
+    }
+
+    fn next_in(
+        self,
+        permissions_only: bool,
+        core_granted: bool,
+        instant_enabled: bool,
+    ) -> Option<Self> {
         if permissions_only || (self == Self::Permissions && !core_granted) {
             return None;
         }
-        Self::ALL.get(self as usize + 1).copied()
+        Self::ALL[self as usize + 1..]
+            .iter()
+            .copied()
+            .find(|step| step.shown(instant_enabled))
     }
 
     fn previous(self, first: Self) -> Option<Self> {
+        self.previous_in(first, INSTANT_MODE_ENABLED)
+    }
+
+    fn previous_in(self, first: Self, instant_enabled: bool) -> Option<Self> {
         if self as usize <= first as usize {
             return None;
         }
-        Self::ALL.get(self as usize - 1).copied()
+        Self::ALL[first as usize..self as usize]
+            .iter()
+            .rev()
+            .copied()
+            .find(|step| step.shown(instant_enabled))
+    }
+
+    fn progress(self, first: Self, instant_enabled: bool) -> (usize, usize) {
+        let shown = |steps: &[Self]| {
+            steps
+                .iter()
+                .filter(|step| step.shown(instant_enabled))
+                .count()
+        };
+        let first = first as usize;
+        (
+            shown(&Self::ALL[first..(self as usize).max(first)]),
+            shown(&Self::ALL[first..]),
+        )
     }
 
     fn demo_timing(self) -> Option<(&'static [u64], u64)> {
@@ -1362,51 +1400,58 @@ impl OnboardingWindow {
                 tr::onboarding::overview::title(),
                 tr::onboarding::overview::subtitle(),
             ))
-            .child(div().flex().gap(px(16.)).w_full().max_w(px(540.)).children(
-                MODES.iter().enumerate().map(|(index, mode)| {
-                    let paper = stage::Paper::new(&theme);
-                    let card = self
-                        .paper_card()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(20.))
-                        .pt(px(22.))
-                        .pb(px(24.))
-                        .child(crate::doodle::doodle(
-                            mode_doodle(mode.mode),
-                            paper.palette(),
-                            self.step_at + Duration::from_millis(index as u64 * 180),
-                            !self.animated,
-                            96.,
-                            84.,
-                        ))
-                        .child(
-                            copy((mode.title)(), 15., paper.ink)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_center()
-                                .mt(px(4.)),
-                        )
-                        .child(
-                            copy((mode.tagline)(), 12., paper.soft)
-                                .font_weight(FontWeight::NORMAL)
-                                .line_height(px(16.))
-                                .text_center(),
-                        );
-                    if !self.animated {
-                        return card.into_any_element();
-                    }
-                    card.with_animation(
-                        ("overview-card", index),
-                        Animation::new(Duration::from_millis(700 + index as u64 * 100)),
-                        |el, t| el.relative().top(px(16. * (1. - ease(t)))).opacity(ease(t)),
-                    )
-                    .into_any_element()
-                }),
-            ))
+            .child(
+                div().flex().gap(px(16.)).w_full().max_w(px(540.)).children(
+                    shown_modes(INSTANT_MODE_ENABLED)
+                        .enumerate()
+                        .map(|(index, (slot, _))| {
+                            let mode = &MODES[slot];
+                            let paper = stage::Paper::new(&theme);
+                            let card = self
+                                .paper_card()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(10.))
+                                .px(px(20.))
+                                .pt(px(22.))
+                                .pb(px(24.))
+                                .child(crate::doodle::doodle(
+                                    mode_doodle(mode.mode),
+                                    paper.palette(),
+                                    self.step_at + Duration::from_millis(index as u64 * 180),
+                                    !self.animated,
+                                    96.,
+                                    84.,
+                                ))
+                                .child(
+                                    copy((mode.title)(), 15., paper.ink)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_center()
+                                        .mt(px(4.)),
+                                )
+                                .child(
+                                    copy((mode.tagline)(), 12., paper.soft)
+                                        .font_weight(FontWeight::NORMAL)
+                                        .line_height(px(16.))
+                                        .text_center(),
+                                );
+                            if !self.animated {
+                                return card.into_any_element();
+                            }
+                            card.with_animation(
+                                ("overview-card", index),
+                                Animation::new(Duration::from_millis(700 + index as u64 * 100)),
+                                |el, t| {
+                                    el.relative().top(px(16. * (1. - ease(t)))).opacity(ease(t))
+                                },
+                            )
+                            .into_any_element()
+                        }),
+                ),
+            )
             .into_any_element()
     }
 
@@ -1496,6 +1541,9 @@ impl OnboardingWindow {
         let Some(mode) = MODES.get(index) else {
             return;
         };
+        if mode.mode.offered() != mode.mode {
+            return;
+        }
         self.chosen_mode = Some(index);
         self.demo_task = None;
         let mode = mode.mode;
@@ -1505,7 +1553,12 @@ impl OnboardingWindow {
 
     fn render_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let active = self.chosen_mode.unwrap_or(self.demo_phase % MODES.len());
+        let shown: Vec<usize> = shown_modes(INSTANT_MODE_ENABLED)
+            .map(|(index, _)| index)
+            .collect();
+        let active = self
+            .chosen_mode
+            .unwrap_or(shown[self.demo_phase % shown.len()]);
         div()
             .flex()
             .flex_col()
@@ -1530,7 +1583,8 @@ impl OnboardingWindow {
                             .flex()
                             .gap(px(24.))
                             .p(px(16.))
-                            .children(MODES.iter().enumerate().map(|(index, mode)| {
+                            .children(shown.iter().map(|&index| {
+                                let mode = &MODES[index];
                                 div()
                                     .id(("onboarding-mode", index))
                                     .tab_index(0)
@@ -1567,27 +1621,32 @@ impl OnboardingWindow {
                                     )
                             })),
                     )
-                    .child(div().flex().gap(px(24.)).px(px(16.)).children(
-                        MODES.iter().enumerate().map(|(index, mode)| {
-                            copy(
-                                (mode.title)(),
-                                14.,
-                                if active == index {
-                                    theme.gray_12
-                                } else {
-                                    theme.gray_9
-                                },
-                            )
-                            .w(px(80.))
-                            .text_center()
-                            .font_weight(FontWeight::MEDIUM)
-                            .id(("onboarding-mode-label", index))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.choose_mode(index, cx)),
-                            )
-                        }),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(24.))
+                            .px(px(16.))
+                            .children(shown.iter().map(|&index| {
+                                let mode = &MODES[index];
+                                copy(
+                                    (mode.title)(),
+                                    14.,
+                                    if active == index {
+                                        theme.gray_12
+                                    } else {
+                                        theme.gray_9
+                                    },
+                                )
+                                .w(px(80.))
+                                .text_center()
+                                .font_weight(FontWeight::MEDIUM)
+                                .id(("onboarding-mode-label", index))
+                                .cursor_pointer()
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.choose_mode(index, cx)),
+                                )
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -1745,13 +1804,8 @@ impl OnboardingWindow {
 
     fn render_navigation(&self, cx: &mut Context<Self>) -> AnyElement {
         let paper = stage::Paper::new(&self.theme);
-        let first = self.first_step as usize;
-        let current = self.step as usize - first;
-        let total = if self.permissions_only {
-            1
-        } else {
-            Step::ALL.len() - first
-        };
+        let (current, total) = self.step.progress(self.first_step, INSTANT_MODE_ENABLED);
+        let total = if self.permissions_only { 1 } else { total };
         let disabled = self.step == Step::Permissions && !self.state.necessary_granted();
         let last = self.permissions_only || self.step == Step::Faq;
         let relaunch = self.step == Step::Permissions && !disabled && self.needs_relaunch();
@@ -2917,16 +2971,45 @@ mod tests {
         for (macos, expected) in [(true, 8), (false, 7)] {
             let first = Step::first(macos, false);
             let mut visited = vec![first];
-            while let Some(next) = visited.last().unwrap().next(false, true) {
+            while let Some(next) = visited.last().unwrap().next_in(false, true, true) {
                 visited.push(next);
             }
             assert_eq!(visited.len(), expected);
             assert_eq!(visited.last(), Some(&Step::Faq));
             for pair in visited.windows(2).rev() {
-                assert_eq!(pair[1].previous(first), Some(pair[0]));
+                assert_eq!(pair[1].previous_in(first, true), Some(pair[0]));
             }
-            assert_eq!(first.previous(first), None);
+            assert_eq!(first.previous_in(first, true), None);
             assert_eq!(visited.contains(&Step::Permissions), macos);
+            assert_eq!(Step::Faq.progress(first, true), (expected - 1, expected));
+        }
+    }
+
+    #[test]
+    fn a_hidden_instant_mode_has_no_onboarding_step() {
+        for (macos, expected) in [(true, 7), (false, 6)] {
+            let first = Step::first(macos, false);
+            for next in [
+                |step: Step| step.next_in(false, true, false),
+                |step: Step| step.next(false, true),
+            ] {
+                let mut visited = vec![first];
+                while let Some(step) = next(*visited.last().unwrap()) {
+                    visited.push(step);
+                }
+                assert_eq!(visited.len(), expected);
+                assert!(!visited.contains(&Step::Instant));
+                for (position, pair) in visited.windows(2).enumerate() {
+                    assert_eq!(pair[1].previous_in(first, false), Some(pair[0]));
+                    assert_eq!(pair[1].previous(first), Some(pair[0]));
+                    assert_eq!(pair[1].progress(first, false), (position + 1, expected));
+                }
+            }
+            assert_eq!(
+                Step::Overview.next_in(false, true, false),
+                Some(Step::Studio)
+            );
+            assert_eq!(Step::Studio.previous_in(first, false), Some(Step::Overview));
         }
     }
 

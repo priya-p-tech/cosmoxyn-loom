@@ -142,7 +142,7 @@ fn parse_auto_record(spec: &str) -> Option<(main_window::Mode, u64)> {
     let (mode, secs) = spec.split_once(':')?;
     let mode = match mode {
         "studio" => main_window::Mode::Studio,
-        "instant" => main_window::Mode::Instant,
+        "instant" => main_window::Mode::Instant.offered(),
         _ => return None,
     };
     Some((mode, secs.parse().ok()?))
@@ -725,7 +725,7 @@ fn main() {
         {
             app_windows::open_mode_select(cx);
             if let Some(mode) = match mode.as_str() {
-                "instant" => Some(main_window::Mode::Instant),
+                "instant" => Some(main_window::Mode::Instant.offered()),
                 "studio" => Some(main_window::Mode::Studio),
                 "screenshot" => Some(main_window::Mode::Screenshot),
                 _ => None,

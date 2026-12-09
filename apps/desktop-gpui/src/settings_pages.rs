@@ -941,6 +941,13 @@ const RECORDING_SHORTCUTS: [&str; 7] = [
     "cycleRecordingMode",
 ];
 
+fn shown_recording_shortcuts(instant_enabled: bool) -> Vec<&'static str> {
+    RECORDING_SHORTCUTS
+        .into_iter()
+        .filter(|action| instant_enabled || *action != "startInstantRecording")
+        .collect()
+}
+
 const WHILE_RECORDING_SHORTCUTS: [&str; 4] = [
     "stopRecording",
     "togglePauseRecording",
@@ -1678,7 +1685,10 @@ impl SettingsWindow {
             ),
         );
 
-        let mut recording = rows_for(&RECORDING_SHORTCUTS, cx);
+        let mut recording = rows_for(
+            &shown_recording_shortcuts(crate::main_window::INSTANT_MODE_ENABLED),
+            cx,
+        );
         recording.push(
             self.render_outcome_panel(
                 "outcome-studio",
@@ -1702,29 +1712,9 @@ impl SettingsWindow {
                 cx,
             ),
         );
-        recording.push(
-            self.render_outcome_panel(
-                "outcome-instant",
-                tr::settings::shortcuts::after_instant::title(),
-                tr::settings::shortcuts::after_instant::hint(),
-                &INSTANT_OUTCOMES
-                    .iter()
-                    .map(|(value, option)| {
-                        (*option, *value == self.settings.post_instant_behaviour())
-                    })
-                    .collect::<Vec<_>>(),
-                |this, index, cx| {
-                    if let Some((value, _)) = INSTANT_OUTCOMES.get(index) {
-                        let (disable_open, show_main) = value.store_values();
-                        this.settings.disable_auto_open_links = disable_open;
-                        this.settings.show_main_window_after_instant = Some(show_main);
-                        this.write_bool("disableAutoOpenLinks", disable_open, cx);
-                        this.write_bool(store::SHOW_MAIN_WINDOW_AFTER_INSTANT_KEY, show_main, cx);
-                    }
-                },
-                cx,
-            ),
-        );
+        if crate::main_window::INSTANT_MODE_ENABLED {
+            recording.push(self.render_instant_outcome(cx));
+        }
 
         let cancel = vec![
             self.render_outcome_panel(
@@ -1837,6 +1827,28 @@ impl SettingsWindow {
             .into_any_element(),
         );
         sections
+    }
+
+    fn render_instant_outcome(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.render_outcome_panel(
+            "outcome-instant",
+            tr::settings::shortcuts::after_instant::title(),
+            tr::settings::shortcuts::after_instant::hint(),
+            &INSTANT_OUTCOMES
+                .iter()
+                .map(|(value, option)| (*option, *value == self.settings.post_instant_behaviour()))
+                .collect::<Vec<_>>(),
+            |this, index, cx| {
+                if let Some((value, _)) = INSTANT_OUTCOMES.get(index) {
+                    let (disable_open, show_main) = value.store_values();
+                    this.settings.disable_auto_open_links = disable_open;
+                    this.settings.show_main_window_after_instant = Some(show_main);
+                    this.write_bool("disableAutoOpenLinks", disable_open, cx);
+                    this.write_bool(store::SHOW_MAIN_WINDOW_AFTER_INSTANT_KEY, show_main, cx);
+                }
+            },
+            cx,
+        )
     }
 
     fn render_outcome_panel(
@@ -8287,6 +8299,22 @@ mod tests {
         assert!(shortcut_needs_modifier(&hotkey(
             "Space", false, false, false, false
         )));
+    }
+
+    #[test]
+    fn the_shortcuts_page_leaves_out_a_hidden_instant_recording() {
+        assert_eq!(
+            shown_recording_shortcuts(true),
+            RECORDING_SHORTCUTS.to_vec()
+        );
+        let hidden = shown_recording_shortcuts(false);
+        assert_eq!(hidden.len(), RECORDING_SHORTCUTS.len() - 1);
+        assert!(!hidden.contains(&"startInstantRecording"));
+        assert!(hidden.contains(&"startStudioRecording"));
+        assert_eq!(
+            shown_recording_shortcuts(crate::main_window::INSTANT_MODE_ENABLED),
+            hidden
+        );
     }
 
     #[test]
