@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const workflow = readFileSync(
+	new URL("../.github/workflows/loom-release.yml", import.meta.url),
+	"utf8",
+);
+const lines = workflow.split("\n");
+
+test("runs only on loom-v* tags and by hand", () => {
+	const on = workflow.slice(
+		workflow.indexOf("\non:"),
+		workflow.indexOf("\npermissions:"),
+	);
+	assert.deepEqual(on.match(/^ {2}[a-z_]+:/gm), [
+		"  push:",
+		"  workflow_dispatch:",
+	]);
+	assert.match(on, /tags:\n\s+- "loom-v\*"/);
+	assert.doesNotMatch(on, /branches|pull_request|schedule|workflow_run/);
+});
+
+test("every action is pinned to a full commit SHA with its version", () => {
+	const uses = lines.filter((line) => /^\s+(- )?uses:/.test(line));
+	assert.ok(uses.length >= 10);
+	for (const line of uses)
+		assert.match(
+			line,
+			/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+(\.\d+)*$/,
+			line,
+		);
+});
+
+test("tokens are read-only except for the draft release job", () => {
+	assert.match(workflow, /^permissions:\n {2}contents: read$/m);
+	assert.equal(workflow.match(/contents: write/g).length, 1);
+	const release = workflow.slice(workflow.indexOf("\n  release:"));
+	assert.match(release, /permissions:\n {6}contents: write/);
+	assert.doesNotMatch(workflow, /write-all|pull_request_target|id-token/);
+	for (const line of lines.filter((line) =>
+		line.includes("persist-credentials"),
+	))
+		assert.match(line, /persist-credentials: false/);
+});
+
+test("run steps never paste expressions into the shell", () => {
+	let inRun = false;
+	let runIndent = 0;
+	for (const line of lines) {
+		const indent = line.length - line.trimStart().length;
+		const start = /^(\s*)(- )?run: ?(.*)$/.exec(line);
+		if (start) {
+			assert.doesNotMatch(start[3], /\$\{\{/, line);
+			inRun = start[3] === "|";
+			runIndent = indent;
+			continue;
+		}
+		if (inRun && line.trim() !== "" && indent <= runIndent) inRun = false;
+		if (inRun) assert.doesNotMatch(line, /\$\{\{/, line);
+	}
+});
+
+test("signing fails without secrets and always cleans up the keychain", () => {
+	assert.match(
+		workflow,
+		/A release never ships an ad-hoc or unconfigured build/,
+	);
+	const check = /for name in ([^;]+); do/.exec(workflow)[1].split(" ");
+	for (const name of [
+		"LOOM_SERVER_URL",
+		"MACOS_SIGNING_CERT_P12",
+		"MACOS_SIGNING_CERT_PASSWORD",
+		"MACOS_SIGNING_IDENTITY",
+	])
+		assert.ok(check.includes(name), name);
+	const cleanup = workflow.slice(workflow.indexOf("Delete temporary keychain"));
+	assert.match(cleanup, /^\s+if: always\(\)/m);
+	assert.match(cleanup, /security delete-keychain/);
+	assert.doesNotMatch(workflow, /set -x|bash -x/);
+});
+
+test("builds Apple Silicon, Intel and Windows on standard runners", () => {
+	assert.match(workflow, /target: aarch64-apple-darwin/);
+	assert.match(workflow, /target: x86_64-apple-darwin/);
+	assert.match(workflow, /TARGET: x86_64-pc-windows-msvc/);
+	const runners = [...workflow.matchAll(/runs-on: (\S+)/g)].map((m) => m[1]);
+	assert.deepEqual([...new Set(runners)].sort(), [
+		"macos-latest",
+		"ubuntu-latest",
+		"windows-latest",
+	]);
+});
+
+test("every script the workflow calls exists", () => {
+	const scripts = new Set(
+		[...workflow.matchAll(/scripts\/[\w.-]+\.(mjs|sh|js)/g)].map((m) => m[0]),
+	);
+	assert.ok(scripts.has("scripts/loom-release-notes.mjs"));
+	assert.ok(scripts.has("scripts/loom-publish-draft.mjs"));
+	for (const script of scripts)
+		assert.ok(existsSync(new URL(`../${script}`, import.meta.url)), script);
+	assert.ok(
+		existsSync(new URL("../packaging/loom/INSTALL.txt", import.meta.url)),
+	);
+	assert.ok(existsSync(new URL("../INSTALL.md", import.meta.url)));
+});
+
+test("the Windows INSTALL.txt is CRLF text with the Run anyway step", () => {
+	const text = readFileSync(
+		new URL("../packaging/loom/INSTALL.txt", import.meta.url),
+		"utf8",
+	);
+	assert.ok(text.includes("\r\n"));
+	assert.doesNotMatch(text, /[^\r]\n/);
+	assert.match(text, /More info", then "Run anyway/);
+	assert.match(text, /Connect YouTube/);
+});
+
+test("README and INSTALL download links point at the latest release", () => {
+	for (const file of ["../README.md", "../INSTALL.md"]) {
+		const text = readFileSync(new URL(file, import.meta.url), "utf8");
+		const links = [
+			...text.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g),
+			...text.matchAll(/<a href="([^"]+)">([\s\S]*?)<\/a>/g),
+		].map((match) =>
+			match[0].startsWith("<a")
+				? { label: match[2], url: match[1] }
+				: { label: match[1], url: match[2] },
+		);
+		assert.ok(links.length > 3, file);
+		for (const { label, url } of links) {
+			if (/download/i.test(label) || /latest release/i.test(label))
+				assert.equal(
+					url,
+					"https://github.com/priya-p-tech/cosmoxyn-loom/releases/latest",
+					`${file}: ${label}`,
+				);
+			if (/^(https?:|mailto:|#)/.test(url)) continue;
+			assert.ok(
+				existsSync(
+					new URL(url.replace(/\/$/, ""), new URL(file, import.meta.url)),
+				),
+				`${file}: ${url}`,
+			);
+		}
+		for (const match of text.matchAll(/<img src="([^"]+)"/g)) {
+			if (/^https?:/.test(match[1])) continue;
+			assert.ok(
+				existsSync(new URL(match[1], new URL(file, import.meta.url))),
+				match[1],
+			);
+		}
+	}
+});

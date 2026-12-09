@@ -1,0 +1,28 @@
+Install Cosmoxyn Loom on Windows
+================================
+
+1. Run the setup .exe in this zip (Cosmoxyn-Loom-X.Y.Z-windows-x64-setup.exe).
+
+2. Windows shows "Windows protected your PC", because the installer is not
+   code-signed. Click "More info", then "Run anyway".
+
+3. Follow the installer. Cosmoxyn Loom opens when it finishes.
+
+4. Sign in: click "Sign in", pick your cosmoxyn.com Google account in the
+   browser, then return to the app. The first sign-in of the day can show
+   "Waking the server..." for up to a minute.
+
+5. Connect YouTube: open Settings > YouTube and click "Connect YouTube".
+   Pick your cosmoxyn.com account and allow upload access. If your account
+   has no YouTube channel yet, create one on youtube.com first.
+
+6. First share: record about a minute, stop, click "Share", then open
+   Settings > Recordings and click "Copy link" when it says Shared. Paste
+   the watch link into Slack.
+
+Updating: install the new version over the old one. Your sign-in, settings
+and recordings stay.
+
+Never show passwords, keys, customer data or private messages on screen.
+
+Full guide: https://github.com/priya-p-tech/cosmoxyn-loom/blob/loom/INSTALL.md
