@@ -24,7 +24,7 @@ Tests for the script itself: `node --test scripts/loom-ci-local.test.mjs` (also 
 | Step | What it runs | Default |
 | --- | --- | --- |
 | `env` | Node 22, bun 1.4.4, cargo, rustup, git, docker, actionlint 1.7.x, toolchains 1.88.0 and 1.95.0 with rustfmt, at least 10 GB free | yes |
-| `secret-scan` | `git grep` for Mongo URIs with passwords, Google client secrets, private keys, Google API keys (prints file:line only); fails if `.env`, `.env.loom` or `loom-server/.env` is tracked | yes |
+| `secret-scan` | `git grep --untracked` (tracked and new files, `.gitignore` honoured) for Mongo URIs with passwords, Google client secrets, private keys, Google API keys (prints file:line only); fails if `.env`, `.env.loom` or `loom-server/.env` is tracked | yes |
 | `actionlint` | `actionlint -no-color` on `.github/workflows/` with `.github/actionlint.yaml` | yes |
 | `biome` | `biome ci . --linter-enabled=false` (Cap's `format-biome` job), then Biome lint on `scripts/loom-*` | yes |
 | `release-scripts` | `node --test` on Cap's packaging tests from `ci.yml` (`build-gpui` job), `scripts/setup.test.mjs` and every `scripts/loom-*.test.mjs` | yes |
@@ -33,11 +33,12 @@ Tests for the script itself: `node --test scripts/loom-ci-local.test.mjs` (also 
 | `native-deps` | `scripts/setup.js` when `target/native-deps` or `.cargo/config.toml` is missing | yes |
 | `rust-fmt` | `cargo fmt --check` in the root workspace (Cap's `format-rust` job) | yes |
 | `cap-regression-root` | the macOS-applicable commands of Cap's `rust-tests` job in `ci.yml` (13 `cargo test --locked` commands; the Linux-only `x11_shm_capture` and `linux_targets` are left out) | yes |
+| `cli-tests` | full `cargo test --locked -p cap` (and `-p loom-core` once `crates/loom-core` exists), then `cargo build --locked -p cap --features loom-test-endpoints` once the feature exists | yes (release acceptance: DSK-07..16 live in `loom-core` after W19) |
 | `gpui-check` | `scripts/prepare-gpui-dependency.sh`, then `cargo +1.95.0 check --locked --all-targets` for `apps/desktop-gpui` | yes |
 | `gpui-test` | `cargo +1.95.0 test --locked` for `--bin cap-gpui`, `-p cap-gpui-kernels`, `-p cap-glass`, `-p cap-i18n-build` (Cap's `build-gpui` job) | yes |
 | `gpui-fmt` | `rustfmt +1.95.0 --check` on Rust files added to `apps/desktop-gpui` since `cap-v0.6.3` | opt-in |
-| `cli-tests`, `clippy` | full `cargo test -p cap` (and `loom-core` once it exists); `cargo clippy --workspace --all-features -D warnings` | `--full` |
-| `bundle`, `desktop-e2e`, `links` | release bundle + codesign check + CLI smoke; `scripts/loom-e2e-desktop.mjs`; Playwright LNK suite | opt-in |
+| `clippy` | `cargo clippy --workspace --all-features -D warnings` | `--full` |
+| `bundle`, `desktop-e2e`, `links` | release bundle + codesign check + `scripts/loom-smoke-cli.mjs` (version from `apps/desktop-gpui/Cargo.toml`, `aarch64`/`x86_64` triple mapped to `arm64`/`x86_64`); `scripts/loom-e2e-desktop.mjs`; Playwright LNK suite | opt-in |
 
 MongoDB (owner decision D13: Docker `mongo:8.0` on 127.0.0.1:27018, plus mongodb-memory-server):
 - `MONGODB_TEST_URI` set (env.sh sets `mongodb://127.0.0.1:27018`): used as is. When it points at
@@ -89,8 +90,10 @@ the first time an unmodified upstream test fails on this Mac.
    upstream merge noise.
 4. **`biome` runs on the working tree**, like Cap's CI. Untracked scratch files left by another task show up
    as FAILs; that is intended.
-5. **Opt-in, not default:** `cli-tests` and `clippy` (`--full`), `bundle` (needs full Xcode for release
-   builds, spike S1), `desktop-e2e` and `links`.
+5. **Opt-in, not default:** `clippy` (`--full`), `bundle` (needs full Xcode for release
+   builds, spike S1), `desktop-e2e` and `links`. `cli-tests` was opt-in at first and is now a default step
+   (CI hardening): GAPS release acceptance says `--strict` covers DSK-07..16, which run only as
+   `cargo test -p loom-core` after W19.
 
 ## Shared working tree
 

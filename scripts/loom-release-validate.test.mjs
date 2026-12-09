@@ -12,6 +12,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	lsRemoteTag,
+	parseLsRemoteTag,
 	parseReleaseState,
 	validateRelease,
 } from "./loom-release-validate.mjs";
@@ -142,10 +144,21 @@ test("gh release states are parsed", () => {
 	);
 });
 
+function addOrigin(root) {
+	const bare = mkdtempSync(path.join(scratch, "origin-"));
+	git(bare, "init", "--quiet", "--bare");
+	git(root, "remote", "add", "origin", bare);
+	git(root, "push", "--quiet", "origin", "loom");
+	git(root, "fetch", "--quiet", "origin");
+	return bare;
+}
+
 test("the CLI writes GitHub outputs and exits 1 on errors", () => {
 	const root = makeRepo();
 	const sha = commit(root, files("0.1.0"), "release");
 	git(root, "tag", "loom-v0.1.0");
+	addOrigin(root);
+	git(root, "push", "--quiet", "origin", "loom-v0.1.0");
 	const output = path.join(scratch, "github-output.txt");
 	writeFileSync(output, "");
 	const ok = spawnSync(
@@ -174,4 +187,130 @@ test("the CLI writes GitHub outputs and exits 1 on errors", () => {
 	);
 	assert.equal(bad.status, 1);
 	assert.match(bad.stderr, /does not exist/);
+});
+
+test("a tag that is not on origin, or differs from origin's tag, is refused", () => {
+	const root = makeRepo();
+	const first = commit(root, files("1.2.0"), "release");
+	const second = commit(root, { "later.txt": "x" }, "later");
+	addOrigin(root);
+	git(root, "tag", "loom-v1.2.0", first);
+	const remoteTag = (tag) => lsRemoteTag(root, "origin", tag);
+	const unpushed = validateRelease({
+		root,
+		tag: "loom-v1.2.0",
+		branch: "origin/loom",
+		remoteTag,
+	});
+	assert.deepEqual(unpushed.errors, [
+		"Tag loom-v1.2.0 is not pushed to origin. Push it first: git push origin loom-v1.2.0",
+	]);
+	git(root, "push", "--quiet", "origin", "loom-v1.2.0");
+	assert.deepEqual(
+		validateRelease({
+			root,
+			tag: "loom-v1.2.0",
+			branch: "origin/loom",
+			remoteTag,
+		}).errors,
+		[],
+	);
+	git(root, "tag", "-f", "loom-v1.2.0", second);
+	const moved = validateRelease({
+		root,
+		tag: "loom-v1.2.0",
+		branch: "origin/loom",
+		remoteTag,
+	});
+	assert.equal(moved.errors.length, 1);
+	assert.match(
+		moved.errors[0],
+		new RegExp(
+			`origin has loom-v1\\.2\\.0 at ${first.slice(0, 12)} but the local tag is at ${second.slice(0, 12)}`,
+		),
+	);
+	assert.match(moved.errors[0], /git fetch origin --force tag loom-v1\.2\.0/);
+});
+
+test("an annotated tag on origin is compared by the commit it points at", () => {
+	const root = makeRepo();
+	const sha = commit(root, files("1.2.0"), "release");
+	addOrigin(root);
+	git(root, "tag", "-a", "-m", "Cosmoxyn Loom 1.2.0", "loom-v1.2.0");
+	git(root, "push", "--quiet", "origin", "loom-v1.2.0");
+	assert.equal(lsRemoteTag(root, "origin", "loom-v1.2.0"), sha);
+	assert.equal(lsRemoteTag(root, "origin", "loom-v9.9.9"), null);
+	assert.deepEqual(
+		validateRelease({
+			root,
+			tag: "loom-v1.2.0",
+			branch: "origin/loom",
+			remoteTag: (tag) => lsRemoteTag(root, "origin", tag),
+		}).errors,
+		[],
+	);
+});
+
+test("ls-remote output is read for the exact tag, preferring the peeled commit", () => {
+	const a = "a".repeat(40);
+	const b = "b".repeat(40);
+	const c = "c".repeat(40);
+	assert.equal(
+		parseLsRemoteTag(
+			`${a}\trefs/tags/loom-v1.2.0\n${b}\trefs/tags/loom-v1.2.0^{}\n`,
+			"loom-v1.2.0",
+		),
+		b,
+	);
+	assert.equal(
+		parseLsRemoteTag(`${a}\trefs/tags/loom-v1.2.0\n`, "loom-v1.2.0"),
+		a,
+	);
+	assert.equal(
+		parseLsRemoteTag(`${c}\trefs/tags/old/loom-v1.2.0\n`, "loom-v1.2.0"),
+		null,
+	);
+	assert.equal(parseLsRemoteTag("", "loom-v1.2.0"), null);
+});
+
+test("an unreachable origin is an error, not a pass", () => {
+	const root = makeRepo();
+	commit(root, files("1.2.0"), "release");
+	git(root, "tag", "loom-v1.2.0");
+	git(root, "remote", "add", "origin", path.join(scratch, "no-such-origin"));
+	const result = validateRelease({
+		root,
+		tag: "loom-v1.2.0",
+		branch: "loom",
+		remoteTag: (tag) => lsRemoteTag(root, "origin", tag),
+	});
+	assert.equal(result.errors.length, 1);
+	assert.match(result.errors[0], /Could not read tags from origin/);
+});
+
+test("the CLI checks origin unless --skip-remote-check is given", () => {
+	const root = makeRepo();
+	commit(root, files("0.3.0"), "release");
+	addOrigin(root);
+	git(root, "tag", "loom-v0.3.0");
+	const args = [
+		script,
+		"--tag",
+		"loom-v0.3.0",
+		"--branch",
+		"origin/loom",
+		"--root",
+		root,
+	];
+	const checked = spawnSync(process.execPath, args, { encoding: "utf8" });
+	assert.equal(checked.status, 1);
+	assert.match(checked.stderr, /is not pushed to origin/);
+	const skipped = spawnSync(
+		process.execPath,
+		[...args, "--skip-remote-check"],
+		{
+			encoding: "utf8",
+		},
+	);
+	assert.equal(skipped.status, 0, skipped.stderr);
 });

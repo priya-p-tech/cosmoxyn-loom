@@ -153,3 +153,46 @@ test("README and INSTALL download links point at the latest release", () => {
 		}
 	}
 });
+
+function jobBody(name) {
+	const start = workflow.indexOf(`\n  ${name}:\n`);
+	assert.notEqual(start, -1, name);
+	const rest = workflow.slice(start + 1);
+	const next = rest.slice(1).search(/\n {2}[a-z-]+:\n/);
+	return next === -1 ? rest : rest.slice(0, next + 1);
+}
+
+function stepIndex(body, pattern) {
+	const steps = body.split(/\n {6}- /);
+	return steps.findIndex((step) => pattern.test(step));
+}
+
+test("both build jobs check the server URL is public https before building", () => {
+	for (const job of ["build-macos", "build-windows"]) {
+		const body = jobBody(job);
+		const check = stepIndex(body, /loom-release-env\.mjs check-server-url/);
+		assert.notEqual(check, -1, job);
+		for (const build of [
+			/scripts\/setup\.js/,
+			/build-desktop-binaries\.sh/,
+			/bundle-gpui\.mjs/,
+		])
+			assert.ok(check < stepIndex(body, build), `${job}: ${build}`);
+		assert.ok(stepIndex(body, /Setup Node/) < check, job);
+		assert.match(body, /LOOM_SERVER_URL: \$\{\{ vars\.LOOM_SERVER_URL \}\}/);
+	}
+});
+
+test("release checksums are verified against the full file list for the version", () => {
+	assert.match(
+		workflow,
+		/loom-package-release\.mjs verify --dist dist --version "\$LOOM_VERSION"/,
+	);
+});
+
+test("the CI validate job skips the origin tag lookup only because it checked out origin's tag", () => {
+	const validate = jobBody("validate");
+	assert.match(validate, /ref: refs\/tags\/\$\{\{ env\.LOOM_TAG \}\}/);
+	assert.match(validate, /loom-release-validate\.mjs .*--skip-remote-check/);
+	assert.equal(workflow.match(/--skip-remote-check/g).length, 1);
+});

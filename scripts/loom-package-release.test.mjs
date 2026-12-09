@@ -325,3 +325,91 @@ test(
 		assert.match(broken.stderr, /codesign/);
 	},
 );
+
+function finalizedDist(name) {
+	const { dist, installMd, notes } = finalizeInputs(name);
+	sixFiles("1.2.0", dist);
+	const result = run([
+		"finalize",
+		"--version",
+		"1.2.0",
+		"--dist",
+		dist,
+		"--install-md",
+		installMd,
+		"--notes",
+		notes,
+	]);
+	assert.equal(result.status, 0, result.stderr);
+	return dist;
+}
+
+test("verify fails when SHA256SUMS.txt is empty or omits a release file", () => {
+	const dist = finalizedDist("verify-partial");
+	const sums = path.join(dist, "SHA256SUMS.txt");
+	const lines = readFileSync(sums, "utf8").split("\n").filter(Boolean);
+	assert.deepEqual(verifyChecksums(dist, "1.2.0"), []);
+	writeFileSync(sums, `${lines[0]}\n`);
+	const partial = run(["verify", "--dist", dist, "--version", "1.2.0"]);
+	assert.equal(partial.status, 1);
+	assert.match(
+		partial.stderr,
+		/Cosmoxyn-Loom-1\.2\.0-mac-intel\.dmg is not listed in SHA256SUMS\.txt/,
+	);
+	assert.match(partial.stderr, /all-platforms\.zip is not listed/);
+	const inferred = run(["verify", "--dist", dist]);
+	assert.equal(inferred.status, 1);
+	assert.match(inferred.stderr, /mac-intel\.dmg is not listed/);
+	writeFileSync(sums, "");
+	const empty = run(["verify", "--dist", dist, "--version", "1.2.0"]);
+	assert.equal(empty.status, 1);
+	assert.match(empty.stderr, /SHA256SUMS\.txt lists no files/);
+});
+
+test("verify refuses names that leave dist, duplicates and files of another release", () => {
+	const dist = finalizedDist("verify-unsafe");
+	const sums = path.join(dist, "SHA256SUMS.txt");
+	const original = readFileSync(sums, "utf8");
+	const outside = path.join(dist, "..", "outside.txt");
+	writeFileSync(outside, "outside");
+	const hash = sha256File(outside);
+	for (const name of ["../outside.txt", "/etc/hosts", "sub/../x", "a\\b"]) {
+		writeFileSync(sums, `${original}${hash}  ${name}\n`);
+		const result = run(["verify", "--dist", dist, "--version", "1.2.0"]);
+		assert.equal(result.status, 1, name);
+		assert.match(result.stderr, /is not a plain file name/, name);
+		assert.doesNotMatch(result.stderr, /does not match|is listed but missing/);
+	}
+	writeFileSync(sums, `${original}${original.split("\n")[0]}\n`);
+	const twice = run(["verify", "--dist", dist, "--version", "1.2.0"]);
+	assert.equal(twice.status, 1);
+	assert.match(twice.stderr, /mac-apple-silicon\.dmg is listed twice/);
+	writeFileSync(path.join(dist, "notes.txt"), "extra");
+	writeFileSync(
+		sums,
+		`${original}${sha256File(path.join(dist, "notes.txt"))}  notes.txt\n`,
+	);
+	const extra = run(["verify", "--dist", dist, "--version", "1.2.0"]);
+	assert.equal(extra.status, 1);
+	assert.match(extra.stderr, /notes\.txt is not a release file for 1\.2\.0/);
+	writeFileSync(sums, original);
+	const wrongVersion = run(["verify", "--dist", dist, "--version", "1.3.0"]);
+	assert.equal(wrongVersion.status, 1);
+	assert.match(wrongVersion.stderr, /1\.3\.0-mac-intel\.dmg is not listed/);
+});
+
+test("verify needs a version it can trust", () => {
+	const empty = dir("verify-no-version");
+	writeFileSync(path.join(empty, "SHA256SUMS.txt"), "");
+	const unknown = run(["verify", "--dist", empty]);
+	assert.equal(unknown.status, 1);
+	assert.match(unknown.stderr, /pass --version/);
+	const mixed = dir("verify-mixed");
+	writeFileSync(path.join(mixed, "Cosmoxyn-Loom-1.2.0-mac-intel.dmg"), "a");
+	writeFileSync(path.join(mixed, "Cosmoxyn-Loom-1.1.0-mac-intel.dmg"), "b");
+	writeFileSync(path.join(mixed, "SHA256SUMS.txt"), "");
+	const several = run(["verify", "--dist", mixed]);
+	assert.equal(several.status, 1);
+	assert.match(several.stderr, /several versions \(1\.1\.0, 1\.2\.0\)/);
+	assert.equal(run(["verify", "--dist", mixed, "--version", "1.2"]).status, 1);
+});

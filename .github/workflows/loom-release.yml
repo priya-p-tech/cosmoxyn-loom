@@ -52,7 +52,7 @@ jobs:
         id: validate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/loom-release-validate.mjs --tag "$LOOM_TAG" --branch origin/loom --check-published --github-output "$GITHUB_OUTPUT"
+        run: node scripts/loom-release-validate.mjs --tag "$LOOM_TAG" --branch origin/loom --check-published --skip-remote-check --github-output "$GITHUB_OUTPUT"
 
       - name: Check release notes render
         env:
@@ -120,6 +120,9 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+
+      - name: Check the release server URL
+        run: node scripts/loom-release-env.mjs check-server-url
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -283,6 +286,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check the release server URL
+        run: node scripts/loom-release-env.mjs check-server-url
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -385,7 +391,7 @@ jobs:
         run: node scripts/loom-package-release.mjs finalize --version "$LOOM_VERSION" --dist dist --install-md INSTALL.md --notes dist/RELEASE_NOTES.md
 
       - name: Check checksums
-        run: node scripts/loom-package-release.mjs verify --dist dist
+        run: node scripts/loom-package-release.mjs verify --dist dist --version "$LOOM_VERSION"
 
       - name: Create or update the draft release
         run: node scripts/loom-publish-draft.mjs --tag "$LOOM_TAG" --version "$LOOM_VERSION" --dist dist --notes dist/RELEASE_NOTES.md --summary "$GITHUB_STEP_SUMMARY"

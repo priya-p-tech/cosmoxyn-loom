@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -315,4 +317,283 @@ test("native-deps reruns setup.js unless every native dylib is in target/debug",
 	const present = run(root, ["--only", "native-deps"]);
 	assert.equal(present.results["native-deps"], "PASS");
 	assert.match(present.rows[0][3], /native deps present/);
+});
+
+const scriptsDir = path.dirname(script);
+const hostTriple =
+	process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+const capCliStub = `#!/bin/sh
+case "$1" in
+--version) echo "cap 0.1.0" ;;
+targets) echo '{"screens":[],"windows":[],"cameras":[]}' ;;
+*) exit 2 ;;
+esac
+`;
+
+function writeExecutable(file, content) {
+	mkdirSync(path.dirname(file), { recursive: true });
+	writeFileSync(file, content);
+	chmodSync(file, 0o755);
+}
+
+function fakeBin(root, tools) {
+	const bin = path.join(root, "fake-bin");
+	for (const [name, content] of Object.entries(tools))
+		writeExecutable(path.join(bin, name), content);
+	return { PATH: `${bin}:${process.env.PATH}` };
+}
+
+function bundleRepo({ cli = capCliStub, apps = 1, version = "0.1.0" } = {}) {
+	const root = makeRepo({
+		"apps/desktop-gpui/Cargo.toml": `[package]\nname = "cap-desktop-gpui"\nversion = "${version}"\n`,
+		"scripts/bundle-gpui.mjs": `import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+const triple = process.argv[2];
+const names = ${JSON.stringify(Array.from({ length: apps }, (_, index) => (index === 0 ? "Cosmoxyn Loom" : `Extra ${index}`)))};
+for (const name of names) {
+	const dir = \`apps/desktop-gpui/target/\${triple}/release/bundle/macos/\${name}.app/Contents/MacOS\`;
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(\`\${dir}/cap-cli\`, ${JSON.stringify(cli)});
+	chmodSync(\`\${dir}/cap-cli\`, 0o755);
+}
+console.log("bundled " + triple + " identity=" + process.env.APPLE_SIGNING_IDENTITY);
+`,
+	});
+	writeExecutable(
+		path.join(root, "scripts/build-desktop-binaries.sh"),
+		'#!/bin/sh\necho "sidecars for $1 debug=$CARGO_PROFILE_RELEASE_DEBUG strip=$CARGO_PROFILE_RELEASE_STRIP"\n',
+	);
+	for (const name of ["loom-smoke-cli.mjs", "loom-release-lib.mjs"])
+		copyFileSync(path.join(scriptsDir, name), path.join(root, "scripts", name));
+	return root;
+}
+
+function codesignStub(root, status = 0) {
+	return fakeBin(root, {
+		codesign: `#!/bin/sh\necho "codesign $*" >> "${path.join(root, "codesign.log")}"\nexit ${status}\n`,
+	});
+}
+
+const darwin = process.platform !== "darwin" && "macOS only";
+
+test(
+	"bundle step passes the smoke script a version and an arm64/x86_64 arch",
+	{ skip: darwin },
+	() => {
+		const root = bundleRepo();
+		const result = run(root, ["--only", "bundle"], {
+			...codesignStub(root),
+			GITHUB_STEP_SUMMARY: undefined,
+		});
+		const log = readFileSync(path.join(result.runDir, "01-bundle.log"), "utf8");
+		assert.equal(result.status, 0, result.stdout + log);
+		assert.deepEqual(result.rows[0].slice(0, 2), ["bundle", "PASS"]);
+		const arch = hostTriple.startsWith("aarch64") ? "arm64" : "x86_64";
+		assert.match(log, new RegExp(`Bundled binaries \\(${arch}\\)`));
+		assert.match(log, /cap 0\.1\.0/);
+		assert.match(log, /Smoke test passed/);
+		assert.match(
+			log,
+			new RegExp(`sidecars for ${hostTriple} debug=0 strip=symbols`),
+		);
+		assert.match(log, /identity=-/);
+		assert.match(
+			readFileSync(path.join(root, "codesign.log"), "utf8"),
+			/--verify --deep --strict .*Cosmoxyn Loom\.app/,
+		);
+	},
+);
+
+test(
+	"bundle step maps an x86_64 target to the x86_64 smoke arch",
+	{ skip: darwin },
+	() => {
+		const root = bundleRepo();
+		const result = run(
+			root,
+			["--only", "bundle", "--target", "x86_64-apple-darwin"],
+			{
+				...codesignStub(root),
+				GITHUB_STEP_SUMMARY: undefined,
+			},
+		);
+		const log = readFileSync(path.join(result.runDir, "01-bundle.log"), "utf8");
+		assert.equal(result.results.bundle, "PASS", log);
+		assert.match(log, /Bundled binaries \(x86_64\)/);
+		assert.match(log, /sidecars for x86_64-apple-darwin/);
+	},
+);
+
+test(
+	"bundle step fails when the CLI version differs from apps/desktop-gpui",
+	{ skip: darwin },
+	() => {
+		const root = bundleRepo({ version: "0.2.0" });
+		const result = run(root, ["--only", "bundle"], {
+			...codesignStub(root),
+			GITHUB_STEP_SUMMARY: undefined,
+		});
+		assert.equal(result.status, 1);
+		assert.equal(result.results.bundle, "FAIL");
+		assert.match(result.stdout, /expected "cap 0\.2\.0"/);
+	},
+);
+
+test(
+	"bundle step fails on a bad signature or more than one app",
+	{ skip: darwin },
+	() => {
+		const unsigned = bundleRepo();
+		const badSignature = run(unsigned, ["--only", "bundle"], {
+			...codesignStub(unsigned, 1),
+			GITHUB_STEP_SUMMARY: undefined,
+		});
+		assert.equal(badSignature.results.bundle, "FAIL");
+		assert.doesNotMatch(badSignature.stdout, /Smoke test passed/);
+		const twoApps = bundleRepo({ apps: 2 });
+		const ambiguous = run(twoApps, ["--only", "bundle"], {
+			...codesignStub(twoApps),
+			GITHUB_STEP_SUMMARY: undefined,
+		});
+		assert.equal(ambiguous.results.bundle, "FAIL");
+		assert.match(ambiguous.stdout, /expected one \.app/);
+	},
+);
+
+test("the smoke arch for a target triple is arm64 or x86_64", () => {
+	const lipo = (triple) =>
+		spawnSync(
+			"bash",
+			[
+				"-c",
+				`eval "$(sed -n '/^lipo_arch()/,/^}/p' "$0")"; lipo_arch "$1"`,
+				script,
+				triple,
+			],
+			{ encoding: "utf8" },
+		);
+	assert.equal(lipo("aarch64-apple-darwin").stdout, "arm64\n");
+	assert.equal(lipo("x86_64-apple-darwin").stdout, "x86_64\n");
+	const unknown = lipo("riscv64gc-unknown-linux-gnu");
+	assert.equal(unknown.status, 1);
+	assert.equal(unknown.stdout, "");
+});
+
+test("the default steps include cli-tests so --strict covers the CLI and loom-core suites", () => {
+	const result = spawnSync("bash", [script, "--help"], { encoding: "utf8" });
+	const line = (label) =>
+		new RegExp(`^${label} steps: (.*)$`, "m").exec(result.stdout)[1].split(" ");
+	assert.ok(line("default").includes("cli-tests"));
+	assert.ok(!line("opt-in").includes("cli-tests"));
+	assert.ok(line("opt-in").includes("clippy"));
+	assert.ok(line("opt-in").includes("bundle"));
+	assert.ok(
+		line("default").indexOf("cli-tests") >
+			line("default").indexOf("cap-regression-root"),
+	);
+});
+
+test("cli-tests runs the CLI suite and adds loom-core and the test-endpoints build when present", () => {
+	const cargo = `#!/bin/sh\necho "cargo $*" >> "$LOOM_FAKE_CARGO_LOG"\n`;
+	const plain = makeRepo({
+		"apps/cli/Cargo.toml": '[package]\nname = "cap"\n',
+	});
+	const plainLog = path.join(plain, "cargo.log");
+	const first = run(plain, ["--only", "cli-tests"], {
+		...fakeBin(plain, { cargo }),
+		LOOM_FAKE_CARGO_LOG: plainLog,
+	});
+	assert.equal(first.results["cli-tests"], "PASS");
+	assert.equal(readFileSync(plainLog, "utf8"), "cargo test --locked -p cap\n");
+	const full = makeRepo({
+		"apps/cli/Cargo.toml":
+			'[package]\nname = "cap"\n[features]\nloom-test-endpoints = []\n',
+		"crates/loom-core/Cargo.toml": '[package]\nname = "loom-core"\n',
+	});
+	const fullLog = path.join(full, "cargo.log");
+	const second = run(full, ["--only", "cli-tests"], {
+		...fakeBin(full, { cargo }),
+		LOOM_FAKE_CARGO_LOG: fullLog,
+	});
+	assert.equal(second.results["cli-tests"], "PASS");
+	assert.equal(
+		readFileSync(fullLog, "utf8"),
+		"cargo test --locked -p cap -p loom-core\ncargo build --locked -p cap --features loom-test-endpoints\n",
+	);
+});
+
+test("cli-tests fails when the CLI suite fails", () => {
+	const root = makeRepo({
+		"apps/cli/Cargo.toml": '[package]\nname = "cap"\n',
+	});
+	const result = run(root, ["--only", "cli-tests"], {
+		...fakeBin(root, { cargo: "#!/bin/sh\nexit 101\n" }),
+	});
+	assert.equal(result.status, 1);
+	assert.equal(result.results["cli-tests"], "FAIL");
+});
+
+test("secret-scan catches a secret in a new file that is not committed yet", () => {
+	const root = makeRepo({});
+	const secret = `GOCSPX-${"q".repeat(28)}`;
+	mkdirSync(path.join(root, "src"), { recursive: true });
+	writeFileSync(path.join(root, "src/new.txt"), `client_secret=${secret}\n`);
+	const result = run(root, ["--only", "secret-scan"]);
+	assert.equal(result.results["secret-scan"], "FAIL");
+	assert.match(result.stdout, /src\/new\.txt:1/);
+	const log = readFileSync(
+		path.join(result.runDir, "01-secret-scan.log"),
+		"utf8",
+	);
+	assert.ok(!result.stdout.includes(secret));
+	assert.ok(!log.includes(secret));
+});
+
+test("secret-scan never reads files that .gitignore excludes", () => {
+	const root = makeRepo({ ".gitignore": ".env.loom\nci-out/\n" });
+	const secret = `GOCSPX-${"r".repeat(28)}`;
+	writeFileSync(
+		path.join(root, ".env.loom"),
+		`LOOM_GOOGLE_DESKTOP_CLIENT_SECRET=${secret}\n`,
+	);
+	const result = run(root, ["--only", "secret-scan"]);
+	assert.equal(result.results["secret-scan"], "PASS", result.stdout);
+	assert.ok(!result.stdout.includes(".env.loom"));
+	assert.ok(!result.stdout.includes(secret));
+});
+
+test("secret-scan flags each secret pattern and skips the excluded paths", () => {
+	const dashes = "-".repeat(5);
+	const root = makeRepo({
+		"a.txt": `mongodb+srv://${"user"}:hunter2@cluster0.example.net/loom\n`,
+		"b.txt": `${dashes}BEGIN RSA PRIVATE KEY${dashes}\n`,
+		"c.txt": `key=AIza${"x".repeat(35)}\n`,
+		"d.txt": "mongodb+srv://user:<password>@cluster0.example.net/loom\n",
+		"docs/loom/brief.txt": `GOCSPX-${"s".repeat(28)}\n`,
+	});
+	const result = run(root, ["--only", "secret-scan"]);
+	assert.equal(result.results["secret-scan"], "FAIL");
+	assert.match(result.stdout, /a\.txt:1/);
+	assert.match(result.stdout, /b\.txt:1/);
+	assert.match(result.stdout, /c\.txt:1/);
+	assert.doesNotMatch(result.stdout, /d\.txt/);
+	assert.doesNotMatch(result.stdout, /brief\.txt/);
+	assert.doesNotMatch(result.stdout, /hunter2/);
+});
+
+test("--quick and --full choose their step sets", () => {
+	const result = spawnSync("bash", [script, "--help"], { encoding: "utf8" });
+	assert.match(result.stdout, /--full {16}default steps plus clippy/);
+	const quick = /^quick steps: (.*)$/m.exec(result.stdout)[1].split(" ");
+	assert.deepEqual(quick.slice(0, 2), ["env", "secret-scan"]);
+	assert.ok(!quick.includes("gpui-test"));
+});
+
+test("an option without a value and an unknown --mongo mode exit 2", () => {
+	const root = makeRepo();
+	const missing = run(root, ["--only"]);
+	assert.equal(missing.status, 2);
+	assert.match(missing.stderr, /option --only needs a value/);
+	const mongo = run(root, ["--mongo", "cloud", "--only", "secret-scan"]);
+	assert.equal(mongo.status, 2);
+	assert.match(mongo.stderr, /unknown --mongo mode: cloud/);
 });

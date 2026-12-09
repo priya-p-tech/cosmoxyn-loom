@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -56,4 +65,96 @@ test("both release paths refuse unconfigured builds and use the shared helpers",
 	assert.match(local, /codesign --force --sign "\$MACOS_SIGNING_IDENTITY"/);
 	assert.match(local, /loom-publish-draft\.mjs/);
 	assert.match(windowsScript, /loom-verify-windows-installer\.mjs/);
+});
+
+test("the local release gate runs the strict CI with the CLI and loom-core suites", () => {
+	const local = readFileSync(script, "utf8");
+	assert.match(local, /scripts\/loom-ci-local\.sh --strict/);
+	const help = spawnSync(
+		"bash",
+		[fileURLToPath(new URL("./loom-ci-local.sh", import.meta.url)), "--help"],
+		{ encoding: "utf8" },
+	);
+	const defaults = /^default steps: (.*)$/m.exec(help.stdout)[1].split(" ");
+	for (const step of [
+		"secret-scan",
+		"release-scripts",
+		"server-test",
+		"cap-regression-root",
+		"cli-tests",
+		"gpui-test",
+	])
+		assert.ok(defaults.includes(step), step);
+});
+
+test("both release paths refuse a non-https or loopback server URL before building", () => {
+	const local = readFileSync(script, "utf8");
+	for (const [text, build] of [
+		[local, /build_mac aarch64-apple-darwin/],
+		[windowsScript, /scripts\/setup\.js/],
+	]) {
+		const check = text.indexOf("loom-release-env.mjs");
+		assert.notEqual(check, -1);
+		assert.match(text, /check-server-url/);
+		assert.ok(check < text.search(build));
+	}
+});
+
+test("Windows reads .env.loom with the shared parser and the Mac lints it the same way", () => {
+	const local = readFileSync(script, "utf8");
+	assert.match(
+		windowsScript,
+		/& node "scripts\/loom-release-env\.mjs" "parse" \$EnvFile/,
+	);
+	assert.match(windowsScript, /ConvertFrom-Json/);
+	assert.doesNotMatch(windowsScript, /\$Line -match/);
+	assert.match(local, /node scripts\/loom-release-env\.mjs lint \.env\.loom/);
+	assert.ok(
+		local.indexOf("loom-release-env.mjs lint") < local.indexOf(". ./.env.loom"),
+	);
+});
+
+test("Windows refuses to smoke-test over an existing install before it builds", () => {
+	const preflight = windowsScript.indexOf("--windows-preflight");
+	assert.notEqual(preflight, -1);
+	assert.ok(preflight < windowsScript.indexOf("build-desktop-binaries.sh"));
+});
+
+test("the local checksum gate passes the version", () => {
+	const local = readFileSync(script, "utf8");
+	assert.match(
+		local,
+		/loom-package-release\.mjs verify --dist "\$dist" --version "\$version"/,
+	);
+});
+
+test("a bad .env.loom stops the local release before anything is built", () => {
+	if (process.platform !== "darwin") return;
+	const root = mkdtempSync(path.join(tmpdir(), "loom-release-local-"));
+	try {
+		mkdirSync(path.join(root, "scripts"));
+		for (const name of [
+			"loom-release-local.sh",
+			"loom-release-env.mjs",
+			"loom-release-lib.mjs",
+		])
+			copyFileSync(
+				fileURLToPath(new URL(`./${name}`, import.meta.url)),
+				path.join(root, "scripts", name),
+			);
+		writeFileSync(
+			path.join(root, ".env.loom"),
+			"LOOM_GOOGLE_DESKTOP_CLIENT_SECRET=abc$def\n",
+		);
+		const result = spawnSync(
+			"bash",
+			[path.join(root, "scripts/loom-release-local.sh"), "1.2.0"],
+			{ encoding: "utf8", cwd: root },
+		);
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /\.env\.loom line 1 uses \$ or a backtick/);
+		assert.doesNotMatch(result.stderr + result.stdout, /abc|def/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

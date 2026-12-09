@@ -62,6 +62,7 @@ cd "$root"
 tag="loom-v$version"
 
 if [[ -f .env.loom ]]; then
+	node scripts/loom-release-env.mjs lint .env.loom >/dev/null
 	set -a
 	# shellcheck disable=SC1091
 	. ./.env.loom
@@ -81,6 +82,7 @@ if [[ "$run_ci" -eq 1 ]]; then scripts/loom-ci-local.sh --strict; fi
 for name in LOOM_SERVER_URL LOOM_GOOGLE_DESKTOP_CLIENT_ID LOOM_GOOGLE_DESKTOP_CLIENT_SECRET MACOS_SIGNING_IDENTITY; do
 	[[ -n "${!name:-}" ]] || fail "$name is not set (add it to .env.loom). A release never ships an ad-hoc or unconfigured build."
 done
+node scripts/loom-release-env.mjs check-server-url
 security find-identity -v -p codesigning | grep -Fq "\"$MACOS_SIGNING_IDENTITY\"" ||
 	fail "signing identity \"$MACOS_SIGNING_IDENTITY\" is not in the keychain"
 
@@ -123,7 +125,7 @@ done
 
 node scripts/loom-release-notes.mjs --version "$version" --tag "$tag" --out "$dist/RELEASE_NOTES.md"
 node scripts/loom-package-release.mjs finalize --version "$version" --dist "$dist" --install-md INSTALL.md --notes "$dist/RELEASE_NOTES.md"
-node scripts/loom-package-release.mjs verify --dist "$dist"
+node scripts/loom-package-release.mjs verify --dist "$dist" --version "$version"
 
 if [[ "$publish" -eq 1 ]]; then
 	node scripts/loom-publish-draft.mjs --tag "$tag" --version "$version" --dist "$dist" --notes "$dist/RELEASE_NOTES.md"

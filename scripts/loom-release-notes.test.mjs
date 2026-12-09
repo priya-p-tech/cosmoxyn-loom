@@ -280,3 +280,47 @@ test("the repo CHANGELOG parses for every dated version", () => {
 		assert.deepEqual(checkNotes(notes), []);
 	}
 });
+
+function notesWith(line) {
+	const text = changelog.replace("Copy link works after a restart.", line);
+	return renderNotes({
+		section: extractVersionSection(text, "1.2.0"),
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+		previous: null,
+	});
+}
+
+test("placeholder check ignores words that merely contain TODO/TBD", () => {
+	for (const fine of [
+		"Links to Mastodon profiles open in the browser.",
+		"Photodocument uploads keep their names.",
+		"Press <kbd>Cmd</kbd>+<kbd>R</kbd> to record.",
+		"Line breaks<br>and <enter> in titles are kept.",
+		"The todo list app link previews correctly.",
+		"Sizes XXXL are not affected.",
+		'<a href="https://example.com">Docs</a> link fixed.',
+	])
+		assert.deepEqual(checkNotes(notesWith(fine)), [], fine);
+});
+
+test("placeholder check still flags real placeholders", () => {
+	for (const [bad, found] of [
+		["TODO write this", "TODO"],
+		["- TBD", "TBD"],
+		["Fix XXX later.", "XXX"],
+		["FIXME: describe", "FIXME"],
+		["<describe the fix>", "<describe the fix>"],
+		["<Feature name> now works.", "<Feature name>"],
+		["<placeholder>", "<placeholder>"],
+		["<PLACEHOLDER>", "<PLACEHOLDER>"],
+		["Done (TODO).", "TODO"],
+	]) {
+		const problems = checkNotes(notesWith(bad));
+		assert.deepEqual(
+			problems,
+			[`Placeholder "${found}" in the release notes`],
+			bad,
+		);
+	}
+});

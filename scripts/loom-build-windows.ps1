@@ -26,11 +26,11 @@ if ($OutDir -eq "") { $OutDir = Join-Path $Root "dist\loom-$Version-windows" }
 
 $EnvFile = Join-Path $Root ".env.loom"
 if (Test-Path $EnvFile) {
-	foreach ($Line in Get-Content $EnvFile) {
-		if ($Line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
-			$Value = $Matches[2].Trim().Trim('"').Trim("'")
-			[Environment]::SetEnvironmentVariable($Matches[1], $Value, "Process")
-		}
+	$Parsed = & node "scripts/loom-release-env.mjs" "parse" $EnvFile
+	if ($LASTEXITCODE -ne 0) { Fail ".env.loom could not be read the way bash reads it (see the line named above)" }
+	$Settings = ($Parsed -join "`n") | ConvertFrom-Json
+	foreach ($Setting in $Settings.PSObject.Properties) {
+		[Environment]::SetEnvironmentVariable($Setting.Name, [string]$Setting.Value, "Process")
 	}
 }
 
@@ -47,6 +47,8 @@ foreach ($Name in @("LOOM_SERVER_URL", "LOOM_GOOGLE_DESKTOP_CLIENT_ID", "LOOM_GO
 		Fail "$Name is not set (add it to .env.loom). A release never ships an unconfigured build."
 	}
 }
+Invoke-Checked "node" @("scripts/loom-release-env.mjs", "check-server-url")
+Invoke-Checked "node" @("scripts/loom-smoke-cli.mjs", "--windows-preflight")
 
 git config --global core.longpaths true
 Invoke-Checked "rustup" @("target", "add", $Target, "--toolchain", "1.88.0")

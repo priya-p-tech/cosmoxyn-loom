@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
 	assertVersion,
+	FILE_PREFIX,
 	isMain,
 	parseArgs,
 	releaseFileList,
@@ -57,16 +58,82 @@ export function parseChecksums(text) {
 		});
 }
 
-export function verifyChecksums(dist) {
+function isPlainName(name) {
+	return (
+		name !== "" &&
+		name !== "." &&
+		name !== ".." &&
+		!name.includes("/") &&
+		!name.includes("\\")
+	);
+}
+
+const RELEASE_NAME = new RegExp(
+	`^${FILE_PREFIX}-((?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*))-`,
+);
+
+export function releaseVersionIn(names) {
+	const versions = [
+		...new Set(
+			names
+				.map((name) => RELEASE_NAME.exec(name)?.[1])
+				.filter((version) => version !== undefined),
+		),
+	].sort();
+	if (versions.length === 1) return { version: versions[0] };
+	if (versions.length === 0)
+		return {
+			error:
+				"Cannot tell the release version from the file names; pass --version X.Y.Z",
+		};
+	return {
+		error: `dist holds files for several versions (${versions.join(", ")}); pass --version X.Y.Z`,
+	};
+}
+
+export function verifyChecksums(dist, version) {
 	const sums = path.join(dist, "SHA256SUMS.txt");
 	if (!existsSync(sums)) return [`${sums} is missing`];
+	let entries;
+	try {
+		entries = parseChecksums(readFileSync(sums, "utf8"));
+	} catch (error) {
+		return [error.message];
+	}
 	const problems = [];
-	for (const { name, hash } of parseChecksums(readFileSync(sums, "utf8"))) {
+	if (entries.length === 0) problems.push("SHA256SUMS.txt lists no files");
+	const seen = new Set();
+	for (const { name, hash } of entries) {
+		if (!isPlainName(name)) {
+			problems.push(`"${name}" in SHA256SUMS.txt is not a plain file name`);
+			continue;
+		}
+		if (seen.has(name)) {
+			problems.push(`${name} is listed twice in SHA256SUMS.txt`);
+			continue;
+		}
+		seen.add(name);
 		const file = path.join(dist, name);
 		if (!existsSync(file)) problems.push(`${name} is listed but missing`);
 		else if (sha256File(file) !== hash)
 			problems.push(`${name} does not match its checksum`);
 	}
+	const found = version
+		? { version }
+		: releaseVersionIn([...readdirSync(dist), ...seen]);
+	if (found.error) {
+		problems.push(found.error);
+		return problems;
+	}
+	const expected = releaseFileList(found.version).filter(
+		(name) => name !== "SHA256SUMS.txt",
+	);
+	for (const name of expected)
+		if (!seen.has(name))
+			problems.push(`${name} is not listed in SHA256SUMS.txt`);
+	for (const name of seen)
+		if (!expected.includes(name))
+			problems.push(`${name} is not a release file for ${found.version}`);
 	return problems;
 }
 
@@ -195,7 +262,7 @@ const USAGE = `Usage:
   node scripts/loom-package-release.mjs mac --version X.Y.Z --arch apple-silicon|intel --app <.app> --dmg <.dmg> --out dist
   node scripts/loom-package-release.mjs windows --version X.Y.Z --installer <setup.exe> --install-txt packaging/loom/INSTALL.txt --out dist
   node scripts/loom-package-release.mjs finalize --version X.Y.Z --dist dist --install-md INSTALL.md --notes dist/RELEASE_NOTES.md
-  node scripts/loom-package-release.mjs verify --dist dist`;
+  node scripts/loom-package-release.mjs verify --dist dist [--version X.Y.Z]`;
 
 export async function main(args) {
 	const { positional, options } = parseArgs(args, {
@@ -215,7 +282,11 @@ export async function main(args) {
 	const command = positional[0];
 	if (command === "verify") {
 		requireOptions(options, ["dist"]);
-		const problems = verifyChecksums(options.dist);
+		const version =
+			options.version === undefined
+				? undefined
+				: assertVersion(options.version);
+		const problems = verifyChecksums(options.dist, version);
 		if (problems.length > 0) throw new Error(problems.join("\n"));
 		const count = parseChecksums(
 			readFileSync(path.join(options.dist, "SHA256SUMS.txt"), "utf8"),

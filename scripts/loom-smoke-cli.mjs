@@ -68,6 +68,36 @@ export function installDirCandidates(localAppData, productName) {
 	];
 }
 
+export function windowsSmokePlan({ candidates, exists }) {
+	const existing = candidates.find(
+		(dir) =>
+			exists(path.join(dir, "cap-cli.exe")) ||
+			exists(path.join(dir, "uninstall.exe")),
+	);
+	if (existing)
+		return {
+			error: `${PRODUCT_NAME} is already installed in ${existing}. The smoke test installs this build and then uninstalls it, which would remove that install. Uninstall it first (or use a clean Windows user), then reinstall the previous version for the upgrade check.`,
+			uninstallAfter: false,
+		};
+	return { error: null, uninstallAfter: true };
+}
+
+function localAppDataDir() {
+	const localAppData = process.env.LOCALAPPDATA;
+	if (!localAppData) throw new Error("LOCALAPPDATA is not set");
+	return localAppData;
+}
+
+function windowsPreflight() {
+	const localAppData = localAppDataDir();
+	const plan = windowsSmokePlan({
+		candidates: installDirCandidates(localAppData, PRODUCT_NAME),
+		exists: existsSync,
+	});
+	if (plan.error) throw new Error(plan.error);
+	return plan;
+}
+
 function shippedBinaries(dir) {
 	return readdirSync(dir)
 		.map((name) => path.join(dir, name))
@@ -158,8 +188,8 @@ function smokeMac(options, summary) {
 function smokeWindows(options, summary) {
 	const installer = path.resolve(options["windows-installer"]);
 	if (!existsSync(installer)) throw new Error(`${installer} not found`);
-	const localAppData = process.env.LOCALAPPDATA;
-	if (!localAppData) throw new Error("LOCALAPPDATA is not set");
+	const localAppData = localAppDataDir();
+	const plan = windowsPreflight();
 	const install = spawnSync(installer, ["/S"], { timeout: 600_000 });
 	if (install.error || install.status !== 0)
 		throw new Error(
@@ -181,13 +211,14 @@ function smokeWindows(options, summary) {
 		];
 	} finally {
 		const uninstaller = path.join(dir, "uninstall.exe");
-		if (existsSync(uninstaller))
+		if (plan.uninstallAfter && existsSync(uninstaller))
 			spawnSync(uninstaller, ["/S"], { timeout: 300_000 });
 	}
 }
 
 export async function main(args) {
 	const { options } = parseArgs(args, {
+		flags: ["windows-preflight"],
 		values: [
 			"cli",
 			"version",
@@ -197,6 +228,13 @@ export async function main(args) {
 			"scan-dir",
 		],
 	});
+	if (options["windows-preflight"]) {
+		windowsPreflight();
+		console.log(
+			`No ${PRODUCT_NAME} install in ${localAppDataDir()}: the smoke test can install and uninstall`,
+		);
+		return 0;
+	}
 	requireOptions(options, ["version"]);
 	const summary = options.summary ?? process.env.GITHUB_STEP_SUMMARY;
 	let errors;

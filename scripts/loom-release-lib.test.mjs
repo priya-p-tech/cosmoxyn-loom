@@ -6,12 +6,14 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import {
+	checkReleaseServerUrl,
 	compareVersions,
 	DEFAULT_REPO,
 	desktopManifestVersion,
 	lockfilePackageVersion,
 	packageVersion,
 	parseArgs,
+	parseEnvFile,
 	RELEASE_FILE_KEYS,
 	readZipEntries,
 	releaseFileList,
@@ -178,4 +180,155 @@ test("zips refuse duplicate or unsafe entry names", () => {
 			]),
 		/Unsafe/,
 	);
+});
+
+test("a release server URL must be a public https origin", () => {
+	for (const good of [
+		"https://loom.example.com",
+		"https://loom.onrender.com",
+		"https://loom.example.com:8443",
+		"https://xn--lm-fka.example",
+	])
+		assert.equal(checkReleaseServerUrl(good), null, good);
+	for (const bad of [
+		"",
+		undefined,
+		"http://loom.example.com",
+		"http://localhost:8080",
+		"https://localhost:8080",
+		"https://LOCALHOST",
+		"https://app.localhost",
+		"https://127.0.0.1",
+		"https://127.10.0.3:9000",
+		"https://0.0.0.0",
+		"https://[::1]:8080",
+		"https://[::]",
+		"https://[::ffff:127.0.0.1]",
+		"https://x.com/",
+		"https://x.com/api",
+		"https://x.com?x=1",
+		"https://x.com#top",
+		"https://user:pass@x.com",
+		"https://x.com ",
+		" https://x.com",
+		"HTTPS://x.com",
+		"https://",
+		"https://x.com # prod",
+	])
+		assert.notEqual(checkReleaseServerUrl(bad), null, String(bad));
+	assert.match(checkReleaseServerUrl("http://loom.example.com"), /https:\/\//);
+	assert.match(
+		checkReleaseServerUrl("https://localhost:8080"),
+		/this computer/,
+	);
+	assert.match(checkReleaseServerUrl(""), /not set/);
+});
+
+function bashEnv(file, names) {
+	const result = spawnSync(
+		"bash",
+		[
+			"-c",
+			'set -a; . "$0"; shift; for n in "$@"; do eval "v=\\"\\$$n\\""; printf "%s=%s\\0" "$n" "$v"; done',
+			file,
+			"--",
+			...names,
+		],
+		{ encoding: "utf8", env: { PATH: process.env.PATH } },
+	);
+	assert.equal(result.status, 0, result.stderr);
+	return Object.fromEntries(
+		result.stdout
+			.split("\0")
+			.filter(Boolean)
+			.map((pair) => [
+				pair.slice(0, pair.indexOf("=")),
+				pair.slice(pair.indexOf("=") + 1),
+			]),
+	);
+}
+
+test("env file parsing matches bash for comments, quotes and export", () => {
+	const text = [
+		"# Cosmoxyn Loom build settings",
+		"",
+		"A=x # c",
+		"export B=y",
+		'C="z # not comment"',
+		"D='q'",
+		"   E=indented",
+		"F=",
+		"G=a#b",
+		"H=#hash",
+		'I="dq \\" \\\\ \\$ end"',
+		"J='single $HOME `x` \\n'",
+		"K=mixed'part one'\"part two\"tail",
+		"L=esc\\ aped",
+		"M=https://loom.example.com\t# tab comment",
+		"export\tN=tabbed",
+		"O=\"a 'b' c\"",
+		"P=client-abc_DEF-123.apps",
+		"A=last-one-wins",
+		"",
+	].join("\n");
+	const file = path.join(scratch, "env-parity");
+	writeFileSync(file, text);
+	const parsed = parseEnvFile(text);
+	assert.deepEqual(parsed, bashEnv(file, Object.keys(parsed)));
+	assert.equal(parsed.A, "last-one-wins");
+	assert.equal(parsed.C, "z # not comment");
+	assert.equal(parsed.M, "https://loom.example.com");
+	assert.deepEqual(Object.keys(parsed), [
+		"A",
+		"B",
+		"C",
+		"D",
+		"E",
+		"F",
+		"G",
+		"H",
+		"I",
+		"J",
+		"K",
+		"L",
+		"M",
+		"N",
+		"O",
+		"P",
+	]);
+});
+
+test("env file lines that bash would read differently are refused without echoing values", () => {
+	const cases = [
+		["A = x", /line 1 is not NAME=value/],
+		["export", /line 1 is not NAME=value/],
+		["1A=x", /line 1 is not NAME=value/],
+		["A=x y", /line 1 has text after the value/],
+		['A="unterminated', /line 1 has an unterminated quote/],
+		["A='unterminated", /line 1 has an unterminated quote/],
+		["A=$HOME/x", /line 1 uses \$ or a backtick/],
+		['A="$SECRET_PART"', /line 1 uses \$ or a backtick/],
+		['A="pre$(whoami)"', /line 1 uses \$ or a backtick/],
+		["A=`whoami`", /line 1 uses \$ or a backtick/],
+		["A=~/secret", /line 1 starts with ~/],
+		["A=x;B=y", /line 1 uses a shell operator/],
+		["A=x|y", /line 1 uses a shell operator/],
+		["A=trailing\\", /line 1 ends with a backslash/],
+		["ok=1\nA=$x", /line 2 uses/],
+	];
+	for (const [text, pattern] of cases) {
+		assert.throws(() => parseEnvFile(text), pattern, text);
+		try {
+			parseEnvFile(text);
+		} catch (error) {
+			assert.doesNotMatch(error.message, /SECRET_PART|whoami|secret/);
+		}
+	}
+});
+
+test("env files written on Windows with CRLF line ends parse the same", () => {
+	assert.deepEqual(parseEnvFile("A=1\r\nB='two'\r\n# c\r\n"), {
+		A: "1",
+		B: "two",
+	});
 });

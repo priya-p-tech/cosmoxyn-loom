@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -18,6 +19,7 @@ import {
 	checkVersionOutput,
 	installDirCandidates,
 	scanBytes,
+	windowsSmokePlan,
 } from "./loom-smoke-cli.mjs";
 
 const script = fileURLToPath(new URL("./loom-smoke-cli.mjs", import.meta.url));
@@ -209,3 +211,142 @@ test(
 		);
 	},
 );
+
+test("an existing install is refused instead of being replaced and uninstalled", () => {
+	const local = path.join("C:", "Users", "a", "AppData", "Local");
+	const candidates = installDirCandidates(local, "Cosmoxyn Loom");
+	for (const present of [
+		path.join(candidates[0], "cap-cli.exe"),
+		path.join(candidates[1], "cap-cli.exe"),
+		path.join(candidates[0], "uninstall.exe"),
+	]) {
+		const plan = windowsSmokePlan({
+			candidates,
+			exists: (file) => file === present,
+		});
+		assert.equal(plan.uninstallAfter, false, present);
+		assert.match(plan.error, /already installed/);
+		assert.ok(plan.error.includes(path.dirname(present)));
+	}
+	assert.deepEqual(windowsSmokePlan({ candidates, exists: () => false }), {
+		error: null,
+		uninstallAfter: true,
+	});
+});
+
+function fakeInstaller(name, { version = "1.2.0" } = {}) {
+	const dir = path.join(scratch, name);
+	const payload = path.join(dir, "payload");
+	mkdirSync(payload, { recursive: true });
+	writeFileSync(
+		path.join(payload, "cap-cli.exe"),
+		`#!/bin/sh\nif [ "$1" = "--version" ]; then echo "cap ${version}"; exit 0; fi\necho '{"screens":[],"windows":[],"cameras":[]}'\n`,
+	);
+	writeFileSync(
+		path.join(payload, "uninstall.exe"),
+		'#!/bin/sh\necho "uninstalled $*" >> "$LOCALAPPDATA/uninstall.log"\nrm -rf "$LOCALAPPDATA/Programs/Cosmoxyn Loom"\n',
+	);
+	const installer = path.join(dir, "setup.exe");
+	writeFileSync(
+		installer,
+		`#!/bin/sh\necho "$*" >> "$LOCALAPPDATA/install.log"\nmkdir -p "$LOCALAPPDATA/Programs/Cosmoxyn Loom"\ncp "${payload}/cap-cli.exe" "${payload}/uninstall.exe" "$LOCALAPPDATA/Programs/Cosmoxyn Loom/"\nchmod +x "$LOCALAPPDATA/Programs/Cosmoxyn Loom/"*.exe\n`,
+	);
+	chmodSync(installer, 0o755);
+	return installer;
+}
+
+function smokeWindows(args, localAppData) {
+	return spawnSync(process.execPath, [script, ...args], {
+		encoding: "utf8",
+		env: {
+			...process.env,
+			LOCALAPPDATA: localAppData,
+			GITHUB_STEP_SUMMARY: "",
+		},
+	});
+}
+
+test(
+	"the Windows smoke test installs silently, runs cap-cli and uninstalls on a clean machine",
+	{ skip: !posix },
+	() => {
+		const local = path.join(scratch, "clean-local");
+		mkdirSync(local, { recursive: true });
+		const result = smokeWindows(
+			["--windows-installer", fakeInstaller("clean"), "--version", "1.2.0"],
+			local,
+		);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /Installed binaries \(Windows x64\)/);
+		assert.equal(readFileSync(path.join(local, "install.log"), "utf8"), "/S\n");
+		assert.equal(
+			readFileSync(path.join(local, "uninstall.log"), "utf8"),
+			"uninstalled /S\n",
+		);
+		assert.equal(
+			existsSync(path.join(local, "Programs", "Cosmoxyn Loom", "cap-cli.exe")),
+			false,
+		);
+	},
+);
+
+test(
+	"the Windows smoke test leaves an existing install alone",
+	{ skip: !posix },
+	() => {
+		const local = path.join(scratch, "existing-local");
+		const existing = path.join(local, "Programs", "Cosmoxyn Loom");
+		mkdirSync(existing, { recursive: true });
+		writeFileSync(path.join(existing, "cap-cli.exe"), "previous build");
+		writeFileSync(path.join(existing, "uninstall.exe"), "previous uninstaller");
+		const result = smokeWindows(
+			["--windows-installer", fakeInstaller("existing"), "--version", "1.2.0"],
+			local,
+		);
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /already installed/);
+		assert.equal(existsSync(path.join(local, "install.log")), false);
+		assert.equal(
+			readFileSync(path.join(existing, "cap-cli.exe"), "utf8"),
+			"previous build",
+		);
+		assert.equal(existsSync(path.join(local, "uninstall.log")), false);
+	},
+);
+
+test("--windows-preflight checks for an existing install without an installer", () => {
+	const clean = path.join(scratch, "preflight-clean");
+	mkdirSync(clean, { recursive: true });
+	const ok = smokeWindows(["--windows-preflight"], clean);
+	assert.equal(ok.status, 0, ok.stderr);
+	assert.match(ok.stdout, /No Cosmoxyn Loom install/);
+	const taken = path.join(scratch, "preflight-taken");
+	mkdirSync(path.join(taken, "Cosmoxyn Loom"), { recursive: true });
+	writeFileSync(path.join(taken, "Cosmoxyn Loom", "cap-cli.exe"), "");
+	const refused = smokeWindows(["--windows-preflight"], taken);
+	assert.equal(refused.status, 1);
+	assert.match(refused.stderr, /already installed/);
+	const unset = spawnSync(process.execPath, [script, "--windows-preflight"], {
+		encoding: "utf8",
+		env: { PATH: process.env.PATH },
+	});
+	assert.equal(unset.status, 1);
+	assert.match(unset.stderr, /LOCALAPPDATA is not set/);
+});
+
+test("the Mac smoke test needs --cli, --arch and --version", () => {
+	const noVersion = spawnSync(
+		process.execPath,
+		[script, "--cli", "/bin/echo", "--arch", "arm64"],
+		{ encoding: "utf8" },
+	);
+	assert.equal(noVersion.status, 1);
+	assert.match(noVersion.stderr, /Missing --version/);
+	const badArch = spawnSync(
+		process.execPath,
+		[script, "--cli", "/bin/echo", "--arch", "aarch64", "--version", "1.2.0"],
+		{ encoding: "utf8" },
+	);
+	assert.equal(badArch.status, 1);
+	assert.match(badArch.stderr, /--arch must be arm64 or x86_64/);
+});

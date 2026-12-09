@@ -39,7 +39,55 @@ export function ghReleaseState(tag) {
 	);
 }
 
-export function validateRelease({ root, tag, branch, releaseState }) {
+export function parseLsRemoteTag(stdout, tag) {
+	const refs = new Map(
+		stdout
+			.split("\n")
+			.map((line) => line.split("\t"))
+			.filter((parts) => parts.length === 2)
+			.map(([sha, ref]) => [ref.trim(), sha.trim()]),
+	);
+	return (
+		refs.get(`refs/tags/${tag}^{}`) ?? refs.get(`refs/tags/${tag}`) ?? null
+	);
+}
+
+export function lsRemoteTag(root, remote, tag) {
+	const result = git(root, [
+		"ls-remote",
+		"--tags",
+		remote,
+		`refs/tags/${tag}`,
+		`refs/tags/${tag}^{}`,
+	]);
+	if (result.status !== 0)
+		throw new Error(
+			`Could not read tags from ${remote}: ${`${result.stderr}`.trim()}`,
+		);
+	return parseLsRemoteTag(result.stdout, tag);
+}
+
+function checkRemoteTag(remoteTag, tag, sha) {
+	let remoteSha;
+	try {
+		remoteSha = remoteTag(tag);
+	} catch (error) {
+		return error.message;
+	}
+	if (remoteSha === null)
+		return `Tag ${tag} is not pushed to origin. Push it first: git push origin ${tag}`;
+	if (remoteSha !== sha)
+		return `origin has ${tag} at ${remoteSha.slice(0, 12)} but the local tag is at ${sha.slice(0, 12)}. Use origin's tag (git fetch origin --force tag ${tag}) or bump the version`;
+	return null;
+}
+
+export function validateRelease({
+	root,
+	tag,
+	branch,
+	releaseState,
+	remoteTag,
+}) {
 	let version;
 	try {
 		version = versionFromTag(tag);
@@ -57,11 +105,16 @@ export function validateRelease({ root, tag, branch, releaseState }) {
 			version,
 			sha: null,
 			errors: [
-				`Tag ${tag} does not exist here. Push it first: git push origin ${tag}`,
+				`Tag ${tag} does not exist here. Fetch it (git fetch origin tag ${tag}), or create it on loom and push it`,
 			],
 		};
 	const sha = resolved.stdout.trim();
 	const errors = [];
+
+	if (remoteTag) {
+		const problem = checkRemoteTag(remoteTag, tag, sha);
+		if (problem) errors.push(problem);
+	}
 
 	const onBranch = git(root, ["merge-base", "--is-ancestor", sha, branch]);
 	if (onBranch.status === 1)
@@ -131,15 +184,19 @@ export function validateRelease({ root, tag, branch, releaseState }) {
 
 export async function main(args) {
 	const { options } = parseArgs(args, {
-		flags: ["check-published"],
+		flags: ["check-published", "skip-remote-check"],
 		values: ["tag", "branch", "root", "github-output"],
 	});
 	requireOptions(options, ["tag"]);
+	const root = path.resolve(options.root ?? repoRoot);
 	const result = validateRelease({
-		root: path.resolve(options.root ?? repoRoot),
+		root,
 		tag: options.tag,
 		branch: options.branch ?? "origin/loom",
 		releaseState: options["check-published"] ? ghReleaseState : undefined,
+		remoteTag: options["skip-remote-check"]
+			? undefined
+			: (tag) => lsRemoteTag(root, "origin", tag),
 	});
 	if (result.errors.length > 0) {
 		for (const error of result.errors) console.error(`error: ${error}`);

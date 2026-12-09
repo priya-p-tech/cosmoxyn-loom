@@ -6,9 +6,9 @@ set -uo pipefail
 repo_root="${LOOM_CI_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$repo_root" || exit 2
 
-DEFAULT_STEPS=(env secret-scan actionlint biome release-scripts server-lint server-typecheck server-test e2e-web native-deps rust-fmt cap-regression-root gpui-check gpui-test)
+DEFAULT_STEPS=(env secret-scan actionlint biome release-scripts server-lint server-typecheck server-test e2e-web native-deps rust-fmt cap-regression-root cli-tests gpui-check gpui-test)
 QUICK_STEPS=(env secret-scan actionlint biome release-scripts server-lint server-typecheck server-test gpui-check)
-OPT_IN_STEPS=(gpui-fmt cli-tests clippy bundle desktop-e2e links)
+OPT_IN_STEPS=(gpui-fmt clippy bundle desktop-e2e links)
 
 CAP_RELEASE_SCRIPT_TESTS=(
 	scripts/prepare-gpui-dependency.test.mjs
@@ -47,7 +47,7 @@ Cosmoxyn Loom local CI.
 
 Usage: scripts/loom-ci-local.sh [options]
   --quick               run the quick step set
-  --full                default steps plus cli-tests and clippy
+  --full                default steps plus clippy
   --only a,b            run only these steps, in this order
   --skip a,b            record these steps as SKIP without running them
   --mongo MODE          auto (MONGODB_TEST_URI if set, else mongodb-memory-server),
@@ -90,7 +90,7 @@ need_value() {
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--quick) steps=("${QUICK_STEPS[@]}") ;;
-	--full) steps=("${DEFAULT_STEPS[@]}" cli-tests clippy) ;;
+	--full) steps=("${DEFAULT_STEPS[@]}" clippy) ;;
 	--only)
 		need_value "$@"
 		IFS=',' read -r -a steps <<<"$2"
@@ -346,7 +346,7 @@ step_env() {
 
 step_secret_scan() {
 	local hits file failed=0
-	hits="$(git grep -nI -E 'mongodb\+srv://[A-Za-z0-9._-]+:[^<@[:space:]]+@|GOCSPX-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}' -- . ':!*.pdf' ':!docs/loom/*.txt' | cut -d: -f1,2)"
+	hits="$(git grep --untracked -nI -E 'mongodb\+srv://[A-Za-z0-9._-]+:[^<@[:space:]]+@|GOCSPX-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}' -- . ':!*.pdf' ':!docs/loom/*.txt' | cut -d: -f1,2)"
 	if [[ -n "$hits" ]]; then
 		echo "possible secrets at:"
 		echo "$hits"
@@ -510,11 +510,27 @@ step_clippy() {
 	cargo clippy --workspace --all-features --locked -- -D warnings
 }
 
+lipo_arch() {
+	case "$1" in
+	aarch64-apple-darwin) echo arm64 ;;
+	x86_64-apple-darwin) echo x86_64 ;;
+	*) return 1 ;;
+	esac
+}
+
+desktop_version() {
+	node --input-type=module -e 'import { desktopManifestVersion } from "./scripts/loom-release-lib.mjs"; console.log(desktopManifestVersion(process.cwd()));'
+}
+
 step_bundle() {
 	[[ "$(uname -s)" == Darwin ]] || skip "macOS only" || return
 	load_build_env
 	local triple="${gpui_target:-$(host_triple)}"
-	local identity="${LOOM_SIGNING_IDENTITY:--}"
+	local identity="${LOOM_SIGNING_IDENTITY:--}" arch version
+	arch="$(lipo_arch "$triple")" || {
+		echo "bundle builds only aarch64-apple-darwin or x86_64-apple-darwin, not $triple"
+		return 1
+	}
 	CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols ./scripts/build-desktop-binaries.sh "$triple" || return 1
 	APPLE_SIGNING_IDENTITY="$identity" CI=false node scripts/bundle-gpui.mjs "$triple" --bundles app,dmg || return 1
 	local bundle="apps/desktop-gpui/target/$triple/release/bundle"
@@ -525,7 +541,8 @@ step_bundle() {
 	}
 	codesign --verify --deep --strict --verbose=2 "${apps[0]}" || return 1
 	if [[ -f scripts/loom-smoke-cli.mjs ]]; then
-		node scripts/loom-smoke-cli.mjs --cli "${apps[0]}/Contents/MacOS/cap-cli" --arch "${triple%%-*}"
+		version="$(desktop_version)" || return 1
+		node scripts/loom-smoke-cli.mjs --cli "${apps[0]}/Contents/MacOS/cap-cli" --version "$version" --arch "$arch"
 	else
 		"${apps[0]}/Contents/MacOS/cap-cli" --version && "${apps[0]}/Contents/MacOS/cap-cli" targets --json >/dev/null
 	fi

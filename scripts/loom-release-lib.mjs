@@ -326,6 +326,108 @@ export function readZipEntries(zipPath) {
 	return entries;
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "0.0.0.0", "[::1]", "[::]"]);
+
+function isLoopbackHost(hostname) {
+	return (
+		LOOPBACK_HOSTS.has(hostname) ||
+		hostname.endsWith(".localhost") ||
+		/^127\.\d+\.\d+\.\d+$/.test(hostname) ||
+		/^\[::ffff:(7f[0-9a-f]{2}:[0-9a-f]{1,4}|127\.[\d.]+)\]$/.test(hostname)
+	);
+}
+
+export function checkReleaseServerUrl(url) {
+	if (typeof url !== "string" || url === "")
+		return "LOOM_SERVER_URL is not set";
+	const origin =
+		"LOOM_SERVER_URL must be an https:// origin with no path, query, trailing slash or sign-in part, e.g. https://loom.example.com";
+	if (!/^https:\/\/[^/?#\s@\\]+$/.test(url)) return origin;
+	let hostname;
+	try {
+		hostname = new URL(url).hostname;
+	} catch {
+		return origin;
+	}
+	if (hostname === "") return origin;
+	if (isLoopbackHost(hostname))
+		return `LOOM_SERVER_URL points at this computer (${hostname}); a release must use the public server`;
+	return null;
+}
+
+const SHELL_OPERATORS = ";&|<>()";
+
+export function parseEnvFile(text, label = ".env.loom") {
+	const values = {};
+	text.split("\n").forEach((raw, index) => {
+		const where = `${label} line ${index + 1}`;
+		const fail = (problem) => {
+			throw new Error(`${where} ${problem}`);
+		};
+		let rest = (raw.endsWith("\r") ? raw.slice(0, -1) : raw).replace(
+			/^[ \t]+/,
+			"",
+		);
+		if (rest === "" || rest.startsWith("#")) return;
+		const exported = /^export[ \t]+/.exec(rest);
+		if (exported) rest = rest.slice(exported[0].length);
+		const assign = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(rest);
+		if (!assign) fail("is not NAME=value (no spaces around =)");
+		let index_ = assign[0].length;
+		if (rest[index_] === "~") fail("starts with ~; quote the value");
+		let value = "";
+		while (
+			index_ < rest.length &&
+			rest[index_] !== " " &&
+			rest[index_] !== "\t"
+		) {
+			const char = rest[index_];
+			if (char === "'") {
+				const end = rest.indexOf("'", index_ + 1);
+				if (end === -1) fail("has an unterminated quote");
+				value += rest.slice(index_ + 1, end);
+				index_ = end + 1;
+			} else if (char === '"') {
+				index_ += 1;
+				for (;;) {
+					if (index_ >= rest.length) fail("has an unterminated quote");
+					const inner = rest[index_];
+					if (inner === '"') {
+						index_ += 1;
+						break;
+					}
+					if (inner === "$" || inner === "`")
+						fail("uses $ or a backtick; put the value in single quotes");
+					if (inner === "\\" && '"\\$`'.includes(rest[index_ + 1] ?? "")) {
+						value += rest[index_ + 1];
+						index_ += 2;
+					} else {
+						value += inner;
+						index_ += 1;
+					}
+				}
+			} else if (char === "\\") {
+				if (index_ + 1 >= rest.length)
+					fail("ends with a backslash; values cannot span lines");
+				value += rest[index_ + 1];
+				index_ += 2;
+			} else if (char === "$" || char === "`") {
+				fail("uses $ or a backtick; put the value in single quotes");
+			} else if (SHELL_OPERATORS.includes(char)) {
+				fail("uses a shell operator; put the value in single quotes");
+			} else {
+				value += char;
+				index_ += 1;
+			}
+		}
+		const tail = rest.slice(index_).replace(/^[ \t]+/, "");
+		if (tail !== "" && !tail.startsWith("#"))
+			fail("has text after the value; quote values that contain spaces");
+		values[assign[1]] = value;
+	});
+	return values;
+}
+
 export function isMain(metaUrl) {
 	return (
 		Boolean(process.argv[1]) &&

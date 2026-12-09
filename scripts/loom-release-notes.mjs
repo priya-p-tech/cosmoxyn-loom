@@ -23,7 +23,11 @@ const HEADINGS = new Map([
 	["Known issues", "knownIssues"],
 ]);
 
-const PLACEHOLDER = /TODO|TBD|XXX|<placeholder>|<[a-z ]+>/gi;
+const PLACEHOLDERS = [
+	/\b(?:TODO|TBD|XXX|FIXME)\b/g,
+	/<placeholder>/gi,
+	/<[A-Za-z]+(?: [A-Za-z]+)+>/g,
+];
 
 function escapeRegExp(text) {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -161,7 +165,10 @@ export function renderNotes({ section, repo, tag, previous }) {
 
 export function checkNotes(notes) {
 	const problems = [];
-	for (const match of notes.matchAll(PLACEHOLDER))
+	const matches = PLACEHOLDERS.flatMap((pattern) => [
+		...notes.matchAll(pattern),
+	]).sort((a, b) => a.index - b.index);
+	for (const match of matches)
 		problems.push(`Placeholder "${match[0]}" in the release notes`);
 	if (!/^# .+\n\n\S/.test(notes))
 		problems.push("The summary sentence is empty");
