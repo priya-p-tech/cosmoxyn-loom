@@ -3281,3 +3281,7 @@ verification_failed = "录制验证失败：{status}"
 
 [message.cli]
 binary_missing = "未在 {path} 找到内置的 CLI 程序"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "团队视频"

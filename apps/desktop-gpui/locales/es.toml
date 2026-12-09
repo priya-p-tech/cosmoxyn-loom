@@ -3281,3 +3281,7 @@ verification_failed = "La verificación de la grabación ha fallado: {status}"
 
 [message.cli]
 binary_missing = "No se encontró la CLI incluida en {path}"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "Videos del equipo"

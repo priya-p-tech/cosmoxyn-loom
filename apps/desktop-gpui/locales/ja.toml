@@ -3281,3 +3281,7 @@ verification_failed = "録画の確認に失敗しました：{status}"
 
 [message.cli]
 binary_missing = "{path}に同梱のCLIが見つかりません"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "チームの動画"

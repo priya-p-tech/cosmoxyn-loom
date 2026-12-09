@@ -323,6 +323,8 @@ mod tests {
         include_str!("target_overlay.rs"),
         include_str!("settings_window.rs"),
         include_str!("settings_pages.rs"),
+        include_str!("youtube/settings_page.rs"),
+        include_str!("team_videos.rs"),
         include_str!("mode_select_window.rs"),
         include_str!("teleprompter_window.rs"),
         include_str!("editor_window.rs"),

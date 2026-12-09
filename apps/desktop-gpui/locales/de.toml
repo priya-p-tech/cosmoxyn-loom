@@ -3281,3 +3281,7 @@ verification_failed = "Die Prüfung der Aufnahme ist fehlgeschlagen: {status}"
 
 [message.cli]
 binary_missing = "Mitgelieferte CLI unter {path} nicht gefunden"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "Team-Videos"

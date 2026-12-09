@@ -3281,3 +3281,7 @@ verification_failed = "रिकॉर्डिंग की जाँच वि
 
 [message.cli]
 binary_missing = "{path} पर बंडल की गई CLI नहीं मिली"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "टीम वीडियो"

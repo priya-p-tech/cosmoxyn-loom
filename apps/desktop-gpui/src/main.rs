@@ -109,8 +109,13 @@ mod transcript;
 mod transcription;
 mod tray;
 mod ui;
+mod team_api;
+mod team_videos;
 mod updates;
 mod upload;
+mod youtube;
+#[cfg(test)]
+mod loom_mock;
 mod foreign_window;
 mod window_arrange;
 

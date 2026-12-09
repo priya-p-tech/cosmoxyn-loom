@@ -858,7 +858,7 @@ impl SettingsWindow {
     /// Run a future on the tokio runtime (reqwest and file IO both live
     /// there), then apply its result to the window. `window.refresh()` because
     /// a background-driven update does not repaint an inactive window.
-    fn spawn_tokio<T, Fut>(
+    pub(crate) fn spawn_tokio<T, Fut>(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -886,7 +886,7 @@ impl SettingsWindow {
     }
 
     /// `commands.globalMessageDialog(..)`.
-    fn info_dialog(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn info_dialog(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Info,
             message,
@@ -5120,7 +5120,7 @@ impl SettingsWindow {
 
     /// The sign-in gate both config pages need: the server-backed config is
     /// per-account, so without a token there is nothing to edit.
-    fn render_sign_in_required(&self) -> gpui::AnyElement {
+    pub(crate) fn render_sign_in_required(&self) -> gpui::AnyElement {
         let theme = self.theme;
         self.card(true)
             .flex()

@@ -160,6 +160,8 @@ mod editor_shell_surface_tests;
 #[cfg(test)]
 mod settings_surface_tests;
 #[cfg(test)]
+mod loom_surface_tests;
+#[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
 mod tests;

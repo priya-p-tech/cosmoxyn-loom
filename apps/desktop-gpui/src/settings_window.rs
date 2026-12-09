@@ -93,6 +93,8 @@ pub enum Page {
     Shortcuts,
     Cli,
     Recordings,
+    YouTube,
+    TeamVideos,
     Screenshots,
     Automations,
     Transcription,
@@ -110,6 +112,8 @@ impl Page {
         Page::Shortcuts,
         Page::Cli,
         Page::Recordings,
+        Page::YouTube,
+        Page::TeamVideos,
         Page::Screenshots,
         Page::Automations,
         Page::Transcription,
@@ -125,6 +129,8 @@ impl Page {
         Page::Quality,
         Page::Shortcuts,
         Page::Recordings,
+        Page::YouTube,
+        Page::TeamVideos,
         Page::Screenshots,
         Page::Automations,
         Page::Transcription,
@@ -140,6 +146,8 @@ impl Page {
             Self::Shortcuts => tr::settings::nav::shortcuts(),
             Self::Cli => tr::settings::nav::cli(),
             Self::Recordings => tr::settings::nav::recordings(),
+            Self::YouTube => tr::loom::nav::youtube(),
+            Self::TeamVideos => tr::loom::nav::team_videos(),
             Self::Screenshots => tr::settings::nav::screenshots(),
             Self::Automations => tr::settings::nav::automations(),
             Self::Transcription => tr::settings::nav::transcription(),
@@ -159,6 +167,8 @@ impl Page {
             Self::Shortcuts => "hotkeys",
             Self::Cli => "cli",
             Self::Recordings => "recordings",
+            Self::YouTube => "youtube",
+            Self::TeamVideos => "team-videos",
             Self::Screenshots => "screenshots",
             Self::Automations => "automations",
             Self::Transcription => "transcription",
@@ -182,6 +192,8 @@ impl Page {
             Self::Cli => "icons/terminal.svg",
             Self::Quality => "icons/gauge.svg",
             Self::Recordings => "icons/square-play.svg",
+            Self::YouTube => "icons/video.svg",
+            Self::TeamVideos => "icons/user-round.svg",
             Self::Screenshots => "icons/image.svg",
             Self::Automations => "icons/zap.svg",
             Self::Transcription => "icons/captions.svg",
@@ -754,6 +766,8 @@ pub struct SettingsWindow {
     /// Everything the pages in `settings_pages.rs` own -- their fetch state,
     /// drafts and text-input entities.
     pub(crate) pages: crate::settings_pages::PagesState,
+    pub(crate) youtube_page: crate::youtube::settings_page::YouTubePageState,
+    pub(crate) team_videos: crate::team_videos::TeamVideosState,
     /// Drafts for the two text fields. Both are Save/Update-committed in the
     /// shipping page too, so the store only sees them on the button.
     project_name: String,
@@ -887,6 +901,7 @@ impl SettingsWindow {
         ];
 
         let pages = crate::settings_pages::PagesState::new(window, cx);
+        let team_videos = crate::team_videos::TeamVideosState::new(window, cx);
         let page_scroll = ScrollHandle::new();
         let keyboard_nav = ui::keyboard_nav::install(window, cx, |this: &Self, _| {
             this.menu.is_some() || this.shortcut_listening()
@@ -896,6 +911,8 @@ impl SettingsWindow {
             theme,
             page,
             pages,
+            youtube_page: crate::youtube::settings_page::YouTubePageState::new(),
+            team_videos,
             project_name: settings
                 .default_project_name_template
                 .clone()
@@ -1011,6 +1028,12 @@ impl SettingsWindow {
         self.pages_shown(window, cx);
         if matches!(self.page, Page::Quality | Page::License) {
             self.refresh_plan(window, cx);
+        }
+        if self.page == Page::YouTube {
+            self.youtube_page_shown(window, cx);
+        }
+        if self.page == Page::TeamVideos {
+            self.team_videos_shown(window, cx);
         }
         if self.page == Page::Recordings {
             self.screenshots.scan = None;
@@ -2414,6 +2437,8 @@ impl SettingsWindow {
                         Page::General => self.render_general(window, cx),
                         Page::Quality => self.render_recording_quality(cx),
                         Page::Recordings => self.render_recordings(cx),
+                        Page::YouTube => self.render_youtube(cx),
+                        Page::TeamVideos => self.render_team_videos(cx),
                         Page::Screenshots => self.render_screenshots(cx),
                         Page::Shortcuts => self.render_shortcuts(cx),
                         Page::Cli => self.render_cli(cx),
@@ -5150,7 +5175,8 @@ mod tests {
     /// addresses by slug.
     #[test]
     fn every_page_round_trips_through_its_slug() {
-        assert_eq!(Page::ALL.len(), 13);
+        assert_eq!(Page::ALL.len(), 15);
+        assert_eq!(Page::VISIBLE.len(), 10);
         for page in Page::VISIBLE {
             assert!(Page::ALL.contains(page));
             assert_eq!(Page::from_slug(page.slug()), Some(*page));

@@ -31,6 +31,8 @@ fn settings_fixture(window: &mut Window, cx: &mut Context<SettingsWindow>) -> Se
         instant_quality_notice: None,
         studio_quality_save_failed: false,
         pages: crate::settings_pages::PagesState::new(window, cx),
+        youtube_page: crate::youtube::settings_page::YouTubePageState::new(),
+        team_videos: crate::team_videos::TeamVideosState::new(window, cx),
         project_name: String::new(),
         server_url: String::new(),
         project_name_input: input.clone(),

@@ -3283,3 +3283,12 @@ verification_failed = { text = "Recording verification failed: {status}", contex
 
 [message.cli]
 binary_missing = { text = "Bundled CLI binary not found at {path}", context = "{path} is a file path." }
+
+# === Cosmoxyn Loom (desktop-b). Keys under [loom.*]; other locales fall back to English. ===
+[loom.nav]
+youtube = { text = "YouTube", max_px = 171, size = 13 }
+team_videos = { text = "Team videos", max_px = 171, size = 13 }
+# --- W9/W10: [loom.youtube] [loom.youtube.error] [loom.youtube.callback] ---
+# --- W11: [loom.share] [loom.share.phase] ---
+# --- W11b: [loom.recordings.status] [loom.recordings.action] ---
+# --- W14: [loom.team_videos] [loom.team_api.error] ---

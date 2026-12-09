@@ -3281,3 +3281,7 @@ verification_failed = "La vérification de l'enregistrement a échoué : {status
 
 [message.cli]
 binary_missing = "CLI intégrée introuvable dans {path}"
+
+[loom.nav]
+youtube = "YouTube"
+team_videos = "Vidéos de l’équipe"
