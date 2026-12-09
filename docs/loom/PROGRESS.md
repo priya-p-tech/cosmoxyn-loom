@@ -20,7 +20,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 ## Phase 2 — desktop (apps/desktop-gpui)
 - [x] W5: A2 one APP_ID constant (DT-01); `src/app_identity.rs` holds `APP_ID = "com.cosmoxyn.loom"` only (other constants land with W6/W7 to avoid dead code); 1877 tests pass
 - [x] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03); tauri.conf.json is Cosmoxyn Loom / CosmoxynLoom / com.cosmoxyn.loom / cosmoxyn-loom://, no updater, createUpdaterArtifacts false, no .cap file association; Info.plist + 7 lproj strings renamed, .cap handler rank Alternate; only cosmoxyn-loom:// is accepted (auth, deeplink, single_instance, Windows URL handler); DEFAULT_SERVER_URL = option_env!(LOOM_SERVER_URL) or http://localhost:8080, build.rs rejects a non-origin value; catalogs renamed except message.*, hidden pages and Cap Pro/Web/CLI/project/.so; PRICING_URL now points at REPO_URL (keeps REPO_URL used on Windows/Linux); icons and window titles unchanged (D10); 1886 tests pass, bundle-gpui tests 10/10. Human: run an unsigned `node scripts/bundle-gpui.mjs aarch64-apple-darwin --bundles app` and check the plist values (desktop-a §4 A1)
-- [ ] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04)
+- [x] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04); `AUTO_UPDATE_ENABLED = false` gates the startup check and the General → Updates section, Check for Update / View previous versions / bell / Help → Changelog open `RELEASES_URL` (option_env LOOM_RELEASES_URL), installer `UPDATE_ENDPOINT = None` so no metadata request; `Page::VISIBLE` hides License, Integrations, Feedback, Changelog, CLI (from_slug, sidebar, deep links); Help menu = Give Feedback… (GitHub issues), Changelog (Releases), Documentation (README); no cap.so/cap.link/openstatus/crabnebula in src outside *_tests.rs (B3 + DT-04 source-walk tests); catalogs: sign-in-required body, onboarding domain text and update dialogs no longer name Cap URLs, 6 Cap-only Help keys dropped; model downloads untouched; 1891 tests pass. Decisions D28–D29
 - [ ] W8: C1, C2 sign-in against our server, cold start (DT-05)
 - [ ] W9.0: desktop scaffold (Page variants, loom_mock.rs, loom i18n test, en.toml anchors)
 - [ ] W9: D1, D2, D3 YouTube OAuth, keychain, refresh, revoke, channel (DT-06..DT-09)
@@ -33,9 +33,9 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 - [ ] W15: G1 strings in locales/en.toml (DT-20)
 
 ## Phase 3 — tests, CLI, release
-- [ ] W16: H1, H2 loom-release.yml, upstream workflows disabled, INSTALL.md
+- [ ] W16: H1, H2 loom-release.yml, upstream workflows disabled, INSTALL.md — H2 done: 11 workflows kept, 9 moved to `.github/upstream-workflows/`, 12 deleted, `actionlint` exit 0 (H1 and INSTALL.md still open)
 - [ ] W17: T1 full test pass (DT-21) + docs/loom/MANUAL-TESTS.md
 - [ ] W18: Playwright harness, SI + API suites
 - [ ] W19: B4 CLI upload rerouted, scripts/loom-e2e-desktop.mjs, LNK suite
 - [ ] W20: release standard (version, CHANGELOG, notes script, names, zips, SHA256SUMS, README)
-- [ ] CI-LOCAL: scripts/loom-ci-local.sh runs every suite locally (replaces GitHub Actions runs)
+- [x] CI-LOCAL: scripts/loom-ci-local.sh runs every suite locally (replaces GitHub Actions runs); 14 script tests pass; full default run on committed code: PASS 13, SKIP 1 (e2e-web, no Playwright yet), FAIL 0 (see ci-baseline.md). Human: `docker pull mongo:8.0` hangs on this Mac, server tests fall back to mongodb-memory-server

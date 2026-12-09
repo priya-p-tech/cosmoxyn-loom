@@ -60,13 +60,7 @@ zoom = "ज़ूम करें"
 title = "सहायता"
 feedback = "फ़ीडबैक दें…"
 changelog = "चेंजलॉग"
-dashboard = "डैशबोर्ड"
 documentation = "दस्तावेज़ीकरण"
-faq = "सामान्य प्रश्न"
-self_hosting = "सेल्फ़-होस्टिंग"
-help_center = "सहायता केंद्र"
-system_status = "सिस्टम स्थिति"
-discord = "Discord समुदाय से जुड़ें"
 
 [tray]
 import_media = "मीडिया इम्पोर्ट करें..."
@@ -629,7 +623,7 @@ pass = "पास"
 warn = "चेतावनी"
 
 [settings.sign_in_required]
-body = "जारी रखने के लिए कृपया साइन इन करें। या hello@cap.so पर ईमेल करें या cap.link/discord पर हमारे Discord से जुड़ें"
+body = "जारी रखने के लिए कृपया साइन इन करें।"
 title = "साइन इन ज़रूरी है"
 
 [settings.changelog]
@@ -1210,7 +1204,7 @@ subtitle = "कीबोर्ड शॉर्टकट से लेकर स�
 title = "Cosmoxyn Loom को अपना बनाएँ"
 
 [onboarding.customize.domain]
-description = "शेयर करने लायक लिंक के लिए cap.so की जगह अपना डोमेन इस्तेमाल करें"
+description = "शेयर करने लायक लिंक के लिए अपना डोमेन इस्तेमाल करें"
 title = "कस्टम डोमेन"
 
 [onboarding.customize.preferences]
@@ -3212,13 +3206,13 @@ busy_title = "Cosmoxyn Loom व्यस्त है"
 check_failed = "अपडेट की जाँच नहीं हो सकी: {error}"
 download = "डाउनलोड करें"
 download_failed = "वर्ज़न {version} डाउनलोड नहीं हो सका: {error}"
-failed = "{message}\n\nआप सबसे नया वर्ज़न कभी भी Cap.so/download से डाउनलोड कर सकते हैं।"
+failed = "{message}\n\nआप सबसे नया वर्ज़न कभी भी GitHub Releases से डाउनलोड कर सकते हैं।"
 install_failed = "वर्ज़न {version} इंस्टॉल नहीं हो सका: {error}"
 later = "बाद में"
 no_update = "आप पहले से ही Cosmoxyn Loom का सबसे नया वर्ज़न इस्तेमाल कर रहे हैं।"
 no_update_title = "कोई अपडेट उपलब्ध नहीं है"
 not_now = "अभी नहीं"
-package_not_installed = "पैकेज इंस्टॉल नहीं हुआ। सिस्टम प्रॉम्प्ट को मंज़ूरी दें, या इसे Cap.so/download से इंस्टॉल करें।"
+package_not_installed = "पैकेज इंस्टॉल नहीं हुआ। सिस्टम प्रॉम्प्ट को मंज़ूरी दें, या इसे GitHub Releases से इंस्टॉल करें।"
 ready = "Cosmoxyn Loom {version} तैयार है। अपडेट पूरा करने के लिए Cosmoxyn Loom रीस्टार्ट करें।"
 restart_now = "अभी रीस्टार्ट करें"
 title = "Cosmoxyn Loom अपडेट करें"

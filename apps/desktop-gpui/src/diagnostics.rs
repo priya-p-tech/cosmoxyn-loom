@@ -1298,12 +1298,12 @@ mod tests {
     #[test]
     fn urls_keep_their_host_and_lose_their_credentials() {
         assert_eq!(
-            redact_url_credentials("https://cap.so"),
-            "https://cap.so".to_string()
+            redact_url_credentials("https://loom.example.test"),
+            "https://loom.example.test".to_string()
         );
         assert_eq!(
-            redact_url_credentials("https://user:pass@cap.so/api"),
-            "https://***@cap.so/api".to_string()
+            redact_url_credentials("https://user:pass@loom.example.test/api"),
+            "https://***@loom.example.test/api".to_string()
         );
     }
 

@@ -60,13 +60,7 @@ zoom = "Zoom"
 title = "Help"
 feedback = "Give Feedback…"
 changelog = "Changelog"
-dashboard = "Dashboard"
 documentation = "Documentation"
-faq = "FAQ"
-self_hosting = "Self-hosting"
-help_center = "Help Center"
-system_status = "System Status"
-discord = "Join Discord Community"
 
 [tray]
 import_media = "Import Media..."
@@ -631,7 +625,7 @@ pass = "PASS"
 warn = "WARN"
 
 [settings.sign_in_required]
-body = "Please sign in to continue. Alternatively, email hello@cap.so or join our Discord at cap.link/discord"
+body = "Please sign in to continue."
 title = "Sign in required"
 
 [settings.changelog]
@@ -1212,7 +1206,7 @@ subtitle = "Customize everything from keyboard shortcuts to storage. Cosmoxyn Lo
 title = "Make Cosmoxyn Loom yours"
 
 [onboarding.customize.domain]
-description = "Use your own domain for shareable links instead of cap.so"
+description = "Use your own domain for shareable links"
 title = "Custom Domain"
 
 [onboarding.customize.preferences]
@@ -3214,13 +3208,13 @@ busy_title = "Cosmoxyn Loom is busy"
 check_failed = { text = "Couldn't check for updates: {error}", context = "{error} is a technical reason, usually in English." }
 download = { text = "Download", context = "Button: download the update now." }
 download_failed = { text = "Couldn't download version {version}: {error}", context = "{error} is a technical reason, usually in English." }
-failed = { text = "{message}\n\nYou can always download the latest version from Cap.so/download.", context = "{message} is one of the other update error sentences." }
+failed = { text = "{message}\n\nYou can always download the latest version from GitHub Releases.", context = "{message} is one of the other update error sentences." }
 install_failed = { text = "Couldn't install version {version}: {error}", context = "{error} is a technical reason, usually in English." }
 later = "Later"
 no_update = "You're already using the latest version of Cosmoxyn Loom."
 no_update_title = "No Update Available"
 not_now = "Not Now"
-package_not_installed = "The package wasn't installed. Approve the system prompt, or install it from Cap.so/download."
+package_not_installed = "The package wasn't installed. Approve the system prompt, or install it from GitHub Releases."
 ready = { text = "Cosmoxyn Loom {version} is ready. Restart Cosmoxyn Loom to finish updating.", context = "{version} is a version number such as 0.6.2." }
 restart_now = "Restart Now"
 title = { text = "Update Cosmoxyn Loom", context = "Title of every update dialog." }

@@ -120,6 +120,17 @@ impl Page {
         Page::Changelog,
     ];
 
+    pub const VISIBLE: &'static [Page] = &[
+        Page::General,
+        Page::Quality,
+        Page::Shortcuts,
+        Page::Recordings,
+        Page::Screenshots,
+        Page::Automations,
+        Page::Transcription,
+        Page::Experimental,
+    ];
+
     /// The `name` field. Note "Shortcuts" for the `hotkeys` route -- the label
     /// and the route disagree in the shipping app.
     fn label(self) -> &'static str {
@@ -182,7 +193,10 @@ impl Page {
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|page| page.slug() == slug)
+        Self::VISIBLE
+            .iter()
+            .copied()
+            .find(|page| page.slug() == slug)
     }
 }
 
@@ -2028,7 +2042,7 @@ impl SettingsWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .children(Page::ALL.iter().copied().map(|page| {
+            .children(Page::VISIBLE.iter().copied().map(|page| {
                 let selected = page == self.page;
                 div()
                     .id(SharedString::from(page.slug()))
@@ -2132,7 +2146,7 @@ impl SettingsWindow {
                     .id("settings-previous-versions")
                     .child(tr::settings::sidebar::previous_versions())
                     .hover(|style| style.text_color(theme.settings_text()))
-                    .on_click(|_, _, cx| cx.open_url("https://cap.so/download/versions")),
+                    .on_click(|_, _, cx| cx.open_url(crate::app_identity::RELEASES_URL)),
             )
             .child(
                 div()
@@ -3246,7 +3260,11 @@ impl SettingsWindow {
             self.render_storage(cx).into_any_element(),
             self.render_project_name(window, cx).into_any_element(),
             self.render_excluded_windows(cx).into_any_element(),
-            self.render_updates(cx).into_any_element(),
+        ]);
+        if crate::app_identity::AUTO_UPDATE_ENABLED {
+            sections.push(self.render_updates(cx).into_any_element());
+        }
+        sections.extend([
             self.render_self_host(window, cx).into_any_element(),
             self.render_privacy(cx).into_any_element(),
         ]);
@@ -5117,9 +5135,22 @@ mod tests {
     #[test]
     fn every_page_round_trips_through_its_slug() {
         assert_eq!(Page::ALL.len(), 13);
-        for page in Page::ALL {
+        for page in Page::VISIBLE {
+            assert!(Page::ALL.contains(page));
             assert_eq!(Page::from_slug(page.slug()), Some(*page));
         }
+        for page in [
+            Page::License,
+            Page::Integrations,
+            Page::Feedback,
+            Page::Changelog,
+            Page::Cli,
+        ] {
+            assert_eq!(Page::from_slug(page.slug()), None);
+            assert!(!Page::VISIBLE.contains(&page));
+        }
+        assert_eq!(Page::VISIBLE.len(), Page::ALL.len() - 5);
+        assert_eq!(Page::from_slug("cli"), None);
         assert_eq!(Page::Shortcuts.slug(), "hotkeys");
         assert_eq!(Page::from_slug("nope"), None);
     }
@@ -5135,8 +5166,8 @@ mod tests {
             Some("http://localhost:3000".to_string())
         );
         // `new URL()` throws on these, and the handler never runs.
-        assert_eq!(origin_of("cap.so"), None);
-        assert_eq!(origin_of("ftp://cap.so"), None);
+        assert_eq!(origin_of("loom.example.test"), None);
+        assert_eq!(origin_of("ftp://loom.example.test"), None);
         assert_eq!(origin_of(""), None);
     }
 

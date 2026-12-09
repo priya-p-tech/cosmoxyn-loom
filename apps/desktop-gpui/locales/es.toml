@@ -60,13 +60,7 @@ zoom = "Zoom"
 title = "Ayuda"
 feedback = "Enviar comentarios…"
 changelog = "Registro de cambios"
-dashboard = "Panel"
 documentation = "Documentación"
-faq = "Preguntas frecuentes"
-self_hosting = "Alojamiento propio"
-help_center = "Centro de ayuda"
-system_status = "Estado del sistema"
-discord = "Unirse a la comunidad de Discord"
 
 [tray]
 import_media = "Importar contenido..."
@@ -629,7 +623,7 @@ pass = "CORRECTO"
 warn = "AVISO"
 
 [settings.sign_in_required]
-body = "Inicia sesión para continuar. También puedes escribir a hello@cap.so o unirte a nuestro Discord en cap.link/discord"
+body = "Inicia sesión para continuar."
 title = "Es necesario iniciar sesión"
 
 [settings.changelog]
@@ -1210,7 +1204,7 @@ subtitle = "Personaliza todo, desde los atajos de teclado hasta el almacenamient
 title = "Haz que Cosmoxyn Loom sea tuyo"
 
 [onboarding.customize.domain]
-description = "Usa tu propio dominio en los enlaces para compartir en lugar de cap.so"
+description = "Usa tu propio dominio en los enlaces para compartir"
 title = "Dominio personalizado"
 
 [onboarding.customize.preferences]
@@ -3212,13 +3206,13 @@ busy_title = "Cosmoxyn Loom está ocupado"
 check_failed = "No se pudieron buscar actualizaciones: {error}"
 download = "Descargar"
 download_failed = "No se pudo descargar la versión {version}: {error}"
-failed = "{message}\n\nSiempre puedes descargar la última versión desde Cap.so/download."
+failed = "{message}\n\nSiempre puedes descargar la última versión desde GitHub Releases."
 install_failed = "No se pudo instalar la versión {version}: {error}"
 later = "Más tarde"
 no_update = "Ya estás usando la última versión de Cosmoxyn Loom."
 no_update_title = "No hay actualizaciones disponibles"
 not_now = "Ahora no"
-package_not_installed = "No se instaló el paquete. Acepta el aviso del sistema o instálalo desde Cap.so/download."
+package_not_installed = "No se instaló el paquete. Acepta el aviso del sistema o instálalo desde GitHub Releases."
 ready = "Cosmoxyn Loom {version} está listo. Reinicia Cosmoxyn Loom para terminar de actualizar."
 restart_now = "Reiniciar ahora"
 title = "Actualizar Cosmoxyn Loom"

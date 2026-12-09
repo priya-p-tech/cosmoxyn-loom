@@ -60,13 +60,7 @@ zoom = "拡大/縮小"
 title = "ヘルプ"
 feedback = "フィードバックを送る…"
 changelog = "変更履歴"
-dashboard = "ダッシュボード"
 documentation = "ドキュメント"
-faq = "FAQ"
-self_hosting = "セルフホスティング"
-help_center = "ヘルプセンター"
-system_status = "システムステータス"
-discord = "Discordコミュニティに参加"
 
 [tray]
 import_media = "メディアを読み込む..."
@@ -629,7 +623,7 @@ pass = "合格"
 warn = "警告"
 
 [settings.sign_in_required]
-body = "続けるにはサインインしてください。または、hello@cap.soにメールするか、cap.link/discordからDiscordに参加してください"
+body = "続けるにはサインインしてください。"
 title = "サインインが必要です"
 
 [settings.changelog]
@@ -1210,7 +1204,7 @@ subtitle = "キーボードショートカットから保存先まで、すべ�
 title = "Cosmoxyn Loomを自分仕様に"
 
 [onboarding.customize.domain]
-description = "共有リンクにcap.soではなく独自ドメインを使えます"
+description = "共有リンクに独自ドメインを使えます"
 title = "カスタムドメイン"
 
 [onboarding.customize.preferences]
@@ -3212,13 +3206,13 @@ busy_title = "Cosmoxyn Loomは処理中です"
 check_failed = "アップデートを確認できませんでした：{error}"
 download = "ダウンロード"
 download_failed = "バージョン{version}をダウンロードできませんでした：{error}"
-failed = "{message}\n\n最新バージョンはいつでもCap.so/downloadからダウンロードできます。"
+failed = "{message}\n\n最新バージョンはいつでもGitHub Releasesからダウンロードできます。"
 install_failed = "バージョン{version}をインストールできませんでした：{error}"
 later = "後で"
 no_update = "Cosmoxyn Loomはすでに最新バージョンです。"
 no_update_title = "アップデートはありません"
 not_now = "今はしない"
-package_not_installed = "パッケージはインストールされませんでした。システムの確認を承認するか、Cap.so/downloadからインストールしてください。"
+package_not_installed = "パッケージはインストールされませんでした。システムの確認を承認するか、GitHub Releasesからインストールしてください。"
 ready = "Cosmoxyn Loom {version}の準備ができました。アップデートを完了するにはCosmoxyn Loomを再起動してください。"
 restart_now = "今すぐ再起動"
 title = "Cosmoxyn Loomをアップデート"

@@ -60,13 +60,7 @@ zoom = "Zoomen"
 title = "Hilfe"
 feedback = "Feedback geben…"
 changelog = "Änderungsprotokoll"
-dashboard = "Dashboard"
 documentation = "Dokumentation"
-faq = "FAQ"
-self_hosting = "Selbst hosten"
-help_center = "Hilfe-Center"
-system_status = "Systemstatus"
-discord = "Discord-Community beitreten"
 
 [tray]
 import_media = "Medien importieren..."
@@ -629,7 +623,7 @@ pass = "BESTANDEN"
 warn = "WARNUNG"
 
 [settings.sign_in_required]
-body = "Bitte melden Sie sich an, um fortzufahren. Alternativ schreiben Sie an hello@cap.so oder treten Sie unserem Discord unter cap.link/discord bei"
+body = "Bitte melden Sie sich an, um fortzufahren."
 title = "Anmeldung erforderlich"
 
 [settings.changelog]
@@ -1210,7 +1204,7 @@ subtitle = "Passen Sie alles an, von Tastenkürzeln bis zum Speicherort. Cosmoxy
 title = "Cosmoxyn Loom ganz nach Ihren Wünschen"
 
 [onboarding.customize.domain]
-description = "Nutzen Sie Ihre eigene Domain für Links zum Teilen statt cap.so"
+description = "Nutzen Sie Ihre eigene Domain für Links zum Teilen"
 title = "Eigene Domain"
 
 [onboarding.customize.preferences]
@@ -3212,13 +3206,13 @@ busy_title = "Cosmoxyn Loom ist beschäftigt"
 check_failed = "Die Suche nach Updates ist fehlgeschlagen: {error}"
 download = "Herunterladen"
 download_failed = "Version {version} konnte nicht geladen werden: {error}"
-failed = "{message}\n\nSie können die neueste Version jederzeit unter Cap.so/download laden."
+failed = "{message}\n\nSie können die neueste Version jederzeit unter GitHub Releases laden."
 install_failed = "Version {version} konnte nicht installiert werden: {error}"
 later = "Später"
 no_update = "Sie verwenden bereits die neueste Version von Cosmoxyn Loom."
 no_update_title = "Kein Update verfügbar"
 not_now = "Nicht jetzt"
-package_not_installed = "Das Paket wurde nicht installiert. Bestätigen Sie die Systemabfrage oder installieren Sie es über Cap.so/download."
+package_not_installed = "Das Paket wurde nicht installiert. Bestätigen Sie die Systemabfrage oder installieren Sie es über GitHub Releases."
 ready = "Cosmoxyn Loom {version} ist bereit. Starten Sie Cosmoxyn Loom neu, um das Update abzuschließen."
 restart_now = "Jetzt neu starten"
 title = "Cosmoxyn Loom aktualisieren"

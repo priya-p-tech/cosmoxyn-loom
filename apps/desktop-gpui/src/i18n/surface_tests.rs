@@ -527,7 +527,7 @@ fn main_surfaces_match_the_literals_they_replaced() {
         (tr::onboarding::customize::domain::title(), "Custom Domain"),
         (
             tr::onboarding::customize::domain::description(),
-            "Use your own domain for shareable links instead of cap.so",
+            "Use your own domain for shareable links",
         ),
         (
             tr::onboarding::customize::preferences::title(),

@@ -697,7 +697,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::sign_in_required::title(), "Sign in required"),
         (
             tr::settings::sign_in_required::body(),
-            "Please sign in to continue. Alternatively, email hello@cap.so or join our Discord at cap.link/discord",
+            "Please sign in to continue.",
         ),
         (tr::settings::changelog::loading(), "Loading changelog..."),
         (

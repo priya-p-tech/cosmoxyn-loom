@@ -60,13 +60,7 @@ zoom = "Réduire/agrandir"
 title = "Aide"
 feedback = "Donner son avis…"
 changelog = "Nouveautés"
-dashboard = "Tableau de bord"
 documentation = "Documentation"
-faq = "FAQ"
-self_hosting = "Auto-hébergement"
-help_center = "Centre d'aide"
-system_status = "État du système"
-discord = "Rejoindre la communauté Discord"
 
 [tray]
 import_media = "Importer des médias..."
@@ -629,7 +623,7 @@ pass = "RÉUSSI"
 warn = "AVERTISSEMENT"
 
 [settings.sign_in_required]
-body = "Connectez-vous pour continuer. Vous pouvez aussi écrire à hello@cap.so ou rejoindre notre Discord sur cap.link/discord"
+body = "Connectez-vous pour continuer."
 title = "Connexion requise"
 
 [settings.changelog]
@@ -1210,7 +1204,7 @@ subtitle = "Personnalisez tout, des raccourcis clavier au stockage. Cosmoxyn Loo
 title = "Faites de Cosmoxyn Loom le vôtre"
 
 [onboarding.customize.domain]
-description = "Utilisez votre propre domaine pour les liens de partage au lieu de cap.so"
+description = "Utilisez votre propre domaine pour les liens de partage"
 title = "Domaine personnalisé"
 
 [onboarding.customize.preferences]
@@ -3212,13 +3206,13 @@ busy_title = "Cosmoxyn Loom est occupé"
 check_failed = "Impossible de rechercher des mises à jour : {error}"
 download = "Télécharger"
 download_failed = "Impossible de télécharger la version {version} : {error}"
-failed = "{message}\n\nVous pouvez toujours télécharger la dernière version sur Cap.so/download."
+failed = "{message}\n\nVous pouvez toujours télécharger la dernière version sur GitHub Releases."
 install_failed = "Impossible d'installer la version {version} : {error}"
 later = "Plus tard"
 no_update = "Vous utilisez déjà la dernière version de Cosmoxyn Loom."
 no_update_title = "Aucune mise à jour disponible"
 not_now = "Plus tard"
-package_not_installed = "Le paquet n'a pas été installé. Acceptez la demande du système, ou installez-le depuis Cap.so/download."
+package_not_installed = "Le paquet n'a pas été installé. Acceptez la demande du système, ou installez-le depuis GitHub Releases."
 ready = "Cosmoxyn Loom {version} est prêt. Redémarrez Cosmoxyn Loom pour terminer la mise à jour."
 restart_now = "Redémarrer maintenant"
 title = "Mettre à jour Cosmoxyn Loom"

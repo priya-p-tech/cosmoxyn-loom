@@ -3615,7 +3615,7 @@ mod tests {
         ui.destination = ExportDestination::Link;
         ui.phase = ExportPhase::Uploading;
         ui.upload_progress = 0.9;
-        let link = "https://cap.link/finished".to_string();
+        let link = "https://loom.example.test/v/finished".to_string();
         let mut copied = None;
 
         ui.complete_share_export(link.clone(), |link| copied = Some(link));
@@ -3633,7 +3633,7 @@ mod tests {
             ui.destination = ExportDestination::Link;
             ui.phase = ExportPhase::Uploading;
             ui.upload_progress = 0.9;
-            let completed_link = "https://cap.link/finished".to_string();
+            let completed_link = "https://loom.example.test/v/finished".to_string();
             ui.close_requested = closing;
             ui.cancel.store(!closing, Ordering::Relaxed);
 

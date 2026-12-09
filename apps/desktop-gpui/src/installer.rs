@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::store::UpdateChannel;
 
-const UPDATE_ENDPOINT: &str = "https://cdn.crabnebula.app/update/cap/cap";
+const UPDATE_ENDPOINT: Option<&str> = None;
 const UPDATER_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyOTAzOTdFNzJFQkRFOTMKUldTVDN1dHlmam1RNHFXb1VYTXlrQk1iMFFkcjN0YitqZlA5WnZNY0ZtQ1dvM1dxK211M3VIYUQK";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
@@ -124,8 +124,8 @@ fn parse_release(body: &[u8]) -> Result<Release, String> {
     })
 }
 
-fn endpoint(platform: &str, channel: UpdateChannel, current: &Version) -> String {
-    let url = format!("{UPDATE_ENDPOINT}/{platform}/{current}");
+fn endpoint(base: &str, platform: &str, channel: UpdateChannel, current: &Version) -> String {
+    let url = format!("{base}/{platform}/{current}");
     match channel {
         UpdateChannel::Stable => url,
         UpdateChannel::Nightly => format!("{url}?channel=nightly"),
@@ -144,9 +144,12 @@ pub(crate) async fn fetch_release(
     channel: UpdateChannel,
     current: &Version,
 ) -> Result<Option<Release>, String> {
+    let Some(base) = UPDATE_ENDPOINT else {
+        return Ok(None);
+    };
     let platform = update_platform()?;
     let response = client()?
-        .get(endpoint(&platform, channel, current))
+        .get(endpoint(base, &platform, channel, current))
         .timeout(METADATA_TIMEOUT)
         .send()
         .await
@@ -676,7 +679,7 @@ mod tests {
     #[test]
     fn release_metadata_requires_https_and_a_signature() {
         let release = parse_release(
-            br#"{"version":"v0.7.0","notes":"","url":"https://cdn.crabnebula.app/asset/1","signature":"c2ln"}"#,
+            br#"{"version":"v0.7.0","notes":"","url":"https://updates.example.invalid/asset/1","signature":"c2ln"}"#,
         )
         .unwrap();
         assert_eq!(release.version, Version::new(0, 7, 0));
@@ -702,14 +705,28 @@ mod tests {
     #[test]
     fn endpoints_name_the_platform_version_and_channel() {
         let current = Version::parse("0.6.2-nightly.4").unwrap();
+        let base = "https://updates.example.invalid/app";
         assert_eq!(
-            endpoint("darwin-aarch64", UpdateChannel::Stable, &current),
-            "https://cdn.crabnebula.app/update/cap/cap/darwin-aarch64/0.6.2-nightly.4"
+            endpoint(base, "darwin-aarch64", UpdateChannel::Stable, &current),
+            "https://updates.example.invalid/app/darwin-aarch64/0.6.2-nightly.4"
         );
         assert_eq!(
-            endpoint("windows-x86_64", UpdateChannel::Nightly, &current),
-            "https://cdn.crabnebula.app/update/cap/cap/windows-x86_64/0.6.2-nightly.4?channel=nightly"
+            endpoint(base, "windows-x86_64", UpdateChannel::Nightly, &current),
+            "https://updates.example.invalid/app/windows-x86_64/0.6.2-nightly.4?channel=nightly"
         );
+    }
+
+    #[tokio::test]
+    async fn dt04_update_metadata_is_never_fetched() {
+        assert_eq!(UPDATE_ENDPOINT, None);
+        for channel in [UpdateChannel::Stable, UpdateChannel::Nightly] {
+            let fetched = tokio::time::timeout(
+                Duration::from_millis(200),
+                fetch_release(channel, &Version::new(0, 6, 3)),
+            )
+            .await;
+            assert!(matches!(fetched, Ok(Ok(None))), "{channel:?}");
+        }
     }
 
     #[test]

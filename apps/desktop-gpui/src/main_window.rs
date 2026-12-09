@@ -3936,9 +3936,7 @@ impl MainWindow {
                     .child(
                         icon_button("changelog", "icons/bell.svg", 16.).on_click(cx.listener(
                             |_, _, _window, cx| {
-                                cx.defer(|cx: &mut gpui::App| {
-                                    app_windows::open_settings(Page::Changelog, cx)
-                                });
+                                cx.open_url(crate::app_identity::RELEASES_URL);
                             },
                         )),
                     ),

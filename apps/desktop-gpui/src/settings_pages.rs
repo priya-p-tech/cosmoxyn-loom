@@ -3619,7 +3619,7 @@ impl SettingsWindow {
                 ui::ButtonSize::Md,
             )
             .label(tr::settings::feedback::join_discord())
-            .on_click(|_, _, cx| cx.open_url("https://cap.link/discord")),
+            .on_click(|_, _, cx| cx.open_url(&format!("{}/issues", crate::app_identity::REPO_URL))),
         );
 
         // `commands.uploadLogs()`. The gpui app writes a rolling log file of
@@ -4004,9 +4004,6 @@ fn markdown_paragraphs(content: &str) -> Vec<MarkdownParagraph> {
 // License (license.tsx)
 // ---------------------------------------------------------------------------
 
-/// `licenseApiClient`'s fixed base (`utils/web-api.ts:54-57`).
-const LICENSE_API_BASE: &str = "https://l.cap.so/api";
-
 impl SettingsWindow {
     /// `activateCommercialLicense`: key and instance id go as headers, and a
     /// 200 writes `general_settings.commercialLicense` in the exact shape
@@ -4025,7 +4022,10 @@ impl SettingsWindow {
         self.pages.license_error = None;
         cx.notify();
 
-        let url = format!("{LICENSE_API_BASE}/commercial/activate");
+        let url = format!(
+            "{}/api/license/commercial/activate",
+            crate::auth::server_url()
+        );
         let header_key = key.clone();
         self.spawn_tokio(
             window,
@@ -5242,7 +5242,7 @@ impl SettingsWindow {
                             .underline()
                             .cursor_pointer()
                             .child(tr::settings::integrations::s3::guide())
-                            .on_click(|_, _, cx| cx.open_url("https://cap.so/docs/s3-config")),
+                            .on_click(|_, _, cx| cx.open_url(crate::app_identity::REPO_URL)),
                     )
                     .child(after_guide.to_string()),
             );
@@ -8779,8 +8779,8 @@ mod tests {
     #[test]
     fn markdown_reduces_to_clean_paragraphs() {
         let paragraphs = markdown_paragraphs(
-            "## What's new\n\nWe **shipped** a thing, see [the docs](https://cap.so/docs).\n\n\
-             ![screenshot](https://cap.so/img.png)\n\nAnd `another` line.",
+            "## What's new\n\nWe **shipped** a thing, see [the docs](https://example.com/docs).\n\n\
+             ![screenshot](https://example.com/img.png)\n\nAnd `another` line.",
         );
         assert_eq!(paragraphs.len(), 3);
         assert!(paragraphs[0].heading);

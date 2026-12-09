@@ -240,6 +240,11 @@ fn set_status(status: UpdateStatus, cx: &mut App) {
 }
 
 pub(crate) fn check_manually(cx: &mut App) {
+    if !crate::app_identity::AUTO_UPDATE_ENABLED {
+        cx.open_url(crate::app_identity::RELEASES_URL);
+        return;
+    }
+
     if !cx.has_global::<UpdateScheduler>() {
         return;
     }
@@ -430,6 +435,10 @@ pub(crate) fn schedule_startup_check(cx: &mut App) {
         download_epoch: 0,
         restart_prompt: RestartPromptState::default(),
     });
+
+    if !crate::app_identity::AUTO_UPDATE_ENABLED {
+        return;
+    }
 
     #[cfg(debug_assertions)]
     if let Some(version) = harness_update_version() {
@@ -971,7 +980,7 @@ mod tests {
     fn release(value: &str) -> Release {
         Release {
             version: version(value),
-            url: format!("https://cdn.crabnebula.app/asset/{value}"),
+            url: format!("https://updates.example.invalid/asset/{value}"),
             signature: "c2ln".to_string(),
             notes: None,
         }
@@ -1202,5 +1211,21 @@ mod tests {
             without_deleted_suffix(std::path::Path::new("/usr/bin/Cap")),
             PathBuf::from("/usr/bin/Cap")
         );
+    }
+
+    #[gpui::test]
+    fn dt04_check_for_updates_opens_the_releases_page(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        crate::store::set_test_tauri_store_path(Some(directory.path().join("store.json")));
+        cx.update(schedule_startup_check);
+        cx.update(check_manually);
+        let opened = cx.opened_url();
+        let status_after_check = cx.update(|cx| status(cx));
+        cx.run_until_parked();
+        let status_after_parking = cx.update(|cx| status(cx));
+        crate::store::set_test_tauri_store_path(None);
+        assert_eq!(opened.as_deref(), Some(crate::app_identity::RELEASES_URL));
+        assert_eq!(status_after_check, UpdateStatus::Idle);
+        assert_eq!(status_after_parking, UpdateStatus::Idle);
     }
 }

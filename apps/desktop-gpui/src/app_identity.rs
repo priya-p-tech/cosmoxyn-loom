@@ -13,6 +13,13 @@ pub const REPO_URL: &str = match option_env!("LOOM_REPO_URL") {
     None => "https://github.com/priya-p-tech/cosmoxyn-loom",
 };
 
+pub const RELEASES_URL: &str = match option_env!("LOOM_RELEASES_URL") {
+    Some(url) => url,
+    None => "https://github.com/priya-p-tech/cosmoxyn-loom/releases/latest",
+};
+
+pub const AUTO_UPDATE_ENABLED: bool = false;
+
 pub fn is_app_link(raw: &str) -> bool {
     reqwest::Url::parse(raw).is_ok_and(|url| url.scheme() == LINK_SCHEME)
 }
@@ -20,7 +27,8 @@ pub fn is_app_link(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_NAME, DEFAULT_SERVER_URL, LINK_SCHEME, MAIN_BINARY_NAME, REPO_URL, is_app_link,
+        APP_ID, APP_NAME, DEFAULT_SERVER_URL, LINK_SCHEME, MAIN_BINARY_NAME, RELEASES_URL,
+        REPO_URL, is_app_link,
     };
     use std::path::{Path, PathBuf};
 
@@ -41,24 +49,75 @@ mod tests {
         std::env::var(name).map_or(true, |value| value.trim().is_empty())
     }
 
-    #[test]
-    fn dt01_no_cap_identifier_in_sources() {
-        let cap_identifier = concat!("so.cap", ".desktop");
+    fn sources_containing(sources: &[PathBuf], needles: &[&str]) -> Vec<String> {
+        sources
+            .iter()
+            .flat_map(|path| {
+                let text = std::fs::read_to_string(path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                needles
+                    .iter()
+                    .filter(|needle| text.contains(*needle))
+                    .map(|needle| format!("{}: {needle}", path.display()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn app_sources() -> Vec<PathBuf> {
         let mut sources = Vec::new();
         rust_sources(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
             &mut sources,
         );
         assert!(!sources.is_empty());
-        let offenders: Vec<_> = sources
-            .iter()
+        sources
+    }
+
+    #[test]
+    fn dt01_no_cap_identifier_in_sources() {
+        let offenders = sources_containing(&app_sources(), &[concat!("so.cap", ".desktop")]);
+        assert!(offenders.is_empty(), "{offenders:?}");
+    }
+
+    #[test]
+    fn dt04_no_update_host_in_sources() {
+        let mut sources = app_sources();
+        sources.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"));
+        let offenders = sources_containing(&sources, &[concat!("crab", "nebula")]);
+        assert!(offenders.is_empty(), "{offenders:?}");
+    }
+
+    #[test]
+    fn dt04_releases_url_comes_from_the_build_env() {
+        assert_eq!(
+            RELEASES_URL,
+            option_env!("LOOM_RELEASES_URL")
+                .unwrap_or("https://github.com/priya-p-tech/cosmoxyn-loom/releases/latest")
+        );
+        assert!(RELEASES_URL.starts_with("https://"));
+    }
+
+    #[test]
+    fn b3_no_cap_service_address_outside_test_files() {
+        let sources: Vec<_> = app_sources()
+            .into_iter()
             .filter(|path| {
-                std::fs::read_to_string(path)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
-                    .contains(cap_identifier)
+                !path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with("_tests.rs") || name == "tests.rs")
             })
             .collect();
-        assert!(offenders.is_empty(), "{offenders:?}");
+        let offenders = sources_containing(
+            &sources,
+            &[
+                concat!("cap", ".so"),
+                concat!("cap", ".link"),
+                concat!("open", "status"),
+            ],
+        );
+        assert!(offenders.is_empty(), "{offenders:#?}");
     }
 
     #[test]
