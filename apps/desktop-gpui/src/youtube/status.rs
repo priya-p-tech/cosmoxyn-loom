@@ -14,7 +14,7 @@ use super::{
     keychain::OsKeychain,
     state::{self, Phase},
 };
-use crate::store;
+use crate::{i18n::tr, store};
 
 pub(crate) struct StoreConnections;
 
@@ -96,7 +96,7 @@ pub(crate) enum ShareStatus {
     WaitingForNetwork { percent: u8 },
     Paused { percent: u8 },
     Failed { code: String, message: String },
-    SavingLink,
+    SavingLink { pending: Option<String> },
     Shared { watch_url: String },
 }
 
@@ -134,7 +134,9 @@ impl ShareStatus {
                     code: error.code,
                 }
             }
-            Phase::SavingLink => Self::SavingLink,
+            Phase::SavingLink => Self::SavingLink {
+                pending: upload.last_error.as_ref().map(|error| error.code.clone()),
+            },
             Phase::Shared => match upload
                 .server
                 .watch_url
@@ -142,9 +144,69 @@ impl ShareStatus {
                 .or_else(|| meta_sharing.map(str::to_string))
             {
                 Some(watch_url) => Self::Shared { watch_url },
-                None => Self::SavingLink,
+                None => Self::SavingLink { pending: None },
             },
         }
+    }
+
+    pub(crate) fn with_live(&self, live: Option<&Progress>) -> Self {
+        let Some(live) = live else {
+            return self.clone();
+        };
+        match (self, live.phase) {
+            (Self::Rendering { .. }, Phase::Rendering) => Self::Rendering {
+                fraction: (live.total > 0)
+                    .then(|| (live.bytes as f32 / live.total as f32).clamp(0.0, 1.0)),
+            },
+            (
+                Self::Queued | Self::Uploading { .. } | Self::WaitingForNetwork { .. },
+                Phase::Uploading,
+            ) => Self::Uploading {
+                percent: live.percent(),
+            },
+            (
+                Self::Queued | Self::Uploading { .. } | Self::WaitingForNetwork { .. },
+                Phase::WaitingForNetwork,
+            ) => Self::WaitingForNetwork {
+                percent: live.percent(),
+            },
+            _ => self.clone(),
+        }
+    }
+
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::NotShared => tr::loom::recordings::status::not_shared().to_string(),
+            Self::Rendering { .. } => tr::loom::recordings::status::rendering().to_string(),
+            Self::Queued => tr::loom::recordings::status::queued().to_string(),
+            Self::Uploading { percent } => tr::loom::recordings::status::uploading(percent),
+            Self::WaitingForNetwork { .. } => {
+                tr::loom::recordings::status::waiting_for_network().to_string()
+            }
+            Self::Paused { .. } => tr::loom::recordings::status::paused().to_string(),
+            Self::Failed { .. } => tr::loom::recordings::status::failed().to_string(),
+            Self::SavingLink { .. } => tr::loom::recordings::status::saving_link().to_string(),
+            Self::Shared { .. } => tr::loom::recordings::status::shared().to_string(),
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Option<String> {
+        match self {
+            Self::Failed { message, .. } => Some(message.clone()),
+            Self::SavingLink {
+                pending: Some(code),
+            } => Some(super::messages::failure_message(&state::StoredError::new(
+                code, "",
+            ))),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Uploading { .. } | Self::WaitingForNetwork { .. }
+        )
     }
 
     pub(crate) fn can_retry(&self) -> bool {
@@ -326,6 +388,207 @@ mod tests {
                 vec!["refresh-saved".to_string()]
             );
         });
+    }
+
+    fn upload_in(phase: Phase) -> state::LoomUpload {
+        let mut upload = state::LoomUpload::rendering(
+            state::Origin::Library,
+            "Demo",
+            "UC1",
+            "Channel",
+            "https://loom.example",
+            "user-1",
+        );
+        upload.phase = phase;
+        upload.file = Some(state::FileIdentity {
+            relative_path: "output/result.mp4".into(),
+            size: 1_000,
+            modified_ms: 1,
+        });
+        upload.youtube.bytes_confirmed = 420;
+        upload
+    }
+
+    fn progress(phase: Phase, bytes: u64, total: u64) -> Progress {
+        Progress {
+            phase,
+            bytes,
+            total,
+        }
+    }
+
+    #[test]
+    fn every_saved_phase_maps_to_a_scope_status() {
+        let cases = [
+            (Phase::Rendering, ShareStatus::Rendering { fraction: None }),
+            (Phase::Queued, ShareStatus::Queued),
+            (Phase::Uploading, ShareStatus::Uploading { percent: 42 }),
+            (
+                Phase::WaitingForNetwork,
+                ShareStatus::WaitingForNetwork { percent: 42 },
+            ),
+            (Phase::Paused, ShareStatus::Paused { percent: 42 }),
+            (Phase::SavingLink, ShareStatus::SavingLink { pending: None }),
+            (Phase::Shared, ShareStatus::SavingLink { pending: None }),
+        ];
+        for (phase, expected) in cases {
+            assert_eq!(
+                ShareStatus::from_state(&upload_in(phase), None, None),
+                expected,
+                "{phase:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_uses_the_saved_watch_link_before_the_meta_link() {
+        let mut upload = upload_in(Phase::Shared);
+        assert_eq!(
+            ShareStatus::from_state(&upload, None, Some("https://loom.example/v/meta")),
+            ShareStatus::Shared {
+                watch_url: "https://loom.example/v/meta".into()
+            }
+        );
+        upload.server.watch_url = Some("https://loom.example/v/w1".into());
+        let status = ShareStatus::from_state(&upload, None, Some("https://loom.example/v/meta"));
+        assert_eq!(status.link(), Some("https://loom.example/v/w1"));
+        assert_eq!(status.label(), "Shared");
+    }
+
+    #[test]
+    fn failed_keeps_the_code_and_a_localized_reason() {
+        let mut upload = upload_in(Phase::Failed);
+        upload.last_error = Some(state::StoredError::new("quota_exceeded", "raw"));
+        let status = ShareStatus::from_state(&upload, None, None);
+        assert_eq!(status.label(), "Upload failed");
+        assert_eq!(
+            status.reason().as_deref(),
+            Some(crate::i18n::tr::loom::youtube::error::quota())
+        );
+        assert!(status.can_retry());
+        assert!(!status.can_share());
+        upload.last_error = None;
+        assert!(matches!(
+            ShareStatus::from_state(&upload, None, None),
+            ShareStatus::Failed { code, .. } if code == "unknown"
+        ));
+    }
+
+    #[test]
+    fn saving_link_keeps_the_pending_server_reason() {
+        let mut upload = upload_in(Phase::SavingLink);
+        upload.last_error = Some(state::StoredError::new("signed_out", ""));
+        let status = ShareStatus::from_state(&upload, None, None);
+        assert_eq!(
+            status,
+            ShareStatus::SavingLink {
+                pending: Some("signed_out".into())
+            }
+        );
+        assert_eq!(status.label(), "Saving link");
+        assert_eq!(
+            status.reason().as_deref(),
+            Some(crate::i18n::tr::editor::export::sign_in_required())
+        );
+        upload.last_error = Some(state::StoredError::new("server", ""));
+        assert_eq!(
+            ShareStatus::from_state(&upload, None, None)
+                .reason()
+                .as_deref(),
+            Some(crate::i18n::tr::loom::share::error::server_unavailable())
+        );
+        assert_eq!(ShareStatus::SavingLink { pending: None }.reason(), None);
+    }
+
+    #[test]
+    fn labels_name_every_scope_status() {
+        let labels = [
+            (ShareStatus::NotShared, "Not shared"),
+            (
+                ShareStatus::Rendering {
+                    fraction: Some(0.5),
+                },
+                "Rendering",
+            ),
+            (ShareStatus::Queued, "Waiting to upload"),
+            (ShareStatus::Uploading { percent: 7 }, "Uploading 7%"),
+            (
+                ShareStatus::WaitingForNetwork { percent: 7 },
+                "Waiting for network",
+            ),
+            (ShareStatus::Paused { percent: 7 }, "Paused"),
+            (
+                ShareStatus::Failed {
+                    code: "network".into(),
+                    message: "m".into(),
+                },
+                "Upload failed",
+            ),
+            (ShareStatus::SavingLink { pending: None }, "Saving link"),
+            (
+                ShareStatus::Shared {
+                    watch_url: "https://loom.example/v/a".into(),
+                },
+                "Shared",
+            ),
+        ];
+        for (status, label) in labels {
+            assert_eq!(status.label(), label);
+        }
+    }
+
+    #[test]
+    fn live_progress_moves_the_percent_and_the_phase() {
+        let saved = ShareStatus::from_state(&upload_in(Phase::Uploading), None, None);
+        assert_eq!(
+            saved.with_live(Some(&progress(Phase::Uploading, 870, 1_000))),
+            ShareStatus::Uploading { percent: 87 }
+        );
+        assert_eq!(
+            ShareStatus::Queued.with_live(Some(&progress(Phase::Uploading, 10, 1_000))),
+            ShareStatus::Uploading { percent: 1 }
+        );
+        assert_eq!(
+            saved.with_live(Some(&progress(Phase::WaitingForNetwork, 500, 1_000))),
+            ShareStatus::WaitingForNetwork { percent: 50 }
+        );
+        assert_eq!(
+            ShareStatus::Rendering { fraction: None }.with_live(Some(&progress(
+                Phase::Rendering,
+                30,
+                120
+            ))),
+            ShareStatus::Rendering {
+                fraction: Some(0.25)
+            }
+        );
+        assert_eq!(saved.with_live(None), saved);
+        let shared = ShareStatus::Shared {
+            watch_url: "https://loom.example/v/a".into(),
+        };
+        assert_eq!(
+            shared.with_live(Some(&progress(Phase::Uploading, 1, 2))),
+            shared
+        );
+        assert_eq!(
+            ShareStatus::Paused { percent: 3 }.with_live(Some(&progress(
+                Phase::Uploading,
+                900,
+                1_000
+            ))),
+            ShareStatus::Paused { percent: 3 }
+        );
+    }
+
+    #[test]
+    fn only_moving_uploads_need_live_ticks() {
+        assert!(ShareStatus::Queued.is_live());
+        assert!(ShareStatus::Uploading { percent: 1 }.is_live());
+        assert!(ShareStatus::WaitingForNetwork { percent: 1 }.is_live());
+        assert!(!ShareStatus::NotShared.is_live());
+        assert!(!ShareStatus::Rendering { fraction: None }.is_live());
+        assert!(!ShareStatus::Paused { percent: 1 }.is_live());
+        assert!(!ShareStatus::SavingLink { pending: None }.is_live());
     }
 
     fn query_state(url: &str) -> String {

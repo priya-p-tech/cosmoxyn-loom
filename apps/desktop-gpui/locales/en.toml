@@ -3345,4 +3345,25 @@ server_unavailable = "Can't reach the server. The link is saved when it's back."
 server_refused = { text = "The server refused the video: {message}", context = "The message is the server's own reason, in English." }
 
 # --- W11b: [loom.recordings.status] [loom.recordings.action] ---
+[loom.recordings.status]
+not_shared = "Not shared"
+rendering = "Rendering"
+queued = "Waiting to upload"
+uploading = { text = "Uploading {percent}%", context = "The percent is a whole number from 0 to 99." }
+waiting_for_network = "Waiting for network"
+paused = "Paused"
+failed = "Upload failed"
+saving_link = "Saving link"
+shared = "Shared"
+
+[loom.recordings.action]
+share = "Share"
+copy_link = "Copy link"
+copied = "Link copied"
+open = "Open"
+retry = "Retry"
+cancel = "Cancel upload"
+connect_youtube = "Connect YouTube"
+sign_in = "Sign in to finish sharing"
+
 # --- W14: [loom.team_videos] [loom.team_api.error] ---

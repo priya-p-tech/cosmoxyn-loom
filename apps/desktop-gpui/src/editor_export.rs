@@ -489,7 +489,7 @@ impl ExportUi {
                 self.upload_progress = f32::from(*percent) / 100.0;
                 None
             }
-            ShareStatus::SavingLink => {
+            ShareStatus::SavingLink { .. } => {
                 self.upload_phase = Some(SharePhase::SavingLink);
                 self.upload_progress = 0.99;
                 None
@@ -1370,7 +1370,7 @@ impl EditorWindow {
             ShareStatus::Queued
             | ShareStatus::Uploading { .. }
             | ShareStatus::WaitingForNetwork { .. }
-            | ShareStatus::SavingLink => true,
+            | ShareStatus::SavingLink { .. } => true,
             ShareStatus::Rendering { .. } => crate::youtube::upload::is_active(&project_path),
             ShareStatus::Paused { .. } | ShareStatus::Failed { .. } => matches!(
                 crate::youtube::upload::retry(&project_path),
@@ -3954,7 +3954,10 @@ mod tests {
             None
         );
         assert_eq!(ui.upload_phase, Some(SharePhase::WaitingForNetwork));
-        assert_eq!(ui.apply_share_status(&ShareStatus::SavingLink), None);
+        assert_eq!(
+            ui.apply_share_status(&ShareStatus::SavingLink { pending: None }),
+            None
+        );
         assert_eq!(ui.upload_phase, Some(SharePhase::SavingLink));
         assert!(ui.phase.is_busy());
 

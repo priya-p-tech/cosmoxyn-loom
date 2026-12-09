@@ -121,6 +121,11 @@ impl Manager {
         self.wake.notify_one();
     }
 
+    pub(crate) fn retry_links_now(&self) {
+        lock(&self.server_tries).clear();
+        self.wake();
+    }
+
     pub(crate) fn reconcile_in(self: &Arc<Self>, dirs: &[PathBuf]) {
         let mut uploads = Vec::new();
         for project in projects_in(dirs) {
@@ -604,6 +609,10 @@ pub(crate) fn cancel(project: &Path) -> Result<(), String> {
     manager().cancel(project)
 }
 
+pub(crate) fn retry_links_now() {
+    manager().retry_links_now();
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LibraryShareRoute {
     Background,
@@ -875,6 +884,33 @@ mod tests {
             drain(&relaunched, &dirs(&rig)).await;
             assert_eq!(read(&project).phase, Phase::Shared);
             assert_eq!(rig.google.requests().len(), google_requests);
+            assert_eq!(fake::lock(&rig.server_state).posts.len(), 1);
+        });
+    }
+
+    #[test]
+    fn retry_links_now_skips_the_server_retry_interval() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            fake::lock(&rig.server_state).fail_with = Some(503);
+            let project = rig.project("signin", "Sign in", 1_000);
+            let google = rig.google.url.clone();
+            let server = rig.server.url.clone();
+            let manager = Manager::new(
+                Arc::new(move |_| Ok(Arc::new(deps_at(&google, &server)))),
+                Arc::new(Vec::new),
+                Duration::from_secs(3600),
+            );
+            manager.reconcile_in(&dirs(&rig));
+            settle(&manager).await;
+            assert_eq!(read(&project).phase, Phase::SavingLink);
+            fake::lock(&rig.server_state).fail_with = None;
+            manager.reconcile_in(&dirs(&rig));
+            assert!(!manager.is_running(&project));
+
+            manager.retry_links_now();
+            drain(&manager, &dirs(&rig)).await;
+            assert_eq!(read(&project).phase, Phase::Shared);
             assert_eq!(fake::lock(&rig.server_state).posts.len(), 1);
         });
     }

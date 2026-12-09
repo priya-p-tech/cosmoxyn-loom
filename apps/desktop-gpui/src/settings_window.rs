@@ -43,7 +43,16 @@ use crate::{
     },
     theme::Theme,
     ui,
+    youtube::status::ShareStatus,
 };
+
+mod recording_share;
+
+use recording_share::{ShareAction, StatusTone};
+
+const INSTANT_TAB_VISIBLE: bool = false;
+const RECORDINGS_LIVE_TICK: Duration = Duration::from_millis(500);
+const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// `.inner_size(782.0, 775.0)` / `.min_inner_size(780.0, 560.0)` on the
 /// `ShowCapWindow::Settings` builder in `windows.rs`.
@@ -359,7 +368,11 @@ enum RecordingsTab {
 }
 
 impl RecordingsTab {
-    const ALL: &'static [RecordingsTab] = &[Self::All, Self::Instant, Self::Studio];
+    const ALL: &'static [RecordingsTab] = if INSTANT_TAB_VISIBLE {
+        &[Self::All, Self::Instant, Self::Studio]
+    } else {
+        &[Self::All, Self::Studio]
+    };
 
     /// The tab's `id`, which for the two mode tabs is the mode's own
     /// serialized name -- `emptyMessage()` interpolates it directly.
@@ -402,6 +415,19 @@ struct RecordingRow {
     item: RecordingItem,
     thumbnail: Option<Arc<RenderImage>>,
     thumbnail_stale: bool,
+    share: ShareStatus,
+    length_secs: Option<f64>,
+}
+
+impl RecordingRow {
+    fn live_share(&self) -> ShareStatus {
+        if self.share.is_live() {
+            self.share
+                .with_live(crate::youtube::upload::snapshot(&self.item.path).as_ref())
+        } else {
+            self.share.clone()
+        }
+    }
 }
 
 impl RecordingRow {
@@ -436,6 +462,9 @@ struct Recordings {
     /// The 2s poll, armed only while something in the list is still being
     /// written (`refetchInterval`).
     tick: Option<gpui::Task<()>>,
+    live: Option<gpui::Task<()>>,
+    copied: Option<PathBuf>,
+    copied_reset: Option<gpui::Task<()>>,
 }
 
 impl Recordings {
@@ -449,6 +478,9 @@ impl Recordings {
             scan: None,
             decode: None,
             tick: None,
+            live: None,
+            copied: None,
+            copied_reset: None,
         }
     }
 
@@ -890,7 +922,10 @@ impl SettingsWindow {
                 SignInEvent::Finished {
                     outcome: SignInOutcome::SignedIn,
                     ..
-                } => this.refresh_user_profile(window, cx),
+                } => {
+                    crate::youtube::upload::retry_links_now();
+                    this.refresh_user_profile(window, cx);
+                }
                 SignInEvent::AccountRefreshed => {
                     this.has_cap_pro = store::auth_snapshot().is_upgraded();
                     cx.notify();
@@ -1045,12 +1080,14 @@ impl SettingsWindow {
             self.recordings.scan = None;
             self.recordings.decode = None;
             self.recordings.tick = None;
+            self.recordings.live = None;
             self.refresh_screenshots(window, cx);
             return;
         }
         self.recordings.scan = None;
         self.recordings.decode = None;
         self.recordings.tick = None;
+        self.recordings.live = None;
         self.screenshots.scan = None;
         self.screenshots.decode = None;
     }
@@ -1073,7 +1110,19 @@ impl SettingsWindow {
         self.recordings.scan = Some(cx.spawn_in(window, async move |this, cx| {
             let items = cx
                 .background_executor()
-                .spawn(async { library::list_recordings() })
+                .spawn(async {
+                    library::list_recordings()
+                        .into_iter()
+                        .map(|item| {
+                            let share = crate::youtube::status::share_status(
+                                &item.path,
+                                item.sharing.as_deref(),
+                            );
+                            let length = crate::youtube::status::recording_length_secs(&item.path);
+                            (item, share, length)
+                        })
+                        .collect::<Vec<_>>()
+                })
                 .await;
             tracing::info!(count = items.len(), "scanned the recordings library");
 
@@ -1162,7 +1211,7 @@ impl SettingsWindow {
     ///
     fn set_recordings(
         &mut self,
-        items: Vec<RecordingItem>,
+        items: Vec<(RecordingItem, ShareStatus, Option<f64>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1177,7 +1226,7 @@ impl SettingsWindow {
 
         let rows: Vec<RecordingRow> = items
             .into_iter()
-            .map(|item| {
+            .map(|(item, share, length_secs)| {
                 let previous = cached.remove(&item.path);
                 let changed = previous.as_ref().is_none_or(|row| {
                     row.item.thumbnail != item.thumbnail
@@ -1190,6 +1239,8 @@ impl SettingsWindow {
                     item,
                     thumbnail,
                     thumbnail_stale: changed,
+                    share,
+                    length_secs,
                 }
             })
             .collect();
@@ -1212,6 +1263,7 @@ impl SettingsWindow {
     /// at the end of a scan, so a recording that finishes stops the poll and a
     /// recording that starts restarts it.
     fn arm_recordings_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.arm_recordings_live(window, cx);
         let active = self
             .recordings
             .items
@@ -1227,6 +1279,169 @@ impl SettingsWindow {
             this.update_in(cx, |this, window, cx| this.refresh_recordings(window, cx))
                 .ok();
         }));
+    }
+
+    fn arm_recordings_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live = self.page == Page::Recordings
+            && self
+                .recordings
+                .items
+                .iter()
+                .flatten()
+                .any(|row| row.share.is_live());
+        if !live {
+            self.recordings.live = None;
+            return;
+        }
+        self.recordings.live = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(RECORDINGS_LIVE_TICK).await;
+                let still_live = this
+                    .update_in(cx, |this, window, cx| {
+                        let live = this.page == Page::Recordings
+                            && this
+                                .recordings
+                                .items
+                                .iter()
+                                .flatten()
+                                .any(|row| row.share.is_live());
+                        if live {
+                            cx.notify();
+                            window.refresh();
+                        }
+                        live
+                    })
+                    .unwrap_or(false);
+                if !still_live {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn share_recording(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::youtube::core_types::ClientConfig::from_build().is_none()
+            || !crate::youtube::status::connected()
+        {
+            cx.defer(|cx| crate::app_windows::open_settings(Page::YouTube, cx));
+            return;
+        }
+        cx.spawn_in(window, async move |_, cx| {
+            let route_path = path.clone();
+            let route = cx
+                .background_executor()
+                .spawn(async move {
+                    let has_transcript = crate::youtube::upload::has_transcript(&route_path);
+                    crate::transcription::refresh_downloaded_models();
+                    let has_model = !crate::transcription::ui_snapshot(&route_path)
+                        .downloaded
+                        .is_empty();
+                    crate::youtube::upload::library_share_route(has_transcript, has_model)
+                })
+                .await;
+            cx.update(|_, cx| match route {
+                crate::youtube::upload::LibraryShareRoute::Editor => {
+                    crate::youtube::upload::request_editor_share(&path);
+                    cx.defer(move |cx| {
+                        crate::app_windows::open_editor(path, cx);
+                        let editors: Vec<_> = cx
+                            .global::<crate::app_windows::AppWindows>()
+                            .editors
+                            .iter()
+                            .map(|(_, handle)| *handle)
+                            .collect();
+                        for editor in editors {
+                            editor
+                                .update(cx, |editor, window, cx| {
+                                    editor.start_requested_share(window, cx)
+                                })
+                                .ok();
+                        }
+                    });
+                }
+                crate::youtube::upload::LibraryShareRoute::Background => {
+                    gpui_tokio::Tokio::spawn(cx, async move {
+                        if let Err(error) = crate::youtube::upload::share_from_library(path).await {
+                            tracing::warn!(%error, "library share stopped");
+                        }
+                    })
+                    .detach();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn retry_share(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let retry_path = path.clone();
+            let Ok(task) = cx.update(|_, cx| {
+                gpui_tokio::Tokio::spawn(
+                    cx,
+                    async move { crate::youtube::upload::retry(&retry_path) },
+                )
+            }) else {
+                return;
+            };
+            match task.await.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(crate::youtube::upload::RetryRoute::Render) => {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.share_recording(path, window, cx)
+                    });
+                }
+                Ok(crate::youtube::upload::RetryRoute::Queued) => {
+                    let _ =
+                        this.update_in(cx, |this, window, cx| this.refresh_recordings(window, cx));
+                }
+                Err(error) => tracing::warn!(%error, "share retry failed"),
+            }
+        })
+        .detach();
+    }
+
+    fn cancel_share(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(task) = cx.update(|_, cx| {
+                gpui_tokio::Tokio::spawn(cx, async move { crate::youtube::upload::cancel(&path) })
+            }) else {
+                return;
+            };
+            if let Err(error) = task.await.unwrap_or_else(|error| Err(error.to_string())) {
+                tracing::warn!(%error, "share cancel failed");
+            }
+            let _ = this.update_in(cx, |this, window, cx| this.refresh_recordings(window, cx));
+        })
+        .detach();
+    }
+
+    fn copy_share_link(
+        &mut self,
+        path: PathBuf,
+        link: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.to_string()));
+        self.recordings.copied = Some(path);
+        self.recordings.copied_reset = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            this.update(cx, |this, cx| {
+                this.recordings.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn sign_in_to_finish_sharing(&mut self, cx: &mut Context<Self>) {
+        let sign_in = SignIn::global(cx);
+        if sign_in.read(cx).is_pending() || store::auth_snapshot().signed_in() {
+            crate::youtube::upload::retry_links_now();
+            return;
+        }
+        sign_in.update(cx, |sign_in, cx| sign_in.start(SignInOrigin::Settings, cx));
     }
 
     /// The row's own delete: `ask(..)`, then the guarded recursive delete, then
@@ -2959,6 +3174,12 @@ impl SettingsWindow {
         let active = crate::session::RecordingSession::active_project_dir_in(cx);
         let opens_editor = item.opens_editor(active.as_deref());
         let path = item.path.clone();
+        let share = (item.mode == RecordingMode::Studio).then(|| row.live_share());
+        let subtitle = recording_share::recording_subtitle(
+            item.sort_time_millis,
+            row.length_secs,
+            &chrono::Local,
+        );
 
         let thumbnail = match row.thumbnail.clone() {
             // `object-cover rounded-sm size-12`
@@ -3005,7 +3226,7 @@ impl SettingsWindow {
                             .text_size(px(14.))
                             .child(item.pretty_name.clone()),
                     )
-                    .child(self.render_recording_badges(item)),
+                    .child(self.render_recording_badges(item, share.as_ref(), subtitle)),
             );
 
         div()
@@ -3028,7 +3249,7 @@ impl SettingsWindow {
                 }
             })
             .child(left)
-            .child(self.render_recording_actions(item, cx))
+            .child(self.render_recording_actions(item, share.as_ref(), cx))
             .when(opens_editor, |this| {
                 this.on_click(cx.listener(move |_this, _, _window, cx| {
                     let path = path.clone();
@@ -3043,7 +3264,12 @@ impl SettingsWindow {
 
     /// The badge row: `flex space-x-1`, each pill `px-2 py-0.5 gap-1.5
     /// font-medium text-[11px] text-gray-12 rounded-full w-fit`.
-    fn render_recording_badges(&self, item: &RecordingItem) -> impl IntoElement {
+    fn render_recording_badges(
+        &self,
+        item: &RecordingItem,
+        share: Option<&ShareStatus>,
+        subtitle: Option<String>,
+    ) -> impl IntoElement {
         let theme = self.theme;
 
         let pill = |bg: Hsla| {
@@ -3075,6 +3301,16 @@ impl SettingsWindow {
             .flex_row()
             .items_center()
             .gap(px(4.))
+            .when_some(subtitle, |this, subtitle| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .mr(px(4.))
+                        .text_size(px(11.))
+                        .text_color(theme.settings_muted())
+                        .child(subtitle),
+                )
+            })
             .child(
                 // `bg-blue-100` for instant, `bg-gray-4` for studio.
                 pill(match item.mode {
@@ -3084,6 +3320,30 @@ impl SettingsWindow {
                 .child(glyph(item.mode.icon()))
                 .child(item.mode.label()),
             )
+            .when_some(share.cloned(), |this, share| {
+                let (bg, icon) = match recording_share::status_tone(&share) {
+                    StatusTone::Neutral => (theme.settings_fill(), None),
+                    StatusTone::Working => (Hsla::from(theme.blue_100), None),
+                    StatusTone::Problem => {
+                        (Hsla::from(theme.red_9), Some("icons/warning-bold.svg"))
+                    }
+                    StatusTone::Done => (theme.settings_fill(), Some("icons/circle-check.svg")),
+                };
+                let reason = share.reason();
+                this.child(
+                    pill(bg)
+                        .id("recording-share-status")
+                        .children(icon.map(glyph))
+                        .child(share.label())
+                        .when_some(reason, |this, reason| {
+                            this.tooltip(move |_, cx| {
+                                ui::Tooltip::new(&theme, reason.clone())
+                                    .style(ui::TooltipStyle::Light)
+                                    .view(cx)
+                            })
+                        }),
+                )
+            })
             .when_some(item.upload.clone(), |this, upload| {
                 let label = upload.label();
                 let message = upload
@@ -3138,6 +3398,7 @@ impl SettingsWindow {
     fn render_recording_actions(
         &self,
         item: &RecordingItem,
+        share: Option<&ShareStatus>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mode = item.mode;
@@ -3149,17 +3410,15 @@ impl SettingsWindow {
 
         let mut actions = div().flex().flex_row().items_center().gap(px(8.));
 
-        if mode == RecordingMode::Studio {
-            if let Some(link) = sharing.clone() {
-                actions = actions.child(self.row_button(
-                    "recording-link",
-                    "icons/link.svg",
-                    tr::settings::recordings::open_link(),
-                    false,
-                    cx,
-                    move |_this, _window, cx| cx.open_url(&link),
-                ));
+        if let Some(share) = share {
+            let youtube_connected = crate::youtube::status::connected();
+            let signed_in = store::auth_snapshot().signed_in();
+            for action in recording_share::share_actions(share, youtube_connected, signed_in) {
+                actions = actions.child(self.render_share_action(action, &path, in_progress, cx));
             }
+        }
+
+        if mode == RecordingMode::Studio {
             let editor_path = path.clone();
             actions = actions.child(self.row_button(
                 "recording-edit",
@@ -3237,6 +3496,100 @@ impl SettingsWindow {
             cx,
             move |this, window, cx| this.delete_recording(path.clone(), window, cx),
         ))
+    }
+
+    fn render_share_action(
+        &self,
+        action: ShareAction,
+        path: &Path,
+        in_progress: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let path = path.to_path_buf();
+        match action {
+            ShareAction::Share => self
+                .row_button(
+                    "recording-share",
+                    "icons/cloud-upload.svg",
+                    tr::loom::recordings::action::share(),
+                    in_progress,
+                    cx,
+                    move |this, window, cx| this.share_recording(path.clone(), window, cx),
+                )
+                .into_any_element(),
+            ShareAction::CopyLink(link) => {
+                let copied = self.recordings.copied.as_deref() == Some(path.as_path());
+                self.row_button(
+                    "recording-copy-link",
+                    if copied {
+                        "icons/check.svg"
+                    } else {
+                        "icons/copy.svg"
+                    },
+                    if copied {
+                        tr::loom::recordings::action::copied()
+                    } else {
+                        tr::loom::recordings::action::copy_link()
+                    },
+                    false,
+                    cx,
+                    move |this, window, cx| this.copy_share_link(path.clone(), &link, window, cx),
+                )
+                .into_any_element()
+            }
+            ShareAction::OpenLink(link) => self
+                .row_button(
+                    "recording-link",
+                    "icons/link.svg",
+                    tr::loom::recordings::action::open(),
+                    false,
+                    cx,
+                    move |_this, _window, cx| cx.open_url(&link),
+                )
+                .into_any_element(),
+            ShareAction::Retry => self
+                .row_button(
+                    "recording-share-retry",
+                    "icons/rotate-ccw.svg",
+                    tr::loom::recordings::action::retry(),
+                    in_progress,
+                    cx,
+                    move |this, window, cx| this.retry_share(path.clone(), window, cx),
+                )
+                .into_any_element(),
+            ShareAction::Cancel => self
+                .row_button(
+                    "recording-share-cancel",
+                    "icons/x.svg",
+                    tr::loom::recordings::action::cancel(),
+                    false,
+                    cx,
+                    move |this, window, cx| this.cancel_share(path.clone(), window, cx),
+                )
+                .into_any_element(),
+            ShareAction::ConnectYouTube => self
+                .row_button(
+                    "recording-connect-youtube",
+                    "icons/unplug.svg",
+                    tr::loom::recordings::action::connect_youtube(),
+                    false,
+                    cx,
+                    |_this, _window, cx| {
+                        cx.defer(|cx| crate::app_windows::open_settings(Page::YouTube, cx));
+                    },
+                )
+                .into_any_element(),
+            ShareAction::SignIn => self
+                .row_button(
+                    "recording-share-sign-in",
+                    "icons/user-round.svg",
+                    tr::loom::recordings::action::sign_in(),
+                    false,
+                    cx,
+                    |this, _window, cx| this.sign_in_to_finish_sharing(cx),
+                )
+                .into_any_element(),
+        }
     }
 
     /// `TooltipIconButton`: `p-2.5 opacity-70 hover:opacity-100 rounded-full
@@ -5490,6 +5843,8 @@ mod tests {
             item,
             thumbnail: None,
             thumbnail_stale: !decoded,
+            share: ShareStatus::NotShared,
+            length_secs: None,
         }
     }
 
@@ -5578,11 +5933,13 @@ mod tests {
 
     /// The tab strip, and the ids `emptyMessage()` interpolates.
     #[test]
-    fn the_three_tabs_are_all_instant_studio() {
+    fn the_tabs_are_all_and_studio_with_instant_hidden() {
         let ids: Vec<&str> = RecordingsTab::ALL.iter().map(|tab| tab.id()).collect();
-        assert_eq!(ids, ["all", "instant", "studio"]);
+        assert_eq!(ids, ["all", "studio"]);
         let labels: Vec<&str> = RecordingsTab::ALL.iter().map(|tab| tab.label()).collect();
-        assert_eq!(labels, ["Show all", "Instant", "Studio"]);
+        assert_eq!(labels, ["Show all", "Studio"]);
+        assert_eq!(RecordingsTab::Instant.id(), "instant");
+        assert_eq!(RecordingsTab::Instant.label(), "Instant");
         assert_eq!(RecordingsTab::All.icon(), None, "Show all has no glyph");
         assert_eq!(RecordingsTab::Studio.icon(), Some("icons/film-cut.svg"));
         assert_eq!(RecordingsTab::Instant.icon(), Some("icons/instant.svg"));

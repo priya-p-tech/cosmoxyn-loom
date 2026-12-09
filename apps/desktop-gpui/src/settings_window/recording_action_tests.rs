@@ -55,6 +55,7 @@ fn settings_fixture(window: &mut Window, cx: &mut Context<SettingsWindow>) -> Se
 }
 
 fn row(root: &str) -> RecordingRow {
+    let link = format!("https://cap.test/{root}");
     RecordingRow {
         item: RecordingItem {
             path: PathBuf::from(root).join("same-name.cap"),
@@ -63,13 +64,15 @@ fn row(root: &str) -> RecordingRow {
             status: library::RecordingStatus::Complete,
             upload: None,
             clip_count: 1,
-            sharing: Some(format!("https://cap.test/{root}")),
+            sharing: Some(link.clone()),
             sort_time_millis: 0.,
             thumbnail: None,
             thumbnail_version: None,
         },
         thumbnail: None,
         thumbnail_stale: false,
+        share: ShareStatus::Shared { watch_url: link },
+        length_secs: None,
     }
 }
 
@@ -149,4 +152,25 @@ fn held_recording_action_follows_the_same_recording_after_reordering(cx: &mut Te
         visual.opened_url().as_deref(),
         Some("https://cap.test/second")
     );
+}
+
+#[gpui::test]
+fn copy_link_puts_the_watch_link_on_the_clipboard(cx: &mut TestAppContext) {
+    let (settings, mut visual) = open_two_recordings(cx);
+    let copy = point(px(394.), px(116.));
+    visual.simulate_click(copy, Modifiers::none());
+    assert_eq!(
+        visual
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://cap.test/second")
+    );
+    assert_eq!(visual.opened_url(), None);
+    settings.update(&mut visual, |settings, _| {
+        assert_eq!(
+            settings.recordings.copied.as_deref(),
+            Some(PathBuf::from("second").join("same-name.cap").as_path())
+        );
+    });
 }
