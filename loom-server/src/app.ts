@@ -1,16 +1,23 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import fastifyCookie from "@fastify/cookie";
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import { type GoogleClient, HttpGoogleClient } from "./auth/google.js";
-import { registerPrincipal } from "./auth/principal.js";
+import { registerPrincipal, skipsAuth } from "./auth/principal.js";
 import { type Clock, systemClock } from "./clock.js";
 import type { Config } from "./config.js";
 import type { Mongo } from "./db.js";
-import { errorHandler, notFoundHandler } from "./errors.js";
+import { errorHandler, notFoundHandler, sendError } from "./errors.js";
 import { type LogStream, loggerOptions } from "./log.js";
+import {
+	createRateLimiter,
+	RATE_LIMIT_MAX,
+	RATE_LIMIT_WINDOW_MS,
+} from "./rate-limit.js";
+import { commentRoutes } from "./routes/comments.js";
 import { desktopRoutes } from "./routes/desktop.js";
 import { healthRoutes } from "./routes/health.js";
 import { signinRoutes } from "./routes/signin.js";
+import { videoRoutes } from "./routes/videos.js";
 import { randomToken } from "./security/crypto.js";
 
 export interface AppDeps {
@@ -19,6 +26,13 @@ export interface AppDeps {
 	logStream?: LogStream;
 	clock?: Clock;
 	google?: GoogleClient;
+}
+
+function rateLimitKey(request: FastifyRequest): string {
+	const principal = request.principal;
+	if (principal.kind === "apiKey") return `key:${principal.keyId}`;
+	if (principal.kind === "session") return `session:${principal.sessionId}`;
+	return `ip:${request.ip}`;
 }
 
 function resolveGoogle(config: Config, google: GoogleClient | undefined) {
@@ -57,11 +71,28 @@ export function buildApp({
 		});
 	}
 
+	app.removeContentTypeParser("text/plain");
 	app.setErrorHandler(errorHandler);
 	app.setNotFoundHandler(notFoundHandler);
 	app.register(fastifyCookie);
+	const limiter = createRateLimiter({
+		max: RATE_LIMIT_MAX,
+		windowMs: RATE_LIMIT_WINDOW_MS,
+		clock,
+	});
+	app.addHook("onClose", async () => limiter.stop());
 	app.after(() => {
 		registerPrincipal(app, { db: mongo.db, config, clock });
+		app.addHook("onRequest", async (request, reply) => {
+			if (skipsAuth(request.url)) return;
+			const result = limiter.hit(rateLimitKey(request));
+			if (result.allowed) return;
+			reply
+				.header("retry-after", String(result.retryAfterSec))
+				.header("x-ratelimit-limit", String(RATE_LIMIT_MAX))
+				.header("x-ratelimit-remaining", "0");
+			return sendError(request, reply, 429, { error: "rate_limited" });
+		});
 	});
 	app.register(healthRoutes, { db: mongo.db });
 	app.register(signinRoutes, {
@@ -71,6 +102,8 @@ export function buildApp({
 		google: googleClient,
 	});
 	app.register(desktopRoutes, { db: mongo.db, clock });
+	app.register(videoRoutes, { db: mongo.db, config, clock });
+	app.register(commentRoutes, { db: mongo.db, config, clock });
 
 	return app;
 }

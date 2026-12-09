@@ -14,7 +14,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 ## Phase 1 — server (loom-server/)
 - [x] W2: scaffold, config, /healthz, Vitest, in-memory MongoDB (SV-01, SV-02) — `npm run lint`, `npm run typecheck`, `npm test` green (83 tests)
 - [x] W3: Google sign-in flow and API keys (SV-03..SV-11) — signed single-use state, hd + email_verified, hashed keys, auth middleware, desktop routes, /api/me, signout, /dashboard; `npm run lint`, `npm run typecheck`, `npm test` green (185 tests). Decisions D24–D27
-- [ ] W4: videos, comments, indexes, rate limit, log redaction, render.yaml, README (SV-12..SV-22)
+- [x] W4: videos, comments, indexes, rate limit, log redaction, render.yaml, README (SV-12..SV-22) — POST/GET/PATCH/DELETE videos (idempotent on youtubeVideoId, minted watch ID + watchUrl, revive after delete, 409 for another owner), substring search on title or transcript with signed cursors, comments with timeSec, one-level replies, edit, delete placeholders; 120/min per key/session/IP; same-origin check for cookie writes; strict response schemas + `contract/fixtures` (CT-01..CT-04); root `render.yaml`, `loom-server/README.md` deploy steps, `scripts/ci.sh`; lint, typecheck, `npm test` green on in-memory and Docker Mongo (271 tests). Decisions D30–D32. Human: validate render.yaml in Render's blueprint screen at deploy
 - [ ] W4b: watch page /v/<id>: web session (30 days), player, transcript, timestamp comments, replies, edit/delete (scope 29 Nov)
 
 ## Phase 2 — desktop (apps/desktop-gpui)

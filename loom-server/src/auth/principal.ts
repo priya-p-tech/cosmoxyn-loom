@@ -37,7 +37,7 @@ export interface PrincipalDeps {
 	clock: Clock;
 }
 
-function skipsAuth(url: string): boolean {
+export function skipsAuth(url: string): boolean {
 	const path = stripQuery(url);
 	return path === "/healthz" || path.startsWith("/static/");
 }
@@ -135,4 +135,17 @@ export async function requireAuth(request: FastifyRequest) {
 
 export async function requireApiKey(request: FastifyRequest) {
 	apiKeyPrincipal(request);
+}
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function sameOriginGuard(config: Pick<Config, "publicBaseUrl">) {
+	const expected = new URL(config.publicBaseUrl).origin;
+	return async function requireSameOrigin(request: FastifyRequest) {
+		if (request.principal.kind !== "session") return;
+		if (!UNSAFE_METHODS.has(request.method)) return;
+		if (request.headers.origin !== expected) {
+			throw new ApiError(403, "forbidden");
+		}
+	};
 }

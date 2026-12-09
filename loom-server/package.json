@@ -17,7 +17,8 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:docker": "bash scripts/test-docker.sh",
-		"test:e2e": "npm run build && playwright test"
+		"test:e2e": "npm run build && playwright test",
+		"ci": "bash scripts/ci.sh"
 	},
 	"dependencies": {
 		"@fastify/cookie": "^11.1.5",

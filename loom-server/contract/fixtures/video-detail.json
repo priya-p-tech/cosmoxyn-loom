@@ -1,0 +1,26 @@
+{
+	"id": "Q2xk3_9aZtLm0PqR",
+	"watchUrl": "https://cosmoxyn-loom-api.onrender.com/v/Q2xk3_9aZtLm0PqR",
+	"youtubeVideoId": "dQw4w9WgXcQ",
+	"title": "Invoice flow walkthrough",
+	"durationSec": 312,
+	"channelId": "UCxxxxxxxxxxxxxxxxxxxxxx",
+	"channelTitle": "Ana Rao",
+	"owner": {
+		"id": "665f1c2e9b1e8a3f4c2d1a07",
+		"email": "ana@cosmoxyn.com",
+		"name": "Ana Rao",
+		"pictureUrl": null
+	},
+	"isOwner": true,
+	"hasTranscript": true,
+	"commentCount": 3,
+	"recordedAt": "2026-12-10T09:12:00.000Z",
+	"createdAt": "2026-12-10T09:20:11.000Z",
+	"updatedAt": "2026-12-10T09:20:11.000Z",
+	"transcript": "Open the invoices tab.\nThis total looks wrong.",
+	"transcriptSegments": [
+		{ "startSec": 1.2, "endSec": 4.8, "text": "Open the invoices tab." },
+		{ "startSec": 132.5, "endSec": 136, "text": "This total looks wrong." }
+	]
+}

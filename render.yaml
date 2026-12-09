@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: cosmoxyn-loom-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: loom
+    rootDir: loom-server
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
+    startCommand: node dist/index.js
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - loom-server/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: MONGOMS_DISABLE_POSTINSTALL
+        value: "1"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: loom
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: WORKSPACE_DOMAIN
+        value: cosmoxyn.com
+      - key: GOOGLE_WEB_CLIENT_ID
+        sync: false
+      - key: GOOGLE_WEB_CLIENT_SECRET
+        sync: false
+      - key: STATE_SIGNING_SECRET
+        generateValue: true
+      - key: APP_LINK_SCHEME
+        value: cosmoxyn-loom

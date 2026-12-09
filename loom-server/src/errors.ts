@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import {
 	MongoNetworkError,
 	MongoNotConnectedError,
+	MongoServerError,
 	MongoServerSelectionError,
 	MongoTopologyClosedError,
 } from "mongodb";
@@ -37,6 +38,14 @@ export function isMongoUnavailable(error: unknown): boolean {
 		error instanceof MongoNetworkError ||
 		error instanceof MongoNotConnectedError ||
 		error instanceof MongoTopologyClosedError
+	);
+}
+
+const MAX_TIME_MS_EXPIRED = 50;
+
+export function isMongoTimeout(error: unknown): boolean {
+	return (
+		error instanceof MongoServerError && error.code === MAX_TIME_MS_EXPIRED
 	);
 }
 
@@ -90,7 +99,7 @@ export function classifyError(error: unknown): Classified {
 			unexpected: false,
 		};
 	}
-	if (isMongoUnavailable(error)) {
+	if (isMongoUnavailable(error) || isMongoTimeout(error)) {
 		return { status: 503, body: { error: "unavailable" }, unexpected: false };
 	}
 	const code = fastifyCode(error);
@@ -133,6 +142,10 @@ const HTML_TEXT: Record<number, { title: string; text: string }> = {
 		text: "This page does not exist or was removed.",
 	},
 	413: { title: "Request too large", text: "Try again with less data." },
+	429: {
+		title: "Too many requests",
+		text: "Try again in a minute.",
+	},
 	503: {
 		title: "Cosmoxyn Loom is unavailable",
 		text: "Try again in a minute.",
@@ -149,7 +162,7 @@ export function htmlErrorPage(status: number): string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Cosmoxyn Loom</title></head><body><main><h1>${title}</h1><p>${text}</p></main></body></html>`;
 }
 
-function send(
+export function sendError(
 	request: FastifyRequest,
 	reply: FastifyReply,
 	status: number,
@@ -173,9 +186,9 @@ export function errorHandler(
 	} else if (status === 503) {
 		request.log.warn({ err: serializeError(error) }, "mongo unavailable");
 	}
-	return send(request, reply, status, body);
+	return sendError(request, reply, status, body);
 }
 
 export function notFoundHandler(request: FastifyRequest, reply: FastifyReply) {
-	return send(request, reply, 404, { error: "not_found" });
+	return sendError(request, reply, 404, { error: "not_found" });
 }

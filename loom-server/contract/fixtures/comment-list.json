@@ -1,0 +1,84 @@
+{
+	"items": [
+		{
+			"id": "665f1d009b1e8a3f4c2d1a10",
+			"videoId": "Q2xk3_9aZtLm0PqR",
+			"parentId": null,
+			"timeSec": 134,
+			"body": "This total looks wrong",
+			"author": {
+				"id": "665f1c2e9b1e8a3f4c2d1a08",
+				"email": "raj@cosmoxyn.com",
+				"name": "Raj Mehta",
+				"pictureUrl": null
+			},
+			"isAuthor": false,
+			"createdAt": "2026-12-10T10:01:02.000Z",
+			"editedAt": "2026-12-10T10:03:00.000Z",
+			"deleted": false
+		},
+		{
+			"id": "665f1d009b1e8a3f4c2d1a11",
+			"videoId": "Q2xk3_9aZtLm0PqR",
+			"parentId": null,
+			"timeSec": null,
+			"body": "Nice walkthrough.\nShip it.",
+			"author": {
+				"id": "665f1c2e9b1e8a3f4c2d1a07",
+				"email": "ana@cosmoxyn.com",
+				"name": "Ana Rao",
+				"pictureUrl": null
+			},
+			"isAuthor": true,
+			"createdAt": "2026-12-10T10:02:00.000Z",
+			"editedAt": null,
+			"deleted": false
+		},
+		{
+			"id": "665f1d009b1e8a3f4c2d1a12",
+			"videoId": "Q2xk3_9aZtLm0PqR",
+			"parentId": "665f1d009b1e8a3f4c2d1a10",
+			"timeSec": null,
+			"body": "Fixed in the next build",
+			"author": {
+				"id": "665f1c2e9b1e8a3f4c2d1a07",
+				"email": "ana@cosmoxyn.com",
+				"name": "Ana Rao",
+				"pictureUrl": null
+			},
+			"isAuthor": true,
+			"createdAt": "2026-12-10T10:04:00.000Z",
+			"editedAt": null,
+			"deleted": false
+		},
+		{
+			"id": "665f1d009b1e8a3f4c2d1a13",
+			"videoId": "Q2xk3_9aZtLm0PqR",
+			"parentId": null,
+			"timeSec": 250,
+			"body": "",
+			"author": null,
+			"isAuthor": false,
+			"createdAt": "2026-12-10T10:05:00.000Z",
+			"editedAt": null,
+			"deleted": true
+		},
+		{
+			"id": "665f1d009b1e8a3f4c2d1a14",
+			"videoId": "Q2xk3_9aZtLm0PqR",
+			"parentId": "665f1d009b1e8a3f4c2d1a13",
+			"timeSec": null,
+			"body": "Reply kept after its parent was deleted",
+			"author": {
+				"id": "665f1c2e9b1e8a3f4c2d1a08",
+				"email": "raj@cosmoxyn.com",
+				"name": "Raj Mehta",
+				"pictureUrl": null
+			},
+			"isAuthor": false,
+			"createdAt": "2026-12-10T10:06:00.000Z",
+			"editedAt": null,
+			"deleted": false
+		}
+	]
+}

@@ -14,3 +14,13 @@ const HTML_ESCAPES: Record<string, string> = {
 export function escapeHtml(value: string): string {
 	return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
+
+export function codePointLength(value: string): number {
+	let count = 0;
+	for (const _ of value) count += 1;
+	return count;
+}
+
+export function escapeRegex(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
