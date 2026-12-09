@@ -16,7 +16,7 @@ use super::{
     api::{self, PutOutcome},
     core_types::{YouTubeEnv, YouTubeError},
     record::{NewVideo, RecordApi, RecordError, TranscriptSegment},
-    state::{self, LockError, LoomUpload, Phase, ServerPart, StoredError},
+    state::{self, FileIdentity, LockError, LoomUpload, Phase, ServerPart, StoredError},
 };
 
 pub(crate) const CHUNK_SIZE: u64 = 8 * 1024 * 1024;
@@ -191,7 +191,29 @@ pub(crate) async fn run_job(
             ),
         ));
     }
+    match current.phase {
+        Phase::Paused => return Err(JobError::Stopped(StopReason::User)),
+        Phase::Failed => {
+            return Err(JobError::Failed(current.last_error.clone().unwrap_or_else(
+                || StoredError::new("failed", "This share stopped before it finished"),
+            )));
+        }
+        _ => {}
+    }
     if current.youtube.video_id.is_none() {
+        if let Some(connection) = deps.youtube.connections.current()
+            && connection.channel_id != current.youtube.channel_id
+        {
+            current.drop_session();
+            return Err(fail(
+                project,
+                &mut current,
+                StoredError::new(
+                    "channel_changed",
+                    "The YouTube channel changed after this share started",
+                ),
+            ));
+        }
         upload(deps, project, &mut current, stop, progress).await?;
     }
     save_record(deps, project, &mut current, stop, progress).await
@@ -244,6 +266,7 @@ fn youtube_error(error: &YouTubeError) -> StoredError {
 enum Attempt {
     Stopped(StopReason),
     Local(StoredError),
+    FileChanged,
     Google(YouTubeError),
 }
 
@@ -288,6 +311,14 @@ async fn upload(
         current.drop_session();
         current.file = Some(identity.clone());
     }
+    if current
+        .youtube
+        .session_url
+        .as_deref()
+        .is_some_and(|session| !api::session_on_upload_host(&deps.youtube.endpoints, session))
+    {
+        current.drop_session();
+    }
     let total = identity.size;
     current.phase = Phase::Uploading;
     persist(project, current).map_err(JobError::Failed)?;
@@ -298,7 +329,7 @@ async fn upload(
         if let Some(reason) = stop.reason() {
             return Err(stopped(project, current, reason));
         }
-        match attempt(deps, project, current, &path, total, stop, progress).await {
+        match attempt(deps, project, current, &path, &identity, stop, progress).await {
             Ok(video_id) => {
                 current.youtube.video_id = Some(video_id);
                 current.youtube.bytes_confirmed = total;
@@ -311,6 +342,17 @@ async fn upload(
             }
             Err(Attempt::Stopped(reason)) => return Err(stopped(project, current, reason)),
             Err(Attempt::Local(error)) => return Err(fail(project, current, error)),
+            Err(Attempt::FileChanged) => {
+                current.drop_session();
+                return Err(fail(
+                    project,
+                    current,
+                    StoredError::new(
+                        "file_changed",
+                        "The rendered video changed while it was uploading",
+                    ),
+                ));
+            }
             Err(Attempt::Google(YouTubeError::SessionExpired)) if !restarted => {
                 restarted = true;
                 current.drop_session();
@@ -348,11 +390,12 @@ async fn attempt(
     project: &Path,
     current: &mut LoomUpload,
     path: &Path,
-    total: u64,
+    identity: &FileIdentity,
     stop: &Stop,
     progress: ProgressFn<'_>,
 ) -> Result<String, Attempt> {
     let env = deps.youtube.as_ref();
+    let total = identity.size;
     let mut offset = match current.youtube.session_url.clone() {
         None => {
             let session = race(stop, api::start_session(env, &current.title, total)).await?;
@@ -372,9 +415,12 @@ async fn attempt(
         let bytes = if len == 0 {
             bytes::Bytes::new()
         } else {
-            read_chunk(path.to_path_buf(), offset, len)
+            unchanged(project, path, identity)?;
+            let bytes = read_chunk(path.to_path_buf(), offset, len)
                 .await
-                .map_err(Attempt::Local)?
+                .map_err(Attempt::Local)?;
+            unchanged(project, path, identity)?;
+            bytes
         };
         match race(stop, api::put_chunk(env, &session, offset, bytes, total)).await? {
             PutOutcome::Complete { video_id } => return Ok(video_id),
@@ -408,6 +454,14 @@ fn acknowledge(
     persist(project, current).map_err(Attempt::Local)?;
     report(progress, current, offset);
     Ok(())
+}
+
+fn unchanged(project: &Path, path: &Path, identity: &FileIdentity) -> Result<(), Attempt> {
+    match state::file_identity(path, project) {
+        Ok(current) if current == *identity => Ok(()),
+        Ok(_) => Err(Attempt::FileChanged),
+        Err(error) => Err(Attempt::Local(StoredError::new("file_missing", error))),
+    }
 }
 
 async fn read_chunk(path: PathBuf, offset: u64, len: u64) -> Result<bytes::Bytes, StoredError> {
@@ -697,6 +751,7 @@ mod tests {
         loom_mock::rt,
         youtube::{
             api::youtube_title,
+            core_types::ConnectionStore as _,
             fake::{self, ChunkFault, InsertFault, Script},
         },
     };
@@ -1393,6 +1448,515 @@ mod tests {
             assert_eq!(result, Err(JobError::Busy));
             assert_eq!(read(&locked).phase, Phase::Queued);
             assert!(rig.upload_requests().is_empty());
+        });
+    }
+
+    fn on_phase(
+        stop: Arc<Stop>,
+        reason: StopReason,
+        phase: Phase,
+    ) -> impl Fn(Progress) + Send + Sync {
+        move |progress: Progress| {
+            if progress.phase == phase {
+                stop.request(reason);
+            }
+        }
+    }
+
+    #[test]
+    fn network_down_for_a_while_waits_then_resumes_not_from_zero() {
+        rt().block_on(async {
+            let faults: Vec<_> = (2..=6).map(|put| (put, ChunkFault::Reset)).collect();
+            let rig = Rig::start(script(&faults)).await;
+            let project = rig.project("wifi", "Wi-Fi", TEST_SIZE);
+            let phases = Arc::new(Mutex::new(Vec::new()));
+            let record = {
+                let phases = phases.clone();
+                move |progress: Progress| fake::lock(&phases).push(progress.phase)
+            };
+            run_job(&rig.deps(), &project, &Stop::default(), &record)
+                .await
+                .unwrap();
+            assert!(fake::lock(&phases).contains(&Phase::WaitingForNetwork));
+            let ranges = data_ranges(&rig);
+            assert!(ranges[0].starts_with("bytes 0-"), "{ranges:?}");
+            assert!(
+                ranges[1..]
+                    .iter()
+                    .all(|range| !range.starts_with("bytes 0-")),
+                "restarted from zero: {ranges:?}"
+            );
+            let probe = RetryPolicy::FAST.network_probe;
+            assert_eq!(
+                fake::lock(&rig.delays).clone(),
+                vec![
+                    RetryPolicy::FAST.backoff(1),
+                    RetryPolicy::FAST.backoff(2),
+                    probe,
+                    probe,
+                    probe
+                ]
+            );
+            let google = fake::lock(&rig.google_state);
+            assert_eq!(google.sessions.len(), 1);
+            assert_eq!(
+                google.completed()[0].1,
+                std::fs::read(project.join("output/result.mp4")).unwrap()
+            );
+            let saved = read(&project);
+            assert_eq!(saved.phase, Phase::Shared);
+            assert_eq!(saved.attempts, 0);
+        });
+    }
+
+    #[test]
+    fn cancel_while_waiting_for_network_pauses_and_keeps_the_session() {
+        rt().block_on(async {
+            let faults: Vec<_> = (2..=40).map(|put| (put, ChunkFault::Reset)).collect();
+            let rig = Rig::start(script(&faults)).await;
+            let project = rig.project("waitcancel", "Wait cancel", TEST_SIZE);
+            let stop = Arc::new(Stop::default());
+            let result = run_job(
+                &rig.deps(),
+                &project,
+                &stop,
+                &on_phase(stop.clone(), StopReason::User, Phase::WaitingForNetwork),
+            )
+            .await;
+            assert_eq!(result, Err(JobError::Stopped(StopReason::User)));
+            let paused = read(&project);
+            assert_eq!(paused.phase, Phase::Paused);
+            assert!(paused.youtube.session_url.is_some());
+            assert_eq!(paused.youtube.bytes_confirmed, TEST_CHUNK);
+            assert_eq!(paused.last_error.unwrap().code, "network");
+            assert!(fake::lock(&rig.server_state).posts.is_empty());
+        });
+    }
+
+    #[test]
+    fn quit_while_waiting_for_network_resumes_by_itself() {
+        rt().block_on(async {
+            let faults: Vec<_> = (2..=4).map(|put| (put, ChunkFault::Reset)).collect();
+            let rig = Rig::start(script(&faults)).await;
+            let project = rig.project("waitquit", "Wait quit", TEST_SIZE);
+            let stop = Arc::new(Stop::default());
+            let result = run_job(
+                &rig.deps(),
+                &project,
+                &stop,
+                &on_phase(stop.clone(), StopReason::Shutdown, Phase::WaitingForNetwork),
+            )
+            .await;
+            assert_eq!(result, Err(JobError::Stopped(StopReason::Shutdown)));
+            assert_eq!(read(&project).phase, Phase::WaitingForNetwork);
+            run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            assert_eq!(fake::lock(&rig.google_state).sessions.len(), 1);
+            assert_eq!(read(&project).phase, Phase::Shared);
+        });
+    }
+
+    #[test]
+    fn stopping_while_the_link_is_saved_keeps_the_video() {
+        rt().block_on(async {
+            for reason in [StopReason::User, StopReason::Shutdown] {
+                let rig = Rig::start(Script::default()).await;
+                fake::lock(&rig.server_state).fail_with = Some(503);
+                let project = rig.project("linkstop", "Link stop", 300_000);
+                let stop = Arc::new(Stop::default());
+                let result = run_job(
+                    &rig.deps(),
+                    &project,
+                    &stop,
+                    &on_phase(stop.clone(), reason, Phase::SavingLink),
+                )
+                .await;
+                assert_eq!(result, Err(JobError::Stopped(reason)));
+                let saved = read(&project);
+                assert_eq!(saved.phase, Phase::SavingLink, "{reason:?}");
+                assert_eq!(saved.youtube.video_id.as_deref(), Some("vid1"));
+
+                fake::lock(&rig.server_state).fail_with = None;
+                let before = rig.google.requests().len();
+                run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                    .await
+                    .unwrap();
+                assert_eq!(rig.google.requests().len(), before);
+                assert_eq!(fake::lock(&rig.server_state).posts.len(), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn a_recording_without_a_transcript_sends_no_transcript_field() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("silent", "Silent", 300_000);
+            run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            let server = fake::lock(&rig.server_state);
+            assert!(server.posts[0].get("transcriptSegments").is_none());
+            assert!(server.posts[0].get("transcript").is_none());
+        });
+    }
+
+    #[test]
+    fn a_project_folder_with_non_english_letters_uploads() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("Réka 録画 видео", "Réka 録画", TEST_SIZE);
+            let url = run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            assert_eq!(url, format!("{}/v/w1", rig.server.url));
+            let saved = read(&project);
+            assert_eq!(saved.file.unwrap().relative_path, "output/result.mp4");
+            assert_eq!(
+                fake::lock(&rig.google_state).completed()[0].1,
+                std::fs::read(project.join("output/result.mp4")).unwrap()
+            );
+            assert_eq!(fake::lock(&rig.server_state).posts[0]["title"], "Réka 録画");
+        });
+    }
+
+    #[test]
+    fn an_escaping_file_path_in_the_state_never_uploads() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("escape", "Escape", 1_000);
+            let mut planted = read(&project);
+            if let Some(file) = planted.file.as_mut() {
+                file.relative_path = "../../etc/passwd".into();
+            }
+            state::write(&project, &planted).unwrap();
+            let result = run_job(&rig.deps(), &project, &Stop::default(), &no_progress()).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "file_missing"),
+                "{result:?}"
+            );
+            assert!(rig.google.requests().is_empty());
+        });
+    }
+
+    #[test]
+    fn an_empty_render_is_never_uploaded() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("empty", "Empty", 0);
+            let result = run_job(&rig.deps(), &project, &Stop::default(), &no_progress()).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "file_missing"),
+                "{result:?}"
+            );
+            assert!(rig.google.requests().is_empty());
+        });
+    }
+
+    #[test]
+    fn final_chunk_response_lost_finds_the_video_without_a_second_upload() {
+        rt().block_on(async {
+            let rig = Rig::start(script(&[(5, ChunkFault::AcceptThenReset)])).await;
+            let project = rig.project("lost", "Lost", TEST_SIZE);
+            let url = run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            assert_eq!(url, format!("{}/v/w1", rig.server.url));
+            {
+                let google = fake::lock(&rig.google_state);
+                assert_eq!(google.sessions.len(), 1);
+                let completed = google.completed();
+                assert_eq!(completed.len(), 1);
+                assert_eq!(
+                    completed[0].1,
+                    std::fs::read(project.join("output/result.mp4")).unwrap()
+                );
+            }
+            assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 1);
+            let requests = rig.upload_requests();
+            assert_eq!(
+                content_range(requests.last().unwrap()),
+                format!("bytes */{TEST_SIZE}")
+            );
+            assert_eq!(data_ranges(&rig).len(), 5);
+            assert_eq!(rig.server.count("POST", "/api/videos"), 1);
+            assert_eq!(fake::lock(&rig.server_state).posts.len(), 1);
+            let saved = read(&project);
+            assert_eq!(saved.phase, Phase::Shared);
+            assert_eq!(saved.youtube.video_id.as_deref(), Some("vid1"));
+        });
+    }
+
+    #[test]
+    fn file_rewritten_mid_upload_is_never_spliced() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("splice", "Splice", TEST_SIZE);
+            let rewritten = std::sync::atomic::AtomicBool::new(false);
+            let rewrite_once = |progress: Progress| {
+                if progress.bytes >= TEST_CHUNK && !rewritten.swap(true, Ordering::AcqRel) {
+                    rewrite(&project, 99, TEST_SIZE);
+                }
+            };
+            let result = run_job(&rig.deps(), &project, &Stop::default(), &rewrite_once).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "file_changed"),
+                "{result:?}"
+            );
+            assert!(fake::lock(&rig.google_state).completed().is_empty());
+            let failed = read(&project);
+            assert_eq!(failed.phase, Phase::Failed);
+            assert_eq!(failed.youtube.session_url, None);
+            assert_eq!(failed.youtube.bytes_confirmed, 0);
+            assert!(fake::lock(&rig.server_state).posts.is_empty());
+
+            let mut queued = failed;
+            queued.phase = Phase::Queued;
+            state::write(&project, &queued).unwrap();
+            run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            let google = fake::lock(&rig.google_state);
+            assert_eq!(google.sessions.len(), 2);
+            assert_eq!(
+                google.completed(),
+                vec![("vid2".to_string(), file_bytes(99, TEST_SIZE))]
+            );
+        });
+    }
+
+    #[test]
+    fn a_file_that_shrinks_mid_upload_is_reported_as_changed() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("shrink", "Shrink", TEST_SIZE);
+            let rewritten = std::sync::atomic::AtomicBool::new(false);
+            let shrink_once = |progress: Progress| {
+                if progress.bytes >= TEST_CHUNK && !rewritten.swap(true, Ordering::AcqRel) {
+                    rewrite(&project, 7, TEST_CHUNK + 10);
+                }
+            };
+            let result = run_job(&rig.deps(), &project, &Stop::default(), &shrink_once).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "file_changed"),
+                "{result:?}"
+            );
+            assert!(fake::lock(&rig.google_state).completed().is_empty());
+        });
+    }
+
+    fn connected_deps(rig: &Rig, channel_id: &str) -> JobDeps {
+        let fresh =
+            crate::youtube::core_types::testing::harness(&rig.google.url, Some("refresh-saved"));
+        let mut connection = crate::youtube::core_types::testing::connection();
+        connection.channel_id = channel_id.to_string();
+        connection.channel_title = format!("Channel {channel_id}");
+        fresh.connections.save(&connection);
+        rig.deps_with(Arc::new(fresh.env))
+    }
+
+    #[test]
+    fn channel_switched_after_enqueue_never_records_the_old_channel() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("switch", "Switch", TEST_SIZE);
+            let mut old = read(&project);
+            old.youtube.channel_id = "UCold".into();
+            old.youtube.channel_title = "Old".into();
+            state::write(&project, &old).unwrap();
+            let deps = connected_deps(&rig, fake::FAKE_CHANNEL_ID);
+            let result = run_job(&deps, &project, &Stop::default(), &no_progress()).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "channel_changed"),
+                "{result:?}"
+            );
+            assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 0);
+            assert!(fake::lock(&rig.server_state).posts.is_empty());
+            let failed = read(&project);
+            assert_eq!(failed.phase, Phase::Failed);
+            assert_eq!(failed.youtube.channel_id, "UCold");
+        });
+    }
+
+    #[test]
+    fn channel_switched_mid_upload_drops_the_old_session() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("midswitch", "Mid switch", TEST_SIZE);
+            let stop = Arc::new(Stop::default());
+            let result = run_job(
+                &connected_deps(&rig, fake::FAKE_CHANNEL_ID),
+                &project,
+                &stop,
+                &stop_after(stop.clone(), StopReason::Shutdown, TEST_CHUNK),
+            )
+            .await;
+            assert_eq!(result, Err(JobError::Stopped(StopReason::Shutdown)));
+            assert!(read(&project).youtube.session_url.is_some());
+            let before = rig.upload_requests().len();
+
+            let result = run_job(
+                &connected_deps(&rig, "UCnew"),
+                &project,
+                &Stop::default(),
+                &no_progress(),
+            )
+            .await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "channel_changed"),
+                "{result:?}"
+            );
+            assert_eq!(rig.upload_requests().len(), before);
+            let failed = read(&project);
+            assert_eq!(failed.youtube.session_url, None);
+            assert_eq!(failed.youtube.bytes_confirmed, 0);
+            assert_eq!(failed.youtube.video_id, None);
+        });
+    }
+
+    #[test]
+    fn a_job_without_a_known_connection_keeps_the_stored_channel() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("noconn", "No connection", 300_000);
+            run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            assert_eq!(
+                fake::lock(&rig.server_state).posts[0]["channelId"],
+                fake::FAKE_CHANNEL_ID
+            );
+        });
+    }
+
+    #[test]
+    fn a_saving_link_job_ignores_a_later_channel_switch() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            fake::lock(&rig.server_state).fail_with = Some(503);
+            let project = rig.project("linkonly", "Link only", 300_000);
+            let deps = connected_deps(&rig, fake::FAKE_CHANNEL_ID);
+            let result = run_job(&deps, &project, &Stop::default(), &no_progress()).await;
+            assert!(
+                matches!(result, Err(JobError::ServerPending(_))),
+                "{result:?}"
+            );
+            fake::lock(&rig.server_state).fail_with = None;
+            let google_before = rig.google.requests().len();
+            run_job(
+                &connected_deps(&rig, "UCnew"),
+                &project,
+                &Stop::default(),
+                &no_progress(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(rig.google.requests().len(), google_before);
+            let posts = fake::lock(&rig.server_state).posts.clone();
+            assert_eq!(posts.last().unwrap()["channelId"], fake::FAKE_CHANNEL_ID);
+        });
+    }
+
+    #[test]
+    fn paused_or_failed_state_is_not_uploaded() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let paused = rig.project("paused", "Paused", TEST_SIZE);
+            let mut state = read(&paused);
+            state.phase = Phase::Paused;
+            state::write(&paused, &state).unwrap();
+            let result = run_job(&rig.deps(), &paused, &Stop::default(), &no_progress()).await;
+            assert_eq!(result, Err(JobError::Stopped(StopReason::User)));
+            assert_eq!(read(&paused).phase, Phase::Paused);
+
+            let failed = rig.project("failed", "Failed", TEST_SIZE);
+            let mut state = read(&failed);
+            state.fail(StoredError::new("quota_exceeded", "quota"));
+            state::write(&failed, &state).unwrap();
+            let result = run_job(&rig.deps(), &failed, &Stop::default(), &no_progress()).await;
+            assert!(
+                matches!(&result, Err(JobError::Failed(error)) if error.code == "quota_exceeded"),
+                "{result:?}"
+            );
+            let after = read(&failed);
+            assert_eq!(after.phase, Phase::Failed);
+            assert_eq!(after.last_error.unwrap().code, "quota_exceeded");
+
+            assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 0);
+            assert!(rig.upload_requests().is_empty());
+            assert!(fake::lock(&rig.server_state).posts.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_failed_state_with_a_video_still_saves_its_link_only_after_retry() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("failedlink", "Failed link", 300_000);
+            let mut state = read(&project);
+            state.youtube.video_id = Some("vidX".into());
+            state.fail(StoredError::new("conflict", "taken"));
+            state::write(&project, &state).unwrap();
+            let result = run_job(&rig.deps(), &project, &Stop::default(), &no_progress()).await;
+            assert!(matches!(result, Err(JobError::Failed(_))), "{result:?}");
+            assert!(fake::lock(&rig.server_state).posts.is_empty());
+            assert!(rig.google.requests().is_empty());
+        });
+    }
+
+    #[test]
+    fn foreign_session_url_is_dropped_and_never_gets_a_token() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let foreign =
+                crate::loom_mock::MockHttp::start(|_| crate::loom_mock::Reply::status(308)).await;
+            let project = rig.project("planted", "Planted", TEST_SIZE);
+            let mut planted = read(&project);
+            planted.phase = Phase::Uploading;
+            planted.youtube.session_url = Some(format!("{}/upload/session/1", foreign.url));
+            planted.youtube.session_started_at = Some(1);
+            planted.youtube.bytes_confirmed = TEST_CHUNK;
+            state::write(&project, &planted).unwrap();
+            run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                .await
+                .unwrap();
+            assert!(foreign.requests().is_empty(), "{:?}", foreign.requests());
+            let google = fake::lock(&rig.google_state);
+            assert_eq!(google.sessions.len(), 1);
+            assert_eq!(
+                google.completed()[0].1,
+                std::fs::read(project.join("output/result.mp4")).unwrap()
+            );
+        });
+    }
+
+    #[test]
+    fn non_https_or_other_host_sessions_are_dropped_before_any_request() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            for (index, session) in [
+                "https://attacker.example/upload/session/1".to_string(),
+                "file:///etc/passwd".to_string(),
+                format!("{}@evil.example/upload/session/1", rig.google.url),
+                "not a url".to_string(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let project = rig.project(&format!("bad{index}"), "Bad", 300_000);
+                let mut planted = read(&project);
+                planted.phase = Phase::Uploading;
+                planted.youtube.session_url = Some(session.clone());
+                state::write(&project, &planted).unwrap();
+                run_job(&rig.deps(), &project, &Stop::default(), &no_progress())
+                    .await
+                    .unwrap_or_else(|error| panic!("{session}: {error:?}"));
+                let saved = read(&project);
+                assert_eq!(saved.phase, Phase::Shared, "{session}");
+                assert_ne!(saved.youtube.session_url.as_deref(), Some(session.as_str()));
+            }
+            assert_eq!(fake::lock(&rig.google_state).sessions.len(), 4);
         });
     }
 }

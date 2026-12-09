@@ -19,6 +19,10 @@ use crate::{i18n::tr, store};
 pub(crate) struct StoreConnections;
 
 impl ConnectionStore for StoreConnections {
+    fn current(&self) -> Option<Connection> {
+        connection()
+    }
+
     fn save(&self, connection: &Connection) -> bool {
         save_connection(connection)
     }

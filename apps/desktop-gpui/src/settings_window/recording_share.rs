@@ -49,7 +49,9 @@ pub(super) fn share_actions(
         Some(code) if !youtube_connected && RECONNECT_CODES.contains(&code) => {
             return vec![ShareAction::ConnectYouTube];
         }
-        Some("signed_out") if !signed_in => return vec![ShareAction::SignIn],
+        Some("signed_out") if !signed_in || matches!(status, ShareStatus::SavingLink { .. }) => {
+            return vec![ShareAction::SignIn];
+        }
         _ => {}
     }
     if status.can_retry() {
@@ -58,6 +60,44 @@ pub(super) fn share_actions(
         vec![ShareAction::Share]
     } else {
         Vec::new()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LibraryShareGate {
+    SignIn,
+    OpenYouTube,
+    Share,
+}
+
+pub(super) fn library_share_gate(
+    youtube_configured: bool,
+    youtube_connected: bool,
+    signed_in: bool,
+) -> LibraryShareGate {
+    if !signed_in {
+        LibraryShareGate::SignIn
+    } else if !youtube_configured || !youtube_connected {
+        LibraryShareGate::OpenYouTube
+    } else {
+        LibraryShareGate::Share
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FinishSharing {
+    ReopenSignIn,
+    SignIn,
+    SignInAgain,
+}
+
+pub(super) fn finish_sharing_step(sign_in_pending: bool, signed_in: bool) -> FinishSharing {
+    if sign_in_pending {
+        FinishSharing::ReopenSignIn
+    } else if signed_in {
+        FinishSharing::SignInAgain
+    } else {
+        FinishSharing::SignIn
     }
 }
 
@@ -218,7 +258,8 @@ mod tests {
             pending: Some("signed_out".into()),
         };
         assert_eq!(share_actions(&pending, true, false), [ShareAction::SignIn]);
-        assert!(share_actions(&pending, true, true).is_empty());
+        assert_eq!(share_actions(&pending, true, true), [ShareAction::SignIn]);
+        assert_eq!(share_actions(&pending, false, true), [ShareAction::SignIn]);
         assert_eq!(
             share_actions(&failed("signed_out"), true, false),
             [ShareAction::SignIn]
@@ -227,6 +268,80 @@ mod tests {
             share_actions(&failed("signed_out"), true, true),
             [ShareAction::Retry]
         );
+    }
+
+    #[test]
+    fn a_refused_key_while_signed_in_still_has_a_way_forward() {
+        for signed_in in [false, true] {
+            for youtube in [false, true] {
+                let actions = share_actions(
+                    &ShareStatus::SavingLink {
+                        pending: Some("signed_out".into()),
+                    },
+                    youtube,
+                    signed_in,
+                );
+                assert!(!actions.is_empty(), "{signed_in} {youtube}");
+            }
+        }
+    }
+
+    #[test]
+    fn finishing_a_link_while_signed_in_signs_in_again() {
+        assert_eq!(
+            finish_sharing_step(true, false),
+            FinishSharing::ReopenSignIn
+        );
+        assert_eq!(finish_sharing_step(true, true), FinishSharing::ReopenSignIn);
+        assert_eq!(finish_sharing_step(false, true), FinishSharing::SignInAgain);
+        assert_eq!(finish_sharing_step(false, false), FinishSharing::SignIn);
+    }
+
+    #[test]
+    fn library_share_signs_in_before_anything_uploads() {
+        assert_eq!(
+            library_share_gate(true, true, false),
+            LibraryShareGate::SignIn
+        );
+        assert_eq!(
+            library_share_gate(false, false, false),
+            LibraryShareGate::SignIn
+        );
+        assert_eq!(
+            library_share_gate(true, false, false),
+            LibraryShareGate::SignIn
+        );
+    }
+
+    #[test]
+    fn library_share_needs_a_configured_and_connected_youtube() {
+        assert_eq!(
+            library_share_gate(false, true, true),
+            LibraryShareGate::OpenYouTube
+        );
+        assert_eq!(
+            library_share_gate(true, false, true),
+            LibraryShareGate::OpenYouTube
+        );
+        assert_eq!(
+            library_share_gate(false, false, true),
+            LibraryShareGate::OpenYouTube
+        );
+        assert_eq!(
+            library_share_gate(true, true, true),
+            LibraryShareGate::Share
+        );
+    }
+
+    #[test]
+    fn a_failed_upload_that_lost_its_channel_or_file_offers_retry() {
+        for code in ["channel_changed", "file_changed"] {
+            assert_eq!(
+                share_actions(&failed(code), true, true),
+                [ShareAction::Retry],
+                "{code}"
+            );
+        }
     }
 
     #[test]

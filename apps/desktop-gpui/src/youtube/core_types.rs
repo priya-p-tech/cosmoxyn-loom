@@ -125,6 +125,7 @@ pub(crate) struct Connection {
 }
 
 pub(crate) trait ConnectionStore: Send + Sync {
+    fn current(&self) -> Option<Connection>;
     fn save(&self, connection: &Connection) -> bool;
     fn clear(&self) -> bool;
     fn mark_needs_reconnect(&self) -> bool;
@@ -372,17 +373,14 @@ pub(crate) struct MemoryConnections {
 }
 
 #[cfg(test)]
-impl MemoryConnections {
-    pub(crate) fn current(&self) -> Option<Connection> {
+impl ConnectionStore for MemoryConnections {
+    fn current(&self) -> Option<Connection> {
         self.saved
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
-}
 
-#[cfg(test)]
-impl ConnectionStore for MemoryConnections {
     fn save(&self, connection: &Connection) -> bool {
         *self
             .saved

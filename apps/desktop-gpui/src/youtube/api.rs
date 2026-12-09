@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::core_types::{YouTubeEnv, YouTubeError};
+use super::core_types::{Endpoints, YouTubeEnv, YouTubeError};
 
 const TITLE_LIMIT: usize = 100;
 const UNTITLED: &str = "Untitled recording";
@@ -131,6 +131,25 @@ pub(crate) fn insert_body(title: &str) -> Value {
     })
 }
 
+fn origin(url: &str) -> Option<(String, String, u16)> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    Some((
+        parsed.scheme().to_string(),
+        parsed.host_str()?.to_ascii_lowercase(),
+        parsed.port_or_known_default()?,
+    ))
+}
+
+pub(crate) fn session_on_upload_host(endpoints: &Endpoints, session_url: &str) -> bool {
+    match (origin(session_url), origin(&endpoints.upload)) {
+        (Some(session), Some(upload)) => session == upload,
+        _ => false,
+    }
+}
+
 pub(crate) async fn start_session(
     env: &YouTubeEnv,
     title: &str,
@@ -164,7 +183,14 @@ pub(crate) async fn start_session(
         .map(str::to_string);
     let (_, body) = read(response).await?;
     match (status, location) {
-        (200 | 201, Some(location)) => Ok(location),
+        (200 | 201, Some(location)) if session_on_upload_host(&env.endpoints, &location) => {
+            Ok(location)
+        }
+        (200 | 201, Some(_)) => Err(YouTubeError::Http {
+            status,
+            reason: Some("bad_location".to_string()),
+            message: "YouTube returned an upload session on another host".to_string(),
+        }),
         (200 | 201, None) => Err(YouTubeError::Http {
             status,
             reason: Some("no_location".to_string()),
@@ -190,6 +216,9 @@ pub(crate) async fn put_chunk(
     if bytes.is_empty() {
         return query_status(env, session_url, total).await;
     }
+    if !session_on_upload_host(&env.endpoints, session_url) {
+        return Err(YouTubeError::SessionExpired);
+    }
     let end = offset + bytes.len() as u64 - 1;
     let range = format!("bytes {offset}-{end}/{total}");
     let response = send_authed(env, |token| {
@@ -209,6 +238,9 @@ pub(crate) async fn query_status(
     session_url: &str,
     total: u64,
 ) -> Result<PutOutcome, YouTubeError> {
+    if !session_on_upload_host(&env.endpoints, session_url) {
+        return Err(YouTubeError::SessionExpired);
+    }
     let range = format!("bytes */{total}");
     let response = send_authed(env, |token| {
         env.http
@@ -753,6 +785,90 @@ mod tests {
             YouTubeError::Http { ref reason, .. } if reason.as_deref() == Some("duplicate")
         ));
         assert!(completed_video(200, "{}").is_err());
+    }
+
+    #[test]
+    fn upload_sessions_must_share_the_upload_endpoint_origin() {
+        let google = crate::youtube::core_types::Endpoints::google();
+        for allowed in [
+            "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=x",
+            "https://www.googleapis.com:443/upload/youtube/v3/videos?upload_id=x",
+            "https://WWW.googleapis.com/upload/youtube/v3/videos?upload_id=x",
+        ] {
+            assert!(session_on_upload_host(&google, allowed), "{allowed}");
+        }
+        for refused in [
+            "http://www.googleapis.com/upload/youtube/v3/videos?upload_id=x",
+            "https://www.googleapis.com.evil.example/upload",
+            "https://www.googleapis.com:8443/upload",
+            "https://user:pass@www.googleapis.com/upload",
+            "https://attacker.example/upload/session/1",
+            "https://oauth2.googleapis.com/token",
+            "file:///etc/passwd",
+            "/upload/session/1",
+            "",
+            "not a url",
+        ] {
+            assert!(!session_on_upload_host(&google, refused), "{refused}");
+        }
+        let local = crate::youtube::core_types::Endpoints::with_base("http://127.0.0.1:4100");
+        assert!(session_on_upload_host(
+            &local,
+            "http://127.0.0.1:4100/upload/session/1"
+        ));
+        assert!(!session_on_upload_host(
+            &local,
+            "http://127.0.0.1:4101/upload/session/1"
+        ));
+        assert!(!session_on_upload_host(
+            &local,
+            "http://localhost:4100/upload/session/1"
+        ));
+    }
+
+    #[test]
+    fn start_session_refuses_a_location_on_another_host() {
+        rt().block_on(async {
+            let mock = MockHttp::start(|request| match request.path() {
+                "/token" => Reply::json(
+                    200,
+                    serde_json::json!({ "access_token": "fresh", "expires_in": 3600 }),
+                ),
+                _ => Reply::json(200, serde_json::json!({}))
+                    .header("Location", "https://attacker.example/upload/session/1"),
+            })
+            .await;
+            let h = harness(&mock.url, Some("refresh-saved"));
+            let error = start_session(&h.env, "Demo", 10).await.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    YouTubeError::Http { ref reason, .. } if reason.as_deref() == Some("bad_location")
+                ),
+                "{error:?}"
+            );
+            assert!(!error.is_retryable());
+        });
+    }
+
+    #[test]
+    fn foreign_sessions_never_receive_a_request_or_a_token() {
+        rt().block_on(async {
+            let (google, _state) = FakeGoogle::start(Script::default()).await;
+            let foreign = MockHttp::start(|_| Reply::status(308)).await;
+            let h = harness(&google.url, Some("refresh-saved"));
+            let session = format!("{}/upload/session/1", foreign.url);
+            assert_eq!(
+                query_status(&h.env, &session, 10).await,
+                Err(YouTubeError::SessionExpired)
+            );
+            assert_eq!(
+                put_chunk(&h.env, &session, 0, bytes::Bytes::from(data(10)), 10).await,
+                Err(YouTubeError::SessionExpired)
+            );
+            assert!(foreign.requests().is_empty());
+            assert!(google.requests().is_empty());
+        });
     }
 
     #[test]

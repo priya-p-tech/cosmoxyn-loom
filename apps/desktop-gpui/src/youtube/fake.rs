@@ -16,6 +16,7 @@ pub(crate) const FAKE_CHANNEL_THUMBNAIL: &str = "https://yt3.example.invalid/ana
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChunkFault {
     Reset,
+    AcceptThenReset,
     Status(u16, Option<&'static str>),
     KeepOnly(u64),
     Unauthorized,
@@ -340,7 +341,7 @@ fn put(state: &mut FakeState, index: usize, request: &Request) -> Reply {
             state.sessions[index].gone = true;
             return google_error(404, Some("notFound"), "Upload session expired");
         }
-        Some(ChunkFault::KeepOnly(_)) | None => {}
+        Some(ChunkFault::KeepOnly(_) | ChunkFault::AcceptThenReset) | None => {}
     }
     if !authorized(state, request) {
         return unauthorized();
@@ -365,7 +366,11 @@ fn put(state: &mut FakeState, index: usize, request: &Request) -> Reply {
     if let Some(ChunkFault::KeepOnly(keep)) = fault {
         session.bytes.truncate(keep as usize);
     }
-    progress(state, index, total)
+    let reply = progress(state, index, total);
+    if fault == Some(ChunkFault::AcceptThenReset) {
+        return Reply::Reset;
+    }
+    reply
 }
 
 fn progress(state: &mut FakeState, index: usize, total: u64) -> Reply {
@@ -832,6 +837,52 @@ mod tests {
             let state = lock(&state);
             assert_eq!(state.sessions[0].bytes.len(), 301);
             assert!(state.script.chunk_faults.is_empty());
+            assert!(state.problems.is_empty(), "{:?}", state.problems);
+        });
+    }
+
+    #[test]
+    fn accept_then_reset_keeps_the_bytes_and_drops_the_answer() {
+        rt().block_on(async {
+            let (google, state) = FakeGoogle::start(Script {
+                chunk_faults: HashMap::from([
+                    (1, ChunkFault::AcceptThenReset),
+                    (2, ChunkFault::AcceptThenReset),
+                ]),
+                ..Script::default()
+            })
+            .await;
+            let client = client();
+            let token = exchange(&client, &google.url).await["access_token"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let data: Vec<u8> = (0..1000u32).map(|index| (index % 251) as u8).collect();
+            let session = start_session(&client, &google.url, &token, 1000).await;
+
+            assert!(
+                put_range(&client, &session, &token, &data, 0, 512)
+                    .await
+                    .is_err()
+            );
+            let fresh = reqwest::Client::new();
+            let partial = query(&fresh, &session, &token, 1000).await;
+            assert_eq!(partial.status(), 308);
+            assert_eq!(range(&partial).as_deref(), Some("bytes=0-511"));
+
+            assert!(
+                put_range(&fresh, &session, &token, &data, 512, 488)
+                    .await
+                    .is_err()
+            );
+            let done = query(&reqwest::Client::new(), &session, &token, 1000).await;
+            assert_eq!(done.status(), 200);
+            let body: Value = done.json().await.unwrap();
+            assert_eq!(body["id"], "vid1");
+
+            let state = lock(&state);
+            assert_eq!(state.completed(), vec![("vid1".to_string(), data)]);
+            assert_eq!(state.sessions.len(), 1);
             assert!(state.problems.is_empty(), "{:?}", state.problems);
         });
     }

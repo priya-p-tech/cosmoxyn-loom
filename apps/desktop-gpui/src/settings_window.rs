@@ -1320,11 +1320,21 @@ impl SettingsWindow {
     }
 
     fn share_recording(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::youtube::core_types::ClientConfig::from_build().is_none()
-            || !crate::youtube::status::connected()
-        {
-            cx.defer(|cx| crate::app_windows::open_settings(Page::YouTube, cx));
-            return;
+        match recording_share::library_share_gate(
+            crate::youtube::core_types::ClientConfig::from_build().is_some(),
+            crate::youtube::status::connected(),
+            store::auth_snapshot().signed_in(),
+        ) {
+            recording_share::LibraryShareGate::SignIn => {
+                SignIn::global(cx)
+                    .update(cx, |sign_in, cx| sign_in.start(SignInOrigin::Settings, cx));
+                return;
+            }
+            recording_share::LibraryShareGate::OpenYouTube => {
+                cx.defer(|cx| crate::app_windows::open_settings(Page::YouTube, cx));
+                return;
+            }
+            recording_share::LibraryShareGate::Share => {}
         }
         cx.spawn_in(window, async move |_, cx| {
             let route_path = path.clone();
@@ -1437,9 +1447,12 @@ impl SettingsWindow {
 
     fn sign_in_to_finish_sharing(&mut self, cx: &mut Context<Self>) {
         let sign_in = SignIn::global(cx);
-        if sign_in.read(cx).is_pending() || store::auth_snapshot().signed_in() {
+        let step = recording_share::finish_sharing_step(
+            sign_in.read(cx).is_pending(),
+            store::auth_snapshot().signed_in(),
+        );
+        if step == recording_share::FinishSharing::SignInAgain {
             crate::youtube::upload::retry_links_now();
-            return;
         }
         sign_in.update(cx, |sign_in, cx| sign_in.start(SignInOrigin::Settings, cx));
     }

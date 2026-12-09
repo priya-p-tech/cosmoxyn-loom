@@ -13,6 +13,7 @@ use cap_project::RecordingMeta;
 use tokio::sync::watch;
 
 use super::{
+    core_types::Connection,
     job::{
         CHUNK_SIZE, JobDeps, JobError, Progress, RetryPolicy, Stop, StopReason, run_job,
         tokio_sleep,
@@ -44,7 +45,9 @@ pub(crate) struct Manager {
     deps: DepsFactory,
     dirs: DirsFn,
     server_retry: Duration,
+    busy_retry: Duration,
     running: Mutex<HashMap<PathBuf, Running>>,
+    busy: Mutex<HashMap<PathBuf, Instant>>,
     progress: Mutex<HashMap<PathBuf, watch::Sender<Option<Progress>>>>,
     server_tries: Mutex<HashMap<PathBuf, Instant>>,
     renders: Mutex<HashMap<PathBuf, Arc<AtomicBool>>>,
@@ -72,12 +75,19 @@ fn read_existing(project: &Path) -> Result<LoomUpload, String> {
 }
 
 impl Manager {
-    pub(crate) fn new(deps: DepsFactory, dirs: DirsFn, server_retry: Duration) -> Arc<Self> {
+    pub(crate) fn new(
+        deps: DepsFactory,
+        dirs: DirsFn,
+        server_retry: Duration,
+        busy_retry: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             deps,
             dirs,
             server_retry,
+            busy_retry,
             running: Mutex::default(),
+            busy: Mutex::default(),
             progress: Mutex::default(),
             server_tries: Mutex::default(),
             renders: Mutex::default(),
@@ -130,7 +140,7 @@ impl Manager {
         let mut uploads = Vec::new();
         for project in projects_in(dirs) {
             let project_key = key(&project);
-            if lock(&self.running).contains_key(&project_key) {
+            if lock(&self.running).contains_key(&project_key) || self.held_elsewhere(&project_key) {
                 continue;
             }
             let Ok(Some(mut upload)) = state::read(&project) else {
@@ -166,6 +176,18 @@ impl Manager {
             && let Ok(Some(upload)) = state::read(&project)
         {
             self.spawn(&project, &upload, true);
+        }
+    }
+
+    fn held_elsewhere(&self, project_key: &Path) -> bool {
+        let mut busy = lock(&self.busy);
+        match busy.get(project_key) {
+            Some(since) if since.elapsed() < self.busy_retry => true,
+            Some(_) => {
+                busy.remove(project_key);
+                false
+            }
+            None => false,
         }
     }
 
@@ -210,6 +232,14 @@ impl Manager {
     fn finished(&self, project: &Path, result: &Result<String, JobError>) {
         let project_key = key(project);
         lock(&self.running).remove(&project_key);
+        if let Some(sender) = lock(&self.progress).get(&project_key) {
+            sender.send_replace(None);
+        }
+        if matches!(result, Err(JobError::Busy)) {
+            lock(&self.busy).insert(project_key, Instant::now());
+            return;
+        }
+        lock(&self.busy).remove(&project_key);
         match result {
             Err(JobError::ServerPending(_)) => {
                 lock(&self.server_tries).insert(project_key.clone(), Instant::now());
@@ -217,9 +247,6 @@ impl Manager {
             _ => {
                 lock(&self.server_tries).remove(&project_key);
             }
-        }
-        if let Some(sender) = lock(&self.progress).get(&project_key) {
-            sender.send_replace(None);
         }
         state::CHANGED.notify_one();
         self.wake();
@@ -245,11 +272,23 @@ impl Manager {
         upload: &LoomUpload,
         cancel: Arc<AtomicBool>,
     ) -> Result<(), String> {
-        let project_key = key(project);
-        if lock(&self.running).contains_key(&project_key) {
-            return Err("This recording is already uploading".to_string());
+        if upload.server.owner_id.trim().is_empty() || upload.server.server_url.trim().is_empty() {
+            return Err("Sign in to share".to_string());
         }
-        lock(&self.renders).insert(project_key.clone(), cancel);
+        let project_key = key(project);
+        {
+            let mut renders = lock(&self.renders);
+            if renders.contains_key(&project_key) || lock(&self.running).contains_key(&project_key)
+            {
+                return Err("This recording is already being shared".to_string());
+            }
+            if let Ok(Some(existing)) = state::read(project)
+                && !can_render_again(&existing)
+            {
+                return Err("This recording is already shared or uploading".to_string());
+            }
+            renders.insert(project_key.clone(), cancel);
+        }
         if let Err(error) = state::write(project, upload) {
             lock(&self.renders).remove(&project_key);
             return Err(error);
@@ -311,7 +350,21 @@ impl Manager {
         Ok(())
     }
 
-    pub(crate) fn retry(&self, project: &Path) -> Result<RetryRoute, String> {
+    pub(crate) fn holds_output(&self, project: &Path) -> bool {
+        self.is_active(project)
+            || state::read(project).ok().flatten().is_some_and(|upload| {
+                matches!(
+                    upload.phase,
+                    Phase::Queued | Phase::Uploading | Phase::WaitingForNetwork | Phase::Paused
+                )
+            })
+    }
+
+    pub(crate) fn retry(
+        &self,
+        project: &Path,
+        channel: Option<&Connection>,
+    ) -> Result<RetryRoute, String> {
         let mut upload = read_existing(project)?;
         if !matches!(upload.phase, Phase::Failed | Phase::Paused) {
             return Ok(RetryRoute::Queued);
@@ -319,10 +372,21 @@ impl Manager {
         let needs_render = upload.file.is_none()
             || upload.last_error.as_ref().is_some_and(|error| {
                 error.code.starts_with("render_")
-                    || matches!(error.code.as_str(), "file_missing" | "disk_space")
+                    || matches!(
+                        error.code.as_str(),
+                        "file_missing" | "file_changed" | "disk_space"
+                    )
             });
         if needs_render && upload.youtube.video_id.is_none() {
             return Ok(RetryRoute::Render);
+        }
+        if let Some(channel) = channel
+            && upload.youtube.video_id.is_none()
+            && channel.channel_id != upload.youtube.channel_id
+        {
+            upload.youtube.channel_id = channel.channel_id.clone();
+            upload.youtube.channel_title = channel.channel_title.clone();
+            upload.drop_session();
         }
         upload.phase = if upload.youtube.video_id.is_some() {
             Phase::SavingLink
@@ -359,6 +423,14 @@ impl Manager {
     }
 }
 
+fn can_render_again(existing: &LoomUpload) -> bool {
+    existing.youtube.video_id.is_none()
+        && matches!(
+            existing.phase,
+            Phase::Failed | Phase::Paused | Phase::Rendering
+        )
+}
+
 fn projects_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut projects = Vec::new();
@@ -383,6 +455,7 @@ pub(crate) fn manager() -> &'static Arc<Manager> {
             Arc::new(live_deps),
             Arc::new(crate::library::known_recordings_dirs),
             SERVER_RETRY_EVERY,
+            RECONCILE_EVERY,
         )
     })
 }
@@ -482,7 +555,8 @@ pub(crate) fn begin_render(
     let owner = crate::store::store_section("auth")
         .get("user_id")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
+        .filter(|owner| !owner.trim().is_empty() && snapshot.signed_in())
+        .ok_or_else(|| "Sign in to share".to_string())?
         .to_string();
     let upload = LoomUpload::rendering(
         origin,
@@ -595,7 +669,11 @@ async fn render_in_background(project: &Path, cancel: Arc<AtomicBool>) -> Result
 }
 
 pub(crate) fn retry(project: &Path) -> Result<RetryRoute, String> {
-    manager().retry(project)
+    manager().retry(project, status::connection().as_ref())
+}
+
+pub(crate) fn holds_output(project: &Path) -> bool {
+    manager().holds_output(project)
 }
 
 pub(crate) fn cancel(project: &Path) -> Result<(), String> {
@@ -688,6 +766,7 @@ mod tests {
         Manager::new(
             Arc::new(move |_| Ok(Arc::new(deps_at(&google, &server)))),
             Arc::new(move || dirs.clone()),
+            Duration::ZERO,
             Duration::ZERO,
         )
     }
@@ -827,7 +906,7 @@ mod tests {
             manager.reconcile_in(&dirs(&rig));
             assert!(!manager.is_running(&project));
 
-            assert_eq!(manager.retry(&project), Ok(RetryRoute::Queued));
+            assert_eq!(manager.retry(&project, None), Ok(RetryRoute::Queued));
             drain(&manager, &dirs(&rig)).await;
             assert_eq!(read(&project).phase, Phase::Shared);
             assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 1);
@@ -864,6 +943,7 @@ mod tests {
                 Arc::new(move |_| Ok(Arc::new(deps_at(&google, &server)))),
                 Arc::new(Vec::new),
                 Duration::from_secs(3600),
+                Duration::ZERO,
             );
             manager.reconcile_in(&dirs(&rig));
             settle(&manager).await;
@@ -893,6 +973,7 @@ mod tests {
                 Arc::new(move |_| Ok(Arc::new(deps_at(&google, &server)))),
                 Arc::new(Vec::new),
                 Duration::from_secs(3600),
+                Duration::ZERO,
             );
             manager.reconcile_in(&dirs(&rig));
             settle(&manager).await;
@@ -917,6 +998,7 @@ mod tests {
             rendering.phase = Phase::Rendering;
             state::write(&stale, &rendering).unwrap();
             let live = rig.project("live", "Live", 1_000);
+            state::remove(&live).unwrap();
             let manager = manager_for(&rig);
             let cancel = Arc::new(AtomicBool::new(false));
             manager
@@ -928,7 +1010,7 @@ mod tests {
             assert_eq!(failed.phase, Phase::Failed);
             assert_eq!(failed.last_error.unwrap().code, "render_interrupted");
             assert_eq!(read(&live).phase, Phase::Rendering);
-            assert_eq!(manager.retry(&stale), Ok(RetryRoute::Render));
+            assert_eq!(manager.retry(&stale, None), Ok(RetryRoute::Render));
 
             manager.render_progress(&live, 5, 10);
             let status =
@@ -964,6 +1046,7 @@ mod tests {
             rendering.phase = Phase::Rendering;
             rendering.file = None;
             rendering.youtube.session_url = Some("http://old/session".into());
+            state::remove(&project).unwrap();
             let manager = manager_for(&rig);
             manager
                 .begin_render(&project, &rendering, Arc::new(AtomicBool::new(false)))
@@ -996,6 +1079,7 @@ mod tests {
             let manager = Manager::new(
                 Arc::new(|_| Err(StoredError::new("youtube_not_connected", "x"))),
                 Arc::new(Vec::new),
+                Duration::ZERO,
                 Duration::ZERO,
             );
             manager.reconcile_in(&dirs(&rig));
@@ -1084,6 +1168,487 @@ mod tests {
 
     fn read_or(project: &Path, fallback: LoomUpload) -> LoomUpload {
         state::read(project).unwrap().unwrap_or(fallback)
+    }
+
+    fn rendering_for(rig: &Rig) -> LoomUpload {
+        LoomUpload::rendering(
+            Origin::Library,
+            "Render",
+            fake::FAKE_CHANNEL_ID,
+            fake::FAKE_CHANNEL_TITLE,
+            &rig.server.url,
+            "user-1",
+        )
+    }
+
+    fn bare_project(rig: &Rig, name: &str) -> PathBuf {
+        let project = rig.root.path().join(format!("{name}.cap"));
+        std::fs::create_dir_all(project.join("output")).unwrap();
+        std::fs::write(
+            project.join("recording-meta.json"),
+            serde_json::json!({ "pretty_name": name, "sharing": null, "segments": [] }).to_string(),
+        )
+        .unwrap();
+        project
+    }
+
+    #[test]
+    fn busy_project_is_left_alone_until_the_next_reconcile() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let locked = rig.project("locked", "Locked", TEST_SIZE);
+            let other = rig.project("other", "Other", 300_000);
+            let mut later = read(&other);
+            later.queued_at = read(&locked).queued_at + 1;
+            state::write(&other, &later).unwrap();
+            let google = rig.google.url.clone();
+            let server = rig.server.url.clone();
+            let manager = Manager::new(
+                Arc::new(move |_| Ok(Arc::new(deps_at(&google, &server)))),
+                Arc::new(Vec::new),
+                Duration::ZERO,
+                Duration::from_millis(500),
+            );
+            let held = state::try_lock(&locked).unwrap();
+            manager.reconcile_in(&dirs(&rig));
+            assert!(manager.is_running(&locked));
+            settle(&manager).await;
+            assert!(!manager.is_running(&locked));
+            let woke =
+                tokio::time::timeout(Duration::from_millis(20), manager.wake.notified()).await;
+            assert!(woke.is_err(), "a busy project woke the manager at once");
+
+            manager.reconcile_in(&dirs(&rig));
+            assert!(
+                !manager.is_running(&locked),
+                "the busy project was retried at once"
+            );
+            assert!(
+                manager.is_running(&other),
+                "the next queued share did not run"
+            );
+            drain(&manager, &[]).await;
+            assert_eq!(read(&other).phase, Phase::Shared);
+            manager.reconcile_in(&dirs(&rig));
+            assert!(!manager.is_running(&locked));
+            assert_eq!(read(&locked).phase, Phase::Queued);
+
+            drop(held);
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drain(&manager, &dirs(&rig)).await;
+            assert_eq!(read(&locked).phase, Phase::Shared);
+            assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 2);
+        });
+    }
+
+    #[test]
+    fn a_second_begin_render_for_the_same_project_is_refused() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = bare_project(&rig, "double");
+            let manager = manager_for(&rig);
+            let first = Arc::new(AtomicBool::new(false));
+            let second = Arc::new(AtomicBool::new(false));
+            manager
+                .begin_render(&project, &rendering_for(&rig), first.clone())
+                .unwrap();
+            let written = read(&project);
+            assert!(
+                manager
+                    .begin_render(&project, &rendering_for(&rig), second.clone())
+                    .is_err()
+            );
+            assert_eq!(read(&project).queued_at, written.queued_at);
+            manager.cancel(&project).unwrap();
+            assert!(first.load(Ordering::Acquire));
+            assert!(!second.load(Ordering::Acquire));
+        });
+    }
+
+    #[test]
+    fn begin_render_keeps_an_existing_youtube_video() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for phase in [
+                Phase::SavingLink,
+                Phase::Queued,
+                Phase::Paused,
+                Phase::Failed,
+                Phase::Shared,
+            ] {
+                let project = rig.project(&format!("{phase:?}").to_lowercase(), "Kept", 1_000);
+                let mut kept = read(&project);
+                kept.phase = phase;
+                kept.youtube.video_id = Some("vid1".into());
+                state::write(&project, &kept).unwrap();
+                assert!(
+                    manager
+                        .begin_render(&project, &rendering_for(&rig), Arc::default())
+                        .is_err(),
+                    "{phase:?}"
+                );
+                assert_eq!(read(&project).youtube.video_id.as_deref(), Some("vid1"));
+                assert_eq!(read(&project).phase, phase);
+                assert!(!manager.is_active(&project));
+            }
+        });
+    }
+
+    #[test]
+    fn begin_render_refuses_a_share_that_is_still_moving() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for phase in [
+                Phase::Queued,
+                Phase::Uploading,
+                Phase::WaitingForNetwork,
+                Phase::SavingLink,
+                Phase::Shared,
+            ] {
+                let project = rig.project(&format!("moving{phase:?}").to_lowercase(), "M", 1_000);
+                let mut moving = read(&project);
+                moving.phase = phase;
+                moving.youtube.session_url = Some(format!("{}/upload/session/9", rig.google.url));
+                state::write(&project, &moving).unwrap();
+                assert!(
+                    manager
+                        .begin_render(&project, &rendering_for(&rig), Arc::default())
+                        .is_err(),
+                    "{phase:?}"
+                );
+                assert_eq!(read(&project).phase, phase);
+            }
+        });
+    }
+
+    #[test]
+    fn begin_render_restarts_a_failed_paused_or_stale_share_without_a_video() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for phase in [Phase::Failed, Phase::Paused, Phase::Rendering] {
+                let project = rig.project(&format!("again{phase:?}").to_lowercase(), "A", 1_000);
+                let mut old = read(&project);
+                old.phase = phase;
+                state::write(&project, &old).unwrap();
+                manager
+                    .begin_render(&project, &rendering_for(&rig), Arc::default())
+                    .unwrap();
+                assert_eq!(read(&project).phase, Phase::Rendering, "{phase:?}");
+                manager.render_cancelled(&project).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn begin_render_needs_an_owner_and_a_server() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            let project = bare_project(&rig, "nobody");
+            let mut unowned = rendering_for(&rig);
+            unowned.server.owner_id = String::new();
+            assert!(
+                manager
+                    .begin_render(&project, &unowned, Arc::default())
+                    .is_err()
+            );
+            let mut serverless = rendering_for(&rig);
+            serverless.server.server_url = " ".into();
+            assert!(
+                manager
+                    .begin_render(&project, &serverless, Arc::default())
+                    .is_err()
+            );
+            assert_eq!(state::read(&project), Ok(None));
+            assert!(!manager.is_active(&project));
+        });
+    }
+
+    #[test]
+    fn signed_out_library_share_is_refused_before_any_state() {
+        let _store = crate::loom_mock::TempStore::signed_out();
+        assert!(status::save_connection(
+            &crate::youtube::core_types::testing::connection()
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        assert!(begin_render(dir.path(), Origin::Library, cancel).is_err());
+        assert_eq!(state::read(dir.path()), Ok(None));
+        assert!(!is_active(dir.path()));
+    }
+
+    #[test]
+    fn signed_in_library_share_captures_the_owner() {
+        let _store = crate::loom_mock::TempStore::signed_in("http://127.0.0.1:9", "k-1", "user-7");
+        assert!(status::save_connection(
+            &crate::youtube::core_types::testing::connection()
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        begin_render(dir.path(), Origin::Library, Arc::default()).unwrap();
+        let rendering = state::read(dir.path()).unwrap().unwrap();
+        assert_eq!(rendering.server.owner_id, "user-7");
+        assert_eq!(rendering.server.server_url, "http://127.0.0.1:9");
+        assert_eq!(rendering.youtube.channel_id, fake::FAKE_CHANNEL_ID);
+        assert_eq!(rendering.origin, Origin::Library);
+        render_cancelled(dir.path()).unwrap();
+        assert_eq!(state::read(dir.path()), Ok(None));
+    }
+
+    #[test]
+    fn a_share_needs_a_live_youtube_connection() {
+        let _store = crate::loom_mock::TempStore::signed_in("http://127.0.0.1:9", "k-1", "user-7");
+        let dir = tempfile::tempdir().unwrap();
+        assert!(begin_render(dir.path(), Origin::Library, Arc::default()).is_err());
+        let mut stale = crate::youtube::core_types::testing::connection();
+        stale.needs_reconnect = true;
+        assert!(status::save_connection(&stale));
+        assert!(begin_render(dir.path(), Origin::Library, Arc::default()).is_err());
+        assert_eq!(state::read(dir.path()), Ok(None));
+    }
+
+    #[test]
+    fn retry_moves_an_unuploaded_share_to_the_connected_channel() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("rebind", "Rebind", TEST_SIZE);
+            let mut failed = read(&project);
+            failed.youtube.channel_id = "UCold".into();
+            failed.youtube.channel_title = "Old".into();
+            failed.youtube.session_url = Some(format!("{}/upload/session/7", rig.google.url));
+            failed.youtube.bytes_confirmed = TEST_CHUNK;
+            failed.fail(StoredError::new("channel_changed", "switched"));
+            state::write(&project, &failed).unwrap();
+            let manager = manager_for(&rig);
+            let current = crate::youtube::core_types::testing::connection();
+            assert_eq!(
+                manager.retry(&project, Some(&current)),
+                Ok(RetryRoute::Queued)
+            );
+            let queued = read(&project);
+            assert_eq!(queued.phase, Phase::Queued);
+            assert_eq!(queued.youtube.channel_id, fake::FAKE_CHANNEL_ID);
+            assert_eq!(queued.youtube.channel_title, fake::FAKE_CHANNEL_TITLE);
+            assert_eq!(queued.youtube.session_url, None);
+            assert_eq!(queued.youtube.bytes_confirmed, 0);
+            drain(&manager, &dirs(&rig)).await;
+            assert_eq!(read(&project).phase, Phase::Shared);
+            assert_eq!(
+                fake::lock(&rig.server_state).posts[0]["channelId"],
+                fake::FAKE_CHANNEL_ID
+            );
+        });
+    }
+
+    #[test]
+    fn retry_keeps_the_channel_of_an_uploaded_video_and_a_matching_session() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            let mut other = crate::youtube::core_types::testing::connection();
+            other.channel_id = "UCnew".into();
+
+            let uploaded = rig.project("uploaded", "Uploaded", 1_000);
+            let mut failed = read(&uploaded);
+            failed.youtube.video_id = Some("vid1".into());
+            failed.fail(StoredError::new("conflict", "taken"));
+            state::write(&uploaded, &failed).unwrap();
+            assert_eq!(
+                manager.retry(&uploaded, Some(&other)),
+                Ok(RetryRoute::Queued)
+            );
+            let saving = read(&uploaded);
+            assert_eq!(saving.phase, Phase::SavingLink);
+            assert_eq!(saving.youtube.channel_id, fake::FAKE_CHANNEL_ID);
+
+            let same = rig.project("same", "Same", 1_000);
+            let session = format!("{}/upload/session/3", rig.google.url);
+            let mut paused = read(&same);
+            paused.phase = Phase::Paused;
+            paused.youtube.session_url = Some(session.clone());
+            paused.youtube.bytes_confirmed = 10;
+            state::write(&same, &paused).unwrap();
+            let current = crate::youtube::core_types::testing::connection();
+            assert_eq!(manager.retry(&same, Some(&current)), Ok(RetryRoute::Queued));
+            let queued = read(&same);
+            assert_eq!(
+                queued.youtube.session_url.as_deref(),
+                Some(session.as_str())
+            );
+            assert_eq!(queued.youtube.bytes_confirmed, 10);
+        });
+    }
+
+    #[test]
+    fn a_changed_file_is_rendered_again_on_retry() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("changed", "Changed", 1_000);
+            let mut failed = read(&project);
+            failed.fail(StoredError::new("file_changed", "changed"));
+            state::write(&project, &failed).unwrap();
+            let manager = manager_for(&rig);
+            assert_eq!(manager.retry(&project, None), Ok(RetryRoute::Render));
+            let status = ShareStatus::from_state(&read(&project), None, None);
+            assert!(status.can_retry());
+        });
+    }
+
+    #[test]
+    fn the_rendered_file_is_held_while_a_share_may_still_read_it() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            let free = bare_project(&rig, "free");
+            assert!(!manager.holds_output(&free));
+            manager
+                .begin_render(&free, &rendering_for(&rig), Arc::default())
+                .unwrap();
+            assert!(manager.holds_output(&free));
+            manager.render_cancelled(&free).unwrap();
+            assert!(!manager.holds_output(&free));
+            for (phase, held) in [
+                (Phase::Queued, true),
+                (Phase::Uploading, true),
+                (Phase::WaitingForNetwork, true),
+                (Phase::Paused, true),
+                (Phase::Rendering, false),
+                (Phase::Failed, false),
+                (Phase::SavingLink, false),
+                (Phase::Shared, false),
+            ] {
+                let project = rig.project(&format!("held{phase:?}").to_lowercase(), "H", 1_000);
+                let mut saved = read(&project);
+                saved.phase = phase;
+                state::write(&project, &saved).unwrap();
+                assert_eq!(manager.holds_output(&project), held, "{phase:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn reconcile_leaves_paused_failed_and_shared_shares_alone() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for phase in [Phase::Paused, Phase::Failed, Phase::Shared] {
+                let project = rig.project(&format!("idle{phase:?}").to_lowercase(), "I", 1_000);
+                let mut idle = read(&project);
+                idle.phase = phase;
+                idle.server.watch_url = Some("https://loom.example/v/x".into());
+                state::write(&project, &idle).unwrap();
+            }
+            manager.reconcile_in(&dirs(&rig));
+            assert!(lock(&manager.running).is_empty());
+            assert!(rig.google.requests().is_empty());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reconcile_skips_unreadable_state_files() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let corrupt = rig.project("corrupt", "Corrupt", 1_000);
+            std::fs::write(corrupt.join(state::STATE_FILE), b"{not json").unwrap();
+            let linked = rig.project("linked", "Linked", 1_000);
+            let elsewhere = rig.root.path().join("elsewhere.json");
+            std::fs::rename(linked.join(state::STATE_FILE), &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, linked.join(state::STATE_FILE)).unwrap();
+            let manager = manager_for(&rig);
+            manager.reconcile_in(&dirs(&rig));
+            assert!(lock(&manager.running).is_empty());
+            assert!(rig.google.requests().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_folder_listed_twice_runs_one_job_per_recording() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let project = rig.project("twice", "Twice", 300_000);
+            let manager = manager_for(&rig);
+            let doubled = vec![rig.root.path().to_path_buf(), rig.root.path().join(".")];
+            drain(&manager, &doubled).await;
+            assert_eq!(read(&project).phase, Phase::Shared);
+            assert_eq!(rig.google.count("POST", "/upload/youtube/v3/videos"), 1);
+            assert_eq!(fake::lock(&rig.server_state).posts.len(), 1);
+        });
+    }
+
+    #[test]
+    fn cancel_and_retry_leave_a_saved_link_alone() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for phase in [Phase::SavingLink, Phase::Shared] {
+                let project = rig.project(&format!("keep{phase:?}").to_lowercase(), "K", 1_000);
+                let mut kept = read(&project);
+                kept.phase = phase;
+                kept.youtube.video_id = Some("vid1".into());
+                state::write(&project, &kept).unwrap();
+                manager.cancel(&project).unwrap();
+                assert_eq!(read(&project).phase, phase);
+                assert_eq!(manager.retry(&project, None), Ok(RetryRoute::Queued));
+                assert_eq!(read(&project).phase, phase);
+            }
+            let missing = bare_project(&rig, "missing");
+            assert!(manager.cancel(&missing).is_err());
+            assert!(manager.retry(&missing, None).is_err());
+        });
+    }
+
+    #[test]
+    fn render_failures_route_retry_back_to_a_render() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            for code in ["render_failed", "disk_space", "file_missing"] {
+                let project = bare_project(&rig, code);
+                manager
+                    .begin_render(&project, &rendering_for(&rig), Arc::default())
+                    .unwrap();
+                manager
+                    .render_failed(&project, StoredError::new(code, "x"))
+                    .unwrap();
+                let failed = read(&project);
+                assert_eq!(failed.phase, Phase::Failed);
+                assert!(!manager.is_active(&project));
+                assert_eq!(
+                    manager.retry(&project, None),
+                    Ok(RetryRoute::Render),
+                    "{code}"
+                );
+                manager
+                    .begin_render(&project, &rendering_for(&rig), Arc::default())
+                    .unwrap();
+                manager.render_cancelled(&project).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn shutdown_stops_renders_and_running_jobs() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            let rendering = bare_project(&rig, "rendering");
+            let flag = Arc::new(AtomicBool::new(false));
+            manager
+                .begin_render(&rendering, &rendering_for(&rig), flag.clone())
+                .unwrap();
+            let uploading = rig.project("uploading", "Uploading", TEST_SIZE);
+            let mut progress = manager.subscribe(&uploading);
+            manager.reconcile_in(&dirs(&rig));
+            wait_for_bytes(&mut progress, TEST_CHUNK).await;
+            manager.shutdown().await;
+            assert!(flag.load(Ordering::Acquire));
+            assert!(lock(&manager.running).is_empty());
+            assert_eq!(read(&uploading).phase, Phase::Uploading);
+            assert!(read(&uploading).youtube.session_url.is_some());
+        });
     }
 
     #[test]

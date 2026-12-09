@@ -505,6 +505,77 @@ mod tests {
     }
 
     #[test]
+    fn create_video_reads_the_server_contract_error_fixtures() {
+        rt().block_on(async {
+            let cases = [
+                (
+                    401,
+                    include_str!(
+                        "../../../../loom-server/contract/fixtures/error-unauthorized.json"
+                    ),
+                    RecordError::SignedOut,
+                ),
+                (
+                    409,
+                    include_str!("../../../../loom-server/contract/fixtures/error-conflict.json"),
+                    RecordError::Conflict(
+                        "This Idempotency-Key was already used for a different comment".into(),
+                    ),
+                ),
+                (
+                    400,
+                    include_str!("../../../../loom-server/contract/fixtures/error-validation.json"),
+                    RecordError::Validation("Title can't be empty".into()),
+                ),
+                (
+                    413,
+                    include_str!(
+                        "../../../../loom-server/contract/fixtures/error-payload-too-large.json"
+                    ),
+                    RecordError::Validation("payload_too_large".into()),
+                ),
+            ];
+            for (status, fixture, expected) in cases {
+                let body: serde_json::Value = serde_json::from_str(fixture).unwrap();
+                let mock = MockHttp::start(move |_| Reply::json(status, body.clone())).await;
+                let error = RecordApi::new(&mock.url, "k")
+                    .create_video(&NewVideo::build(&state("x"), "vid1", None))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error, expected, "{status}");
+                assert_eq!(mock.count("POST", "/api/videos"), 1, "{status}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_created_video_from_the_contract_fixture_gives_the_watch_link() {
+        rt().block_on(async {
+            let template: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../loom-server/contract/fixtures/video.json"
+            ))
+            .unwrap();
+            let id = template["id"].as_str().unwrap().to_string();
+            let mock = MockHttp::start(move |request| {
+                let mut body = template.clone();
+                body["watchUrl"] = json!(format!(
+                    "http://{}/v/{}",
+                    request.header("host").unwrap_or("127.0.0.1"),
+                    template["id"].as_str().unwrap_or_default()
+                ));
+                Reply::json(201, body)
+            })
+            .await;
+            let created = RecordApi::new(&mock.url, "k")
+                .create_video(&NewVideo::build(&state("x"), "vid1", None))
+                .await
+                .unwrap();
+            assert_eq!(created.id, id);
+            assert_eq!(created.watch_url, format!("{}/v/{id}", mock.url));
+        });
+    }
+
+    #[test]
     fn unreachable_or_hanging_servers_are_retryable() {
         rt().block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

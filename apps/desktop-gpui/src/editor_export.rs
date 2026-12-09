@@ -613,6 +613,31 @@ fn format_duration(seconds: f64) -> String {
     }
 }
 
+fn export_extension(format: ExportFormatKind, cursor_only: bool) -> &'static str {
+    if cursor_only {
+        "mov"
+    } else if format == ExportFormatKind::Gif {
+        "gif"
+    } else {
+        "mp4"
+    }
+}
+
+fn output_beside_share(
+    save_path: Option<PathBuf>,
+    project_path: &Path,
+    extension: &str,
+    share_holds_output: bool,
+) -> Option<PathBuf> {
+    save_path.or_else(|| {
+        share_holds_output.then(|| {
+            project_path
+                .join("output")
+                .join(format!("export.{extension}"))
+        })
+    })
+}
+
 fn export_file_name(pretty_name: &str, extension: &str) -> String {
     let mut name = sanitize_filename::sanitize_with_options(
         pretty_name,
@@ -1087,14 +1112,8 @@ impl EditorWindow {
         cx.notify();
 
         ui.export_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let ext = export_extension(format, cursor_only);
             let save_path = if destination == ExportDestination::File {
-                let ext = if cursor_only {
-                    "mov"
-                } else if format == ExportFormatKind::Gif {
-                    "gif"
-                } else {
-                    "mp4"
-                };
                 let default = export_file_name(&pretty_name, ext);
                 let chosen: Result<Option<PathBuf>, String> = match std::env::var_os("CAP_GPUI_AUTO_EXPORT") {
                     Some(path) => Ok(Some(PathBuf::from(path))),
@@ -1133,6 +1152,13 @@ impl EditorWindow {
             } else {
                 None
             };
+            let notify_file_save = save_path.is_some();
+            let save_path = output_beside_share(
+                save_path,
+                &project_path,
+                ext,
+                crate::youtube::upload::holds_output(&project_path),
+            );
 
             let output = save_path.clone().unwrap_or_else(|| project_path.join("output"));
             let resources = ExportResources::new(vec![DiskBudget {
@@ -1168,7 +1194,6 @@ impl EditorWindow {
                 return;
             }
 
-            let notify_file_save = save_path.is_some();
             let (progress_tx, progress_rx) = flume::unbounded::<(u32, u32)>();
             let export_cancel = cancel.clone();
             let export = gpui_tokio::Tokio::spawn(cx, async move {
@@ -3573,6 +3598,43 @@ fn export_progress(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_export_without_a_file_never_overwrites_a_shared_render() {
+        let project = std::path::Path::new("/recordings/demo.cap");
+        let shared = project.join("output/result.mp4");
+        for extension in ["mp4", "gif", "mov"] {
+            let redirected = super::output_beside_share(None, project, extension, true).unwrap();
+            assert_ne!(redirected.with_extension("mp4"), shared, "{extension}");
+            assert_eq!(redirected.parent(), Some(project.join("output").as_path()));
+            assert_eq!(
+                redirected.extension().and_then(|ext| ext.to_str()),
+                Some(extension)
+            );
+        }
+        assert_eq!(
+            super::output_beside_share(None, project, "mp4", false),
+            None
+        );
+        let chosen = std::path::PathBuf::from("/Users/a/Desktop/demo.mp4");
+        assert_eq!(
+            super::output_beside_share(Some(chosen.clone()), project, "mp4", true),
+            Some(chosen.clone())
+        );
+        assert_eq!(
+            super::output_beside_share(Some(chosen.clone()), project, "mp4", false),
+            Some(chosen)
+        );
+    }
+
+    #[test]
+    fn export_extension_follows_format_and_cursor_mode() {
+        use super::{ExportFormatKind, export_extension};
+        assert_eq!(export_extension(ExportFormatKind::Mp4, false), "mp4");
+        assert_eq!(export_extension(ExportFormatKind::Gif, false), "gif");
+        assert_eq!(export_extension(ExportFormatKind::Mp4, true), "mov");
+        assert_eq!(export_extension(ExportFormatKind::Gif, true), "mov");
+    }
+
     #[test]
     fn export_progress_does_not_restart_when_turbo_falls_back() {
         let (tx, rx) = flume::unbounded();
