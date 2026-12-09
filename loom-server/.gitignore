@@ -1,0 +1,8 @@
+node_modules/
+dist/
+public/js/
+playwright-report/
+test-results/
+e2e/.state.json
+e2e/.server.log
+.env

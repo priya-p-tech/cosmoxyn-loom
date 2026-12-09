@@ -12,7 +12,7 @@ Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`);
 - [ ] S5: Render wake time (human, after deploy)
 
 ## Phase 1 — server (loom-server/)
-- [ ] W2: scaffold, config, /healthz, Vitest, in-memory MongoDB (SV-01, SV-02)
+- [x] W2: scaffold, config, /healthz, Vitest, in-memory MongoDB (SV-01, SV-02) — `npm run lint`, `npm run typecheck`, `npm test` green (83 tests)
 - [ ] W3: Google sign-in flow and API keys (SV-03..SV-11)
 - [ ] W4: videos, comments, indexes, rate limit, log redaction, render.yaml, README (SV-12..SV-22)
 - [ ] W4b: watch page /v/<id>: web session (30 days), player, transcript, timestamp comments, replies, edit/delete (scope 29 Nov)

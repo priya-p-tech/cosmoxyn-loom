@@ -24,3 +24,6 @@ Owner instruction: decide without asking, record each decision with the recommen
 | D18 | Release builds: loom-release.yml on GitHub Actions once the owner turns Actions on; release builds need full Xcode (cidre) | Spike S1 finding |
 | D19 | Repo URL https://github.com/priya-p-tech/cosmoxyn-loom, releases …/releases/latest | git origin |
 | D20 | skills.sh skills vetted and stored in ../loom-skills (not committed); agents read them by path | Owner asked to use skills.sh |
+| D21 | loom-server boot: when Mongo is down the server still listens and retries `client.connect()` + `ensureIndexes` every 10 s; `MongoTopologyClosedError` also maps to 503 | Driver 7 closes the topology after a failed first connect, so auto-connect never recovers; only a fresh `connect()` does (W2) |
+| D22 | W2 package.json leaves out `build:web`, `pretest`, the web `tsc` step and `ci`; W4b/W4 add them with `web/` and `scripts/ci.sh`. `dev` pipes through pino-pretty; `test-docker.sh` runs Playwright only once `playwright.config.ts` exists | `tsc -p web/tsconfig.json` fails with no inputs before W4b; keeps `npm test` green now (W2) |
+| D23 | Error log serializer keeps up to 5 stack frames (no message line) besides name, code and the 300-char message | Fastify's logger types require `stack`; frames hold file paths only, never input (W2) |
