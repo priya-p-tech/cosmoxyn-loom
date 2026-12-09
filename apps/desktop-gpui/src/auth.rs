@@ -43,6 +43,11 @@ const CALLBACK_HTML: &str = r#"<!DOCTYPE html>
 "#;
 
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+pub const SERVER_WAKE_TIMEOUT: Duration = Duration::from_secs(90);
+const SERVER_WAKE_RETRY: Duration = Duration::from_secs(2);
+const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+const UPLOAD_CLIENT_TIMEOUT: Duration = Duration::from_secs(45);
+const SIGN_OUT_REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the loopback server keeps answering after sign-in completes. The
 /// web's desktop redirect page tries the deep link first and then navigates to
@@ -106,6 +111,7 @@ impl std::fmt::Display for AuthApiError {
 
 pub struct SignInSession {
     pub url: String,
+    pub server: String,
     id: u64,
     local: Option<flume::Receiver<AuthParams>>,
     deep: flume::Receiver<String>,
@@ -155,6 +161,7 @@ pub fn begin_sign_in() -> SignInSession {
 
     SignInSession {
         url: sign_in_request_url(&server, local.as_ref().map(|local| local.port), local_only),
+        server,
         id,
         local: local.map(|local| local.complete),
         deep: deep_rx,
@@ -244,6 +251,91 @@ pub fn submit_deep_link(url: &str) {
 
 pub fn sign_out() -> bool {
     store::set_auth(None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WakeProbe {
+    Ready,
+    NotReady,
+    TimedOut,
+}
+
+pub(crate) async fn wake_with<F, Fut>(
+    budget: Duration,
+    retry: Duration,
+    mut probe: F,
+) -> Result<(), AuthApiError>
+where
+    F: FnMut(Duration) -> Fut,
+    Fut: Future<Output = WakeProbe>,
+{
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(AuthApiError::Timeout);
+        }
+        match probe(remaining).await {
+            WakeProbe::Ready => return Ok(()),
+            WakeProbe::TimedOut => return Err(AuthApiError::Timeout),
+            WakeProbe::NotReady => tokio::time::sleep(retry.min(remaining)).await,
+        }
+    }
+}
+
+pub(crate) async fn healthz_probe(
+    client: &reqwest::Client,
+    server: &str,
+    remaining: Duration,
+) -> WakeProbe {
+    let started = tokio::time::Instant::now();
+    match client
+        .get(format!("{server}/healthz"))
+        .timeout(remaining)
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => WakeProbe::Ready,
+        Ok(response) => {
+            tracing::debug!("server wake: /healthz returned {}", response.status());
+            WakeProbe::NotReady
+        }
+        Err(error) if error.is_timeout() && started.elapsed() >= remaining => {
+            tracing::debug!("server wake: /healthz timed out");
+            WakeProbe::TimedOut
+        }
+        Err(error) => {
+            tracing::debug!("server wake: /healthz failed: {}", error.without_url());
+            WakeProbe::NotReady
+        }
+    }
+}
+
+pub async fn wake_server(server: &str) -> Result<(), AuthApiError> {
+    let client = api_client_builder(SERVER_WAKE_TIMEOUT)
+        .build()
+        .map_err(|error| AuthApiError::Other(error.to_string()))?;
+    wake_with(SERVER_WAKE_TIMEOUT, SERVER_WAKE_RETRY, |remaining| {
+        healthz_probe(&client, server, remaining)
+    })
+    .await
+}
+
+pub async fn revoke_api_key(server: String, token: String) {
+    let client = match api_client_builder(SIGN_OUT_REVOKE_TIMEOUT).build() {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!("sign-out revoke: {}", error.without_url());
+            return;
+        }
+    };
+    let request =
+        apply_desktop_headers(client.post(format!("{server}/api/auth/signout"))).bearer_auth(token);
+    match request.send().await {
+        Ok(response) if response.status().is_success() => {}
+        Ok(response) => tracing::warn!("sign-out revoke returned {}", response.status()),
+        Err(error) => tracing::warn!("sign-out revoke failed: {}", error.without_url()),
+    }
 }
 
 pub fn apply_desktop_headers(mut request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -338,17 +430,17 @@ pub(crate) const API_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 /// clock does not, so calls after a longer sleep start on new connections.
 const API_CLIENT_MAX_AGE: Duration = Duration::from_secs(30);
 
-fn api_client_builder() -> reqwest::ClientBuilder {
+fn api_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(45))
+        .timeout(timeout)
 }
 
 /// Multipart uploads hold their own client and drop it when the upload ends,
 /// so a later upload never starts on a pooled connection from an earlier
 /// network (#2522).
 pub fn api_client() -> Result<reqwest::Client, AuthApiError> {
-    api_client_builder()
+    api_client_builder(UPLOAD_CLIENT_TIMEOUT)
         .build()
         .map_err(|error| AuthApiError::Other(error.to_string()))
 }
@@ -386,7 +478,7 @@ fn shared_api_client() -> Result<reqwest::Client, AuthApiError> {
     {
         return Ok(client.clone());
     }
-    let client = api_client_builder()
+    let client = api_client_builder(SERVER_REQUEST_TIMEOUT)
         .pool_idle_timeout(API_POOL_IDLE_TIMEOUT)
         .build()
         .map_err(|error| AuthApiError::Other(error.to_string()))?;
@@ -733,6 +825,9 @@ fn query_map(url: &reqwest::Url) -> HashMap<String, String> {
 mod server_change_tests;
 
 #[cfg(test)]
+mod sign_in_contract_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -860,6 +955,7 @@ mod tests {
         let (old_tx, old_rx) = flume::bounded(1);
         let old = SignInSession {
             url: String::new(),
+            server: String::new(),
             id: u64::MAX - 1,
             local: None,
             deep: old_rx,
@@ -927,6 +1023,150 @@ mod tests {
         assert_eq!(empty, crate::app_identity::DEFAULT_SERVER_URL);
         assert_eq!(custom, "https://custom.example.test");
         assert_eq!(blank, crate::app_identity::DEFAULT_SERVER_URL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dt05_wake_waits_for_a_server_that_answers_after_60_seconds() {
+        let start = tokio::time::Instant::now();
+        let probes = std::cell::Cell::new(0);
+        let woke = wake_with(SERVER_WAKE_TIMEOUT, SERVER_WAKE_RETRY, |_| {
+            probes.set(probes.get() + 1);
+            let ready = start.elapsed() >= Duration::from_secs(60);
+            async move {
+                if ready {
+                    WakeProbe::Ready
+                } else {
+                    WakeProbe::NotReady
+                }
+            }
+        })
+        .await;
+        let elapsed = start.elapsed();
+        assert!(woke.is_ok(), "{woke:?}");
+        assert!(
+            (Duration::from_secs(60)..=Duration::from_secs(62)).contains(&elapsed),
+            "{elapsed:?}"
+        );
+        assert_eq!(probes.get(), 31);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dt05_wake_gives_up_after_90_seconds() {
+        let start = tokio::time::Instant::now();
+        let budgets = std::cell::RefCell::new(Vec::new());
+        let woke = wake_with(SERVER_WAKE_TIMEOUT, SERVER_WAKE_RETRY, |remaining| {
+            budgets.borrow_mut().push(remaining);
+            async { WakeProbe::NotReady }
+        })
+        .await;
+        let elapsed = start.elapsed();
+        assert!(matches!(woke, Err(AuthApiError::Timeout)), "{woke:?}");
+        assert!(
+            (Duration::from_secs(90)..=Duration::from_secs(92)).contains(&elapsed),
+            "{elapsed:?}"
+        );
+        let budgets = budgets.into_inner();
+        assert_eq!(budgets.first(), Some(&SERVER_WAKE_TIMEOUT));
+        assert!(budgets.windows(2).all(|pair| pair[1] < pair[0]));
+        assert!(budgets.iter().all(|budget| !budget.is_zero()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dt05_wake_stops_when_a_probe_uses_the_whole_budget() {
+        let start = tokio::time::Instant::now();
+        let probes = std::cell::Cell::new(0);
+        let woke = wake_with(SERVER_WAKE_TIMEOUT, SERVER_WAKE_RETRY, |_| {
+            probes.set(probes.get() + 1);
+            async { WakeProbe::TimedOut }
+        })
+        .await;
+        assert!(matches!(woke, Err(AuthApiError::Timeout)), "{woke:?}");
+        assert_eq!(probes.get(), 1);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn dt05_wake_server_retries_until_healthz_is_ok() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let mock = tokio::spawn(async move {
+            let mut heads = Vec::new();
+            for status in ["503 Service Unavailable", "502 Bad Gateway", "200 OK"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
+                let body = if status == "200 OK" {
+                    r#"{"ok":true}"#
+                } else {
+                    "waking"
+                };
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                heads.push(String::from_utf8(head).unwrap().to_ascii_lowercase());
+            }
+            heads
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let woke = wake_with(
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            |remaining| healthz_probe(&client, &server, remaining),
+        )
+        .await;
+        assert!(woke.is_ok(), "{woke:?}");
+        let heads = tokio::time::timeout(Duration::from_secs(5), mock)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(heads.len(), 3);
+        for head in heads {
+            assert!(head.starts_with("get /healthz http/1.1\r\n"), "{head}");
+            assert!(!head.contains("authorization:"), "{head}");
+            assert!(!head.contains("x-cap-desktop"), "{head}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dt05_healthz_probe_treats_a_refused_connection_as_not_ready() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(
+            healthz_probe(&client, &server, Duration::from_secs(5)).await,
+            WakeProbe::NotReady
+        );
+    }
+
+    #[tokio::test]
+    async fn dt05_healthz_probe_times_out_only_at_the_end_of_its_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let held = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            drop(stream);
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let start = tokio::time::Instant::now();
+        assert_eq!(
+            healthz_probe(&client, &server, Duration::from_millis(300)).await,
+            WakeProbe::TimedOut
+        );
+        assert!(start.elapsed() >= Duration::from_millis(300));
+        held.abort();
     }
 
     #[test]

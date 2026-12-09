@@ -268,7 +268,7 @@ account = "アカウント"
 cancel_sign_in = "サインインをキャンセル"
 check_for_updates = "アップデートを確認"
 checking_for_updates = "アップデートを確認中…"
-click_to_sign_in = "クリックしてサインイン"
+click_to_sign_in = "会社のGoogleアカウントでサインイン"
 downloading = "v{version}をダウンロード中…"
 downloading_progress = "v{version}をダウンロード中… {percent}%"
 installing = "v{version}をインストール中…"
@@ -277,6 +277,7 @@ restart_to_update = "再起動してv{version}にアップデート"
 sign_in = "サインイン"
 sign_out = "サインアウト"
 signed_in = "サインイン済み"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "録画に失敗したため、このファイルはエディタで問題が起きる可能性があります。ファイルを復元できない場合は、サポートにお問い合わせください。"
@@ -1114,12 +1115,13 @@ storage = "この録画を復元するための空き容量が不足していま
 message = "Instantモードは録画しながらアップロードするので、停止した瞬間に共有リンクが用意されます。"
 not_now = "今はしない"
 open_browser_again = "ブラウザをもう一度開く"
-pending_message = "ブラウザでCosmoxyn Loomへのサインインを完了してください。完了するとCosmoxyn Loomがここに戻り、レコーダーを開きます。"
+pending_message = "ブラウザで会社のGoogleアカウントによるサインインを完了してください。完了するとCosmoxyn Loomがここに戻ります。"
 sign_in = "サインイン"
 timed_out = "サインインがタイムアウトしました。もう一度お試しください。"
 title = "Instantモードを使うにはサインインしてください"
 use_studio = "Studioを使う"
 waiting = "ブラウザを待っています"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "録画用ドライブの空き容量は{available} GBしかありません。録画する前に、512 MB以上の空きを確保してください。"
@@ -1340,6 +1342,7 @@ manual = "事前に確認"
 never = "しない"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "サインインに失敗しました"
 
 [diagnostics]

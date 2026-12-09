@@ -310,6 +310,10 @@ fn dialog_surfaces_match_the_literals_they_replaced() {
             "Paste or type your script…",
         ),
         (tr::auth::sign_in_failed(), "Sign in failed"),
+        (
+            tr::auth::server_unreachable(),
+            "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again.",
+        ),
         (tr::import::error_title(), "Import Error"),
         (tr::import::unsupported(), "Unsupported media file."),
         (tr::import::filter::image(), "Image Files"),

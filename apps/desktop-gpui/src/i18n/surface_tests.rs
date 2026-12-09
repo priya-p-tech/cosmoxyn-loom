@@ -237,7 +237,7 @@ fn main_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::main::sign_in::pending_message(),
-            "Finish signing in to Cosmoxyn Loom in your browser. Cosmoxyn Loom comes back here and opens the recorder when you're done.",
+            "Finish signing in with your company Google account in your browser. Cosmoxyn Loom comes back here when you're done.",
         ),
         (
             tr::main::sign_in::message(),
@@ -251,6 +251,10 @@ fn main_surfaces_match_the_literals_they_replaced() {
         (tr::main::sign_in::use_studio(), "Use Studio"),
         (tr::main::sign_in::not_now(), "Not now"),
         (tr::main::sign_in::waiting(), "Waiting for your browser"),
+        (
+            tr::main::sign_in::waking_server(),
+            "Waking the server… This can take up to a minute.",
+        ),
         (tr::main::sign_in::title(), "Sign in to use Instant Mode"),
         (tr::main::clean_capture::title(), "Keep your capture clean"),
         (tr::main::recovery::title(), "Incomplete Recording"),

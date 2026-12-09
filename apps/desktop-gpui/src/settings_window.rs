@@ -645,6 +645,18 @@ fn cached_user_profile(
     serde_json::from_value(cached.get("profile")?.clone()).ok()
 }
 
+fn sign_in_button_label(pending: bool, waking: bool, signed_in: bool) -> &'static str {
+    if pending && waking {
+        tr::settings::sidebar::waking_server()
+    } else if pending {
+        tr::settings::sidebar::cancel_sign_in()
+    } else if signed_in {
+        tr::settings::sidebar::sign_out()
+    } else {
+        tr::settings::sidebar::sign_in()
+    }
+}
+
 fn account_name(signed_in: bool, profile: Option<&UserProfile>) -> String {
     if !signed_in {
         return tr::settings::sidebar::click_to_sign_in().to_string();
@@ -2182,16 +2194,14 @@ impl SettingsWindow {
             .child(update_links)
             .child({
                 let signed_in = store::auth_snapshot().signed_in();
-                let (variant, label) = if SignIn::global(cx).read(cx).is_pending() {
-                    (
-                        ui::ButtonVariant::Gray,
-                        tr::settings::sidebar::cancel_sign_in(),
-                    )
-                } else if signed_in {
-                    (ui::ButtonVariant::Gray, tr::settings::sidebar::sign_out())
+                let sign_in = SignIn::global(cx).read(cx);
+                let (pending, waking) = (sign_in.is_pending(), sign_in.is_waking());
+                let variant = if pending || signed_in {
+                    ui::ButtonVariant::Gray
                 } else {
-                    (ui::ButtonVariant::Primary, tr::settings::sidebar::sign_in())
+                    ui::ButtonVariant::Primary
                 };
+                let label = sign_in_button_label(pending, waking, signed_in);
                 self.button(
                     "settings-sign-in",
                     (variant, None),
@@ -2211,8 +2221,14 @@ impl SettingsWindow {
             sign_in.update(cx, |sign_in, cx| sign_in.cancel(cx));
             return;
         }
-        if store::auth_snapshot().signed_in() {
-            self.clear_local_auth(window, cx);
+        let auth = store::auth_snapshot();
+        if auth.signed_in() {
+            let revoke = auth.token.map(|token| (crate::auth::server_url(), token));
+            if self.clear_local_auth(window, cx)
+                && let Some((server, token)) = revoke
+            {
+                gpui_tokio::Tokio::spawn(cx, crate::auth::revoke_api_key(server, token)).detach();
+            }
             return;
         }
         sign_in.update(cx, |sign_in, cx| sign_in.start(SignInOrigin::Settings, cx));
@@ -5203,6 +5219,47 @@ mod tests {
     }
 
     #[test]
+    fn dt05_sign_in_button_says_waking_while_the_server_wakes() {
+        assert_eq!(
+            sign_in_button_label(true, true, false),
+            tr::settings::sidebar::waking_server()
+        );
+        assert_eq!(
+            sign_in_button_label(true, false, false),
+            tr::settings::sidebar::cancel_sign_in()
+        );
+        assert_eq!(
+            sign_in_button_label(false, false, true),
+            tr::settings::sidebar::sign_out()
+        );
+        assert_eq!(
+            sign_in_button_label(false, false, false),
+            tr::settings::sidebar::sign_in()
+        );
+        assert_eq!(tr::settings::sidebar::waking_server(), "Waking the server…");
+    }
+
+    #[test]
+    fn dt05_profile_fixture_is_the_profile_the_app_reads() {
+        let profile: UserProfile = serde_json::from_str(include_str!(
+            "../../../loom-server/contract/fixtures/profile.json"
+        ))
+        .unwrap();
+        assert_eq!(profile.name.as_deref(), Some("Ana Rao"));
+        assert_eq!(profile.email.as_deref(), Some("ana@cosmoxyn.com"));
+        assert_eq!(profile.image_url, None);
+        assert_eq!(account_name(true, Some(&profile)), "Ana Rao");
+    }
+
+    #[test]
+    fn dt05_signed_out_account_row_names_the_company_google_account() {
+        assert_eq!(
+            account_name(false, None),
+            "Sign in with your company Google account"
+        );
+    }
+
+    #[test]
     fn account_name_matches_the_tauri_profile_fallbacks() {
         let mut profile = UserProfile {
             name: Some(" Taylor Example ".to_string()),
@@ -5210,7 +5267,10 @@ mod tests {
             image_url: None,
         };
 
-        assert_eq!(account_name(false, Some(&profile)), "Click to sign in");
+        assert_eq!(
+            account_name(false, Some(&profile)),
+            "Sign in with your company Google account"
+        );
         assert_eq!(account_name(true, None), "Signed in");
         assert_eq!(account_name(true, Some(&profile)), "Taylor Example");
 

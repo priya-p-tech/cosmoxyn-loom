@@ -270,7 +270,7 @@ account = "Account"
 cancel_sign_in = { text = "Cancel Sign In", max_px = 180, size = 13 }
 check_for_updates = "Check for updates"
 checking_for_updates = "Checking for updates…"
-click_to_sign_in = "Click to sign in"
+click_to_sign_in = "Sign in with your company Google account"
 downloading = { text = "Downloading v{version}…", context = "{version} is a version number such as 0.6.2." }
 downloading_progress = { text = "Downloading v{version}… {percent}%", context = "{version} is a version number such as 0.6.2; {percent} is a whole number from 0 to 100." }
 installing = { text = "Installing v{version}…", context = "{version} is a version number such as 0.6.2." }
@@ -279,6 +279,7 @@ restart_to_update = { text = "Restart to update to v{version}", context = "{vers
 sign_in = { text = "Sign In", max_px = 180, size = 13 }
 sign_out = { text = "Sign Out", max_px = 180, size = 13 }
 signed_in = "Signed in"
+waking_server = { text = "Waking the server…", max_px = 180, size = 13 }
 
 [settings.recordings]
 corrupted_body = { text = "The recording failed so this file may have issues in the editor! If your having issues recovering the file please reach out to support!", context = "Shown before opening a failed recording in the editor. The English has a typo (\"your\" for \"you're\"); translate the meaning." }
@@ -1116,12 +1117,13 @@ storage = { text = "There is not enough free space to recover this recording ({e
 message = "Instant Mode uploads while you record, so your shareable link is ready the moment you stop."
 not_now = "Not now"
 open_browser_again = "Open browser again"
-pending_message = "Finish signing in to Cosmoxyn Loom in your browser. Cosmoxyn Loom comes back here and opens the recorder when you're done."
+pending_message = "Finish signing in with your company Google account in your browser. Cosmoxyn Loom comes back here when you're done."
 sign_in = "Sign In"
 timed_out = "Sign in timed out. Try again."
 title = "Sign in to use Instant Mode"
 use_studio = "Use Studio"
 waiting = "Waiting for your browser"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = { text = "Only {available} GB is available on your recording drive. Free up space so at least 512 MB is available before recording.", context = "{available} is a number with two decimals, such as 0.40." }
@@ -1342,6 +1344,7 @@ manual = "Ask first"
 never = "Never"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "Sign in failed"
 
 [diagnostics]

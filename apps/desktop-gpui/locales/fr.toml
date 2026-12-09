@@ -268,7 +268,7 @@ account = "Compte"
 cancel_sign_in = "Annuler la connexion"
 check_for_updates = "Rechercher des mises à jour"
 checking_for_updates = "Recherche de mises à jour…"
-click_to_sign_in = "Connectez-vous"
+click_to_sign_in = "Connectez-vous avec votre compte Google professionnel"
 downloading = "Téléchargement de la v{version}…"
 downloading_progress = "Téléchargement de la v{version}… {percent} %"
 installing = "Installation de la v{version}…"
@@ -277,6 +277,7 @@ restart_to_update = "Redémarrer pour passer à la v{version}"
 sign_in = "Se connecter"
 sign_out = "Se déconnecter"
 signed_in = "Connecté"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "L'enregistrement a échoué, ce fichier risque de poser problème dans l'éditeur ! Si vous n'arrivez pas à récupérer le fichier, contactez le support !"
@@ -1114,12 +1115,13 @@ storage = "L'espace libre est insuffisant pour récupérer cet enregistrement ({
 message = "Le mode Instant met en ligne pendant l'enregistrement : votre lien de partage est prêt dès l'arrêt."
 not_now = "Pas maintenant"
 open_browser_again = "Rouvrir le navigateur"
-pending_message = "Terminez la connexion à Cosmoxyn Loom dans votre navigateur. Cosmoxyn Loom reviendra ici et ouvrira l'enregistreur une fois que ce sera fait."
+pending_message = "Terminez la connexion avec votre compte Google professionnel dans votre navigateur. Cosmoxyn Loom reviendra ici une fois que ce sera fait."
 sign_in = "Se connecter"
 timed_out = "Le délai de connexion a expiré. Réessayez."
 title = "Connectez-vous pour utiliser le mode Instant"
 use_studio = "Utiliser Studio"
 waiting = "En attente de votre navigateur"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "Seulement {available} Go disponibles sur le disque d'enregistrement. Libérez de l'espace pour avoir au moins 512 Mo disponibles avant d'enregistrer."
@@ -1340,6 +1342,7 @@ manual = "Demander d'abord"
 never = "Jamais"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "Échec de la connexion"
 
 [diagnostics]

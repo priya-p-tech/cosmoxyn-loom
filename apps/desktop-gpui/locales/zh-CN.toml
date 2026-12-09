@@ -268,7 +268,7 @@ account = "账户"
 cancel_sign_in = "取消登录"
 check_for_updates = "检查更新"
 checking_for_updates = "正在检查更新…"
-click_to_sign_in = "点击登录"
+click_to_sign_in = "使用公司 Google 账号登录"
 downloading = "正在下载 v{version}…"
 downloading_progress = "正在下载 v{version}… {percent}%"
 installing = "正在安装 v{version}…"
@@ -277,6 +277,7 @@ restart_to_update = "重新启动以更新到 v{version}"
 sign_in = "登录"
 sign_out = "退出登录"
 signed_in = "已登录"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "录制失败，因此此文件在编辑器中可能会出现问题！如果你在恢复文件时遇到问题，请联系支持团队！"
@@ -1114,12 +1115,13 @@ storage = "可用空间不足，无法恢复此录制 ({error})。请释放一�
 message = "Instant 模式会边录边上传，停止的那一刻分享链接就已就绪。"
 not_now = "以后再说"
 open_browser_again = "重新打开浏览器"
-pending_message = "请在浏览器中完成 Cosmoxyn Loom 登录。完成后 Cosmoxyn Loom 会回到这里并打开录制器。"
+pending_message = "请在浏览器中使用公司 Google 账号完成登录。完成后 Cosmoxyn Loom 会回到这里。"
 sign_in = "登录"
 timed_out = "登录超时。请重试。"
 title = "登录以使用 Instant 模式"
 use_studio = "使用 Studio"
 waiting = "正在等待浏览器"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "录制所用磁盘仅剩 {available} GB 可用空间。请先释放空间，确保录制前至少有 512 MB 可用。"
@@ -1340,6 +1342,7 @@ manual = "先询问"
 never = "从不"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "登录失败"
 
 [diagnostics]

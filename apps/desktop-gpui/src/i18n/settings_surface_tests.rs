@@ -59,9 +59,10 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::sidebar::account(), "Account"),
         (
             tr::settings::sidebar::click_to_sign_in(),
-            "Click to sign in",
+            "Sign in with your company Google account",
         ),
         (tr::settings::sidebar::signed_in(), "Signed in"),
+        (tr::settings::sidebar::waking_server(), "Waking the server…"),
         (tr::settings::sidebar::sign_in(), "Sign In"),
         (tr::settings::sidebar::sign_out(), "Sign Out"),
         (tr::settings::sidebar::cancel_sign_in(), "Cancel Sign In"),

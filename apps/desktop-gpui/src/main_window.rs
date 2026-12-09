@@ -3361,14 +3361,17 @@ impl MainWindow {
 
     fn render_sign_in_prompt(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let pending = SignIn::global(cx).read(cx).is_pending();
+        let sign_in = SignIn::global(cx).read(cx);
+        let (pending, waking) = (sign_in.is_pending(), sign_in.is_waking());
         let error = self
             .sign_in_prompt
             .as_ref()
             .and_then(|prompt| prompt.error.clone())
             .filter(|_| !pending);
 
-        let message = if pending {
+        let message = if waking {
+            tr::main::sign_in::waking_server()
+        } else if pending {
             tr::main::sign_in::pending_message()
         } else {
             tr::main::sign_in::message()
@@ -3486,7 +3489,7 @@ impl MainWindow {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(primary)
+                    .when(!waking, |this| this.child(primary))
                     .child(secondary),
             )
             .into_any_element();

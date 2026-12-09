@@ -268,7 +268,7 @@ account = "Cuenta"
 cancel_sign_in = "Cancelar inicio de sesión"
 check_for_updates = "Buscar actualizaciones"
 checking_for_updates = "Buscando actualizaciones…"
-click_to_sign_in = "Inicia sesión"
+click_to_sign_in = "Inicia sesión con tu cuenta de Google de la empresa"
 downloading = "Descargando v{version}…"
 downloading_progress = "Descargando v{version}… {percent} %"
 installing = "Instalando v{version}…"
@@ -277,6 +277,7 @@ restart_to_update = "Reinicia para actualizar a v{version}"
 sign_in = "Iniciar sesión"
 sign_out = "Cerrar sesión"
 signed_in = "Sesión iniciada"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "La grabación falló, así que este archivo podría dar problemas en el editor. Si tienes problemas para recuperar el archivo, contacta con soporte."
@@ -1114,12 +1115,13 @@ storage = "No hay suficiente espacio libre para recuperar esta grabación ({erro
 message = "Con el modo Instant, la grabación se sube mientras grabas, así que tu enlace para compartir está listo en cuanto te detienes."
 not_now = "Ahora no"
 open_browser_again = "Volver a abrir el navegador"
-pending_message = "Termina de iniciar sesión en Cosmoxyn Loom en tu navegador. Cosmoxyn Loom volverá aquí y abrirá la grabadora cuando acabes."
+pending_message = "Termina de iniciar sesión con tu cuenta de Google de la empresa en tu navegador. Cosmoxyn Loom volverá aquí cuando acabes."
 sign_in = "Iniciar sesión"
 timed_out = "Se agotó el tiempo para iniciar sesión. Inténtalo de nuevo."
 title = "Inicia sesión para usar el modo Instant"
 use_studio = "Usar Studio"
 waiting = "Esperando a tu navegador"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "Solo hay {available} GB disponibles en tu unidad de grabación. Libera espacio para tener al menos 512 MB disponibles antes de grabar."
@@ -1340,6 +1342,7 @@ manual = "Preguntar antes"
 never = "Nunca"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "No se pudo iniciar sesión"
 
 [diagnostics]

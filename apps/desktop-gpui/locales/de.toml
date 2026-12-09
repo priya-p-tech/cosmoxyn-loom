@@ -268,7 +268,7 @@ account = "Konto"
 cancel_sign_in = "Anmeldung abbrechen"
 check_for_updates = "Nach Updates suchen"
 checking_for_updates = "Suche nach Updates…"
-click_to_sign_in = "Zum Anmelden klicken"
+click_to_sign_in = "Mit Ihrem Google-Firmenkonto anmelden"
 downloading = "v{version} wird geladen…"
 downloading_progress = "v{version} wird geladen… {percent} %"
 installing = "v{version} wird installiert…"
@@ -277,6 +277,7 @@ restart_to_update = "Neu starten, um auf v{version} zu aktualisieren"
 sign_in = "Anmelden"
 sign_out = "Abmelden"
 signed_in = "Angemeldet"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "Die Aufnahme ist fehlgeschlagen, daher kann diese Datei im Editor Probleme machen! Wenn Sie die Datei nicht wiederherstellen können, wenden Sie sich bitte an den Support!"
@@ -1114,12 +1115,13 @@ storage = "Es ist nicht genug Speicherplatz frei, um diese Aufnahme wiederherzus
 message = "Der Instant-Modus lädt schon während der Aufnahme hoch, sodass Ihr Link zum Teilen sofort nach dem Stoppen bereit ist."
 not_now = "Nicht jetzt"
 open_browser_again = "Browser erneut öffnen"
-pending_message = "Schließen Sie die Anmeldung bei Cosmoxyn Loom in Ihrem Browser ab. Danach kehrt Cosmoxyn Loom hierher zurück und öffnet den Rekorder."
+pending_message = "Schließen Sie die Anmeldung mit Ihrem Google-Firmenkonto in Ihrem Browser ab. Danach kehrt Cosmoxyn Loom hierher zurück."
 sign_in = "Anmelden"
 timed_out = "Zeitüberschreitung bei der Anmeldung. Versuchen Sie es erneut."
 title = "Melden Sie sich an, um den Instant-Modus zu nutzen"
 use_studio = "Studio verwenden"
 waiting = "Warten auf Ihren Browser"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "Auf Ihrem Aufnahmelaufwerk sind nur {available} GB frei. Geben Sie Speicherplatz frei, sodass vor der Aufnahme mindestens 512 MB verfügbar sind."
@@ -1340,6 +1342,7 @@ manual = "Vorher fragen"
 never = "Nie"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "Anmeldung fehlgeschlagen"
 
 [diagnostics]

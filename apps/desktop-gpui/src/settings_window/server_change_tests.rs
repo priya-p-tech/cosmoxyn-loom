@@ -31,6 +31,8 @@ impl Drop for TestStore {
 fn settings(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<SettingsWindow>, &mut gpui::VisualTestContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_tokio::init);
     cx.update(SignIn::init);
     let cx = cx.add_empty_window();
     let settings = cx.update(|window, cx| {

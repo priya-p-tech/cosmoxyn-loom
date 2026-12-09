@@ -268,7 +268,7 @@ account = "खाता"
 cancel_sign_in = "साइन इन रद्द करें"
 check_for_updates = "अपडेट जाँचें"
 checking_for_updates = "अपडेट देखे जा रहे हैं…"
-click_to_sign_in = "साइन इन करने के लिए क्लिक करें"
+click_to_sign_in = "अपने कंपनी Google खाते से साइन इन करें"
 downloading = "v{version} डाउनलोड हो रहा है…"
 downloading_progress = "v{version} डाउनलोड हो रहा है… {percent}%"
 installing = "v{version} इंस्टॉल हो रहा है…"
@@ -277,6 +277,7 @@ restart_to_update = "v{version} पर अपडेट करने के ल�
 sign_in = "साइन इन करें"
 sign_out = "साइन आउट करें"
 signed_in = "साइन इन है"
+waking_server = "Waking the server…"
 
 [settings.recordings]
 corrupted_body = "रिकॉर्डिंग विफल रही, इसलिए एडिटर में इस फ़ाइल के साथ समस्याएँ हो सकती हैं! अगर फ़ाइल रिकवर करने में दिक्कत हो, तो कृपया सपोर्ट से संपर्क करें!"
@@ -1114,12 +1115,13 @@ storage = "इस रिकॉर्डिंग को रिकवर कर�
 message = "Instant मोड रिकॉर्ड करते-करते अपलोड करता है, ताकि रोकते ही आपका शेयर करने लायक लिंक तैयार हो।"
 not_now = "अभी नहीं"
 open_browser_again = "ब्राउज़र फिर से खोलें"
-pending_message = "अपने ब्राउज़र में Cosmoxyn Loom में साइन इन पूरा करें। पूरा होने पर Cosmoxyn Loom यहाँ लौटकर रिकॉर्डर खोल देगा।"
+pending_message = "अपने ब्राउज़र में अपने कंपनी Google खाते से साइन इन पूरा करें। पूरा होने पर Cosmoxyn Loom यहाँ लौट आएगा।"
 sign_in = "साइन इन करें"
 timed_out = "साइन इन का समय खत्म हो गया। फिर से कोशिश करें।"
 title = "Instant मोड इस्तेमाल करने के लिए साइन इन करें"
 use_studio = "Studio इस्तेमाल करें"
 waiting = "आपके ब्राउज़र का इंतज़ार है"
+waking_server = "Waking the server… This can take up to a minute."
 
 [main.storage]
 blocked = "आपकी रिकॉर्डिंग ड्राइव पर सिर्फ़ {available} GB खाली है। रिकॉर्ड करने से पहले जगह खाली करें, ताकि कम से कम 512 MB उपलब्ध हो।"
@@ -1340,6 +1342,7 @@ manual = "पहले पूछें"
 never = "कभी नहीं"
 
 [auth]
+server_unreachable = "Couldn't reach the Cosmoxyn Loom server. Check your connection and try again."
 sign_in_failed = "साइन इन विफल रहा"
 
 [diagnostics]
