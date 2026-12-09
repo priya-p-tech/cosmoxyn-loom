@@ -28,7 +28,7 @@ enum ForwardedRequest {
 #[cfg(any(windows, target_os = "macos"))]
 const REOPEN_ACK: u8 = 1;
 
-fn pidfile() -> PathBuf {
+pub(crate) fn pidfile() -> PathBuf {
     crate::store::app_data_dir().join("cap-gpui.pid")
 }
 

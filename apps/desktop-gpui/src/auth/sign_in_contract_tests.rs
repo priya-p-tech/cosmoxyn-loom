@@ -201,8 +201,8 @@ fn dt05_sign_in_contract_end_to_end() {
         let (mock, seen) = start_loom_mock().await;
         let _store = TestStore::new(&mock);
 
-        let session = begin_sign_in();
-        assert_eq!(session.server, mock);
+        assert_eq!(server_url(), mock);
+        let session = begin_sign_in(&server_url());
         let port = reqwest::Url::parse(&session.url)
             .unwrap()
             .query_pairs()
@@ -214,9 +214,12 @@ fn dt05_sign_in_contract_end_to_end() {
             format!("{mock}/api/desktop/session/request?type=api_key&port={port}&platform=web")
         );
 
-        let woke = tokio::time::timeout(Duration::from_secs(20), wake_server(&session.server))
-            .await
-            .unwrap();
+        let woke = tokio::time::timeout(
+            Duration::from_secs(20),
+            wake_server(&mock, WakeBudget::default()),
+        )
+        .await
+        .unwrap();
         assert!(woke.is_ok(), "{woke:?}");
         let healthz = requests_to(&seen, "/healthz");
         assert_eq!(healthz.len(), 1);
@@ -318,18 +321,127 @@ fn dt05_sign_out_revokes_the_key_on_the_server() {
     });
 }
 
+async fn start_signout_mock(
+    signout_hold: Duration,
+    signout_status: &'static str,
+) -> (
+    String,
+    Arc<Mutex<Vec<Seen>>>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (received_tx, received_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn({
+        let seen = seen.clone();
+        async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen = seen.clone();
+                let received_tx = received_tx.clone();
+                tokio::spawn(async move {
+                    let Some(head) = read_head(&mut stream).await else {
+                        return;
+                    };
+                    let target = target_of(&head);
+                    seen.lock().unwrap().push(Seen {
+                        target: target.clone(),
+                        head,
+                    });
+                    if target == "/api/auth/signout" {
+                        received_tx.send(()).ok();
+                        tokio::time::sleep(signout_hold).await;
+                        respond(&mut stream, signout_status, "", "").await;
+                    } else {
+                        respond(&mut stream, "200 OK", "", r#"{"ok":true}"#).await;
+                    }
+                });
+            }
+        }
+    });
+    (origin, seen, received_rx)
+}
+
 #[test]
-fn dt05_sign_out_revoke_gives_up_quietly_when_the_server_is_down() {
+fn dt05_sign_out_revoke_survives_a_waking_server() {
+    runtime().block_on(async {
+        let (mock, seen, mut received) =
+            start_signout_mock(Duration::from_secs(30), "204 No Content").await;
+        let mut revoke = pin!(revoke_api_key(mock, API_KEY.into()));
+        tokio::select! {
+            _ = &mut revoke => panic!("the revoke ended before the server answered"),
+            _ = received.recv() => {}
+        }
+        tokio::time::pause();
+        let held_from = tokio::time::Instant::now();
+        let revoked = revoke.await;
+        let held_for = held_from.elapsed();
+        tokio::time::resume();
+        assert!(revoked);
+        assert!(held_for >= Duration::from_secs(30), "{held_for:?}");
+        let signout = requests_to(&seen, "/api/auth/signout");
+        assert_eq!(signout.len(), 1);
+        assert!(
+            signout[0].head.to_ascii_lowercase().contains(&format!(
+                "authorization: bearer {}\r\n",
+                API_KEY.to_ascii_lowercase()
+            )),
+            "{}",
+            signout[0].head
+        );
+    });
+}
+
+#[test]
+fn dt05_sign_out_revoke_wakes_the_server_before_posting() {
+    runtime().block_on(async {
+        let (mock, seen, _received) = start_signout_mock(Duration::ZERO, "204 No Content").await;
+        let revoked = tokio::time::timeout(
+            Duration::from_secs(10),
+            revoke_api_key(mock, API_KEY.into()),
+        )
+        .await
+        .unwrap();
+        assert!(revoked);
+        let targets: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.target.clone())
+            .collect();
+        assert_eq!(targets, ["/healthz", "/api/auth/signout"]);
+        let healthz = seen.lock().unwrap()[0].head.to_ascii_lowercase();
+        assert!(!healthz.contains("authorization:"), "{healthz}");
+    });
+}
+
+#[test]
+fn dt05_sign_out_revoke_reports_a_rejected_key_without_retrying() {
+    runtime().block_on(async {
+        let (mock, seen, _received) = start_signout_mock(Duration::ZERO, "401 Unauthorized").await;
+        let revoked = tokio::time::timeout(
+            Duration::from_secs(10),
+            revoke_api_key(mock, API_KEY.into()),
+        )
+        .await
+        .unwrap();
+        assert!(!revoked);
+        assert_eq!(requests_to(&seen, "/api/auth/signout").len(), 1);
+    });
+}
+
+#[test]
+fn dt05_sign_out_revoke_never_posts_to_a_server_that_stays_down() {
     runtime().block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            revoke_api_key(origin, API_KEY.into()),
-        )
-        .await
-        .unwrap();
+        tokio::time::pause();
+        let started = std::time::Instant::now();
+        let revoked = revoke_api_key(origin, API_KEY.into()).await;
+        tokio::time::resume();
+        assert!(!revoked);
+        assert!(started.elapsed() < Duration::from_secs(10));
     });
 }
 

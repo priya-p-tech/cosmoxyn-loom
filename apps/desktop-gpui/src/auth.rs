@@ -47,7 +47,21 @@ pub const SERVER_WAKE_TIMEOUT: Duration = Duration::from_secs(90);
 const SERVER_WAKE_RETRY: Duration = Duration::from_secs(2);
 const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const UPLOAD_CLIENT_TIMEOUT: Duration = Duration::from_secs(45);
-const SIGN_OUT_REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WakeBudget {
+    pub budget: Duration,
+    pub retry: Duration,
+}
+
+impl Default for WakeBudget {
+    fn default() -> Self {
+        Self {
+            budget: SERVER_WAKE_TIMEOUT,
+            retry: SERVER_WAKE_RETRY,
+        }
+    }
+}
 
 /// How long the loopback server keeps answering after sign-in completes. The
 /// web's desktop redirect page tries the deep link first and then navigates to
@@ -111,7 +125,6 @@ impl std::fmt::Display for AuthApiError {
 
 pub struct SignInSession {
     pub url: String,
-    pub server: String,
     id: u64,
     local: Option<flume::Receiver<AuthParams>>,
     deep: flume::Receiver<String>,
@@ -131,10 +144,11 @@ pub enum SignInWaitError {
 
 /// Start one sign-in attempt: a loopback callback server, a deep-link slot,
 /// and the browser URL that leads back to either. Dropping the session tears
-/// both down.
-pub fn begin_sign_in() -> SignInSession {
-    let server = server_url();
-    let local_only = should_use_local_server_session(&server);
+/// both down. Call it only once the server is awake and the browser is about
+/// to open: until then nothing legitimate can call back, and an armed
+/// callback would accept another account's key from any local page.
+pub fn begin_sign_in(server: &str) -> SignInSession {
+    let local_only = should_use_local_server_session(server);
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let callback = Arc::new(CallbackControl::default());
 
@@ -160,8 +174,7 @@ pub fn begin_sign_in() -> SignInSession {
     });
 
     SignInSession {
-        url: sign_in_request_url(&server, local.as_ref().map(|local| local.port), local_only),
-        server,
+        url: sign_in_request_url(server, local.as_ref().map(|local| local.port), local_only),
         id,
         local: local.map(|local| local.complete),
         deep: deep_rx,
@@ -311,30 +324,44 @@ pub(crate) async fn healthz_probe(
     }
 }
 
-pub async fn wake_server(server: &str) -> Result<(), AuthApiError> {
-    let client = api_client_builder(SERVER_WAKE_TIMEOUT)
+pub async fn wake_server(server: &str, wake: WakeBudget) -> Result<(), AuthApiError> {
+    let client = api_client_builder(wake.budget)
         .build()
         .map_err(|error| AuthApiError::Other(error.to_string()))?;
-    wake_with(SERVER_WAKE_TIMEOUT, SERVER_WAKE_RETRY, |remaining| {
+    wake_with(wake.budget, wake.retry, |remaining| {
         healthz_probe(&client, server, remaining)
     })
     .await
 }
 
-pub async fn revoke_api_key(server: String, token: String) {
-    let client = match api_client_builder(SIGN_OUT_REVOKE_TIMEOUT).build() {
+/// Render answers 502/503 while a sleeping instance spins up and then holds
+/// requests for up to a minute, so the revoke wakes the server first and
+/// waits as long as any API call; with a shorter budget a sign-out after 15
+/// idle minutes never reached the server and the key stayed valid.
+pub async fn revoke_api_key(server: String, token: String) -> bool {
+    if let Err(error) = wake_server(&server, WakeBudget::default()).await {
+        tracing::warn!("sign-out revoke: server did not wake: {error}");
+        return false;
+    }
+    let client = match api_client_builder(SERVER_REQUEST_TIMEOUT).build() {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!("sign-out revoke: {}", error.without_url());
-            return;
+            return false;
         }
     };
     let request =
         apply_desktop_headers(client.post(format!("{server}/api/auth/signout"))).bearer_auth(token);
     match request.send().await {
-        Ok(response) if response.status().is_success() => {}
-        Ok(response) => tracing::warn!("sign-out revoke returned {}", response.status()),
-        Err(error) => tracing::warn!("sign-out revoke failed: {}", error.without_url()),
+        Ok(response) if response.status().is_success() => true,
+        Ok(response) => {
+            tracing::warn!("sign-out revoke returned {}", response.status());
+            false
+        }
+        Err(error) => {
+            tracing::warn!("sign-out revoke failed: {}", error.without_url());
+            false
+        }
     }
 }
 
@@ -355,7 +382,8 @@ pub fn server_url() -> String {
 }
 
 fn normalize_server_url(url: &str) -> String {
-    if url.trim().is_empty() {
+    let url = url.trim();
+    if url.is_empty() {
         DEFAULT_SERVER_URL.to_string()
     } else {
         url.trim_end_matches('/').to_string()
@@ -450,6 +478,28 @@ static SHARED_API_CLIENT: Mutex<Option<(std::time::SystemTime, reqwest::Client)>
 
 #[cfg(test)]
 pub(crate) static DEEP_LINK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// A Tokio runtime whose threads read and write the given test store: the
+/// store override is thread-local, so without it work spawned through
+/// `gpui_tokio` (plan refresh, profile fetch) reads the real user store and
+/// can send the real API key.
+#[cfg(test)]
+pub(crate) fn store_isolated_runtime(store: std::path::PathBuf) -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .on_thread_start(move || store::set_test_tauri_store_path(Some(store.clone())))
+        .build()
+        .unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn deep_link_armed() -> bool {
+    deep_link_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_some()
+}
 
 /// Held by every test that resets the shared client or counts its
 /// connections, so a reset on one thread cannot land in another's count.
@@ -955,7 +1005,6 @@ mod tests {
         let (old_tx, old_rx) = flume::bounded(1);
         let old = SignInSession {
             url: String::new(),
-            server: String::new(),
             id: u64::MAX - 1,
             local: None,
             deep: old_rx,
@@ -1167,6 +1216,211 @@ mod tests {
         );
         assert!(start.elapsed() >= Duration::from_millis(300));
         held.abort();
+    }
+
+    async fn silent_server() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let held = tokio::spawn(async move {
+            let mut streams = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                streams.push(stream);
+            }
+        });
+        (server, held)
+    }
+
+    #[tokio::test]
+    async fn dt05_healthz_probe_retries_after_a_timeout_shorter_than_its_budget() {
+        let (server, held) = silent_server().await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let start = tokio::time::Instant::now();
+        assert_eq!(
+            healthz_probe(&client, &server, Duration::from_secs(5)).await,
+            WakeProbe::NotReady
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        held.abort();
+    }
+
+    #[tokio::test]
+    async fn dt05_wake_keeps_probing_after_early_timeouts_until_its_budget_ends() {
+        let (server, held) = silent_server().await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let probes = std::cell::Cell::new(0);
+        let start = tokio::time::Instant::now();
+        let woke = wake_with(
+            Duration::from_millis(600),
+            Duration::from_millis(50),
+            |remaining| {
+                probes.set(probes.get() + 1);
+                healthz_probe(&client, &server, remaining)
+            },
+        )
+        .await;
+        assert!(matches!(woke, Err(AuthApiError::Timeout)), "{woke:?}");
+        assert!(probes.get() > 1, "{}", probes.get());
+        assert!(start.elapsed() >= Duration::from_millis(600));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        held.abort();
+    }
+
+    #[tokio::test]
+    async fn dt05_wake_server_gives_up_within_a_short_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let start = tokio::time::Instant::now();
+        let woke = wake_server(
+            &server,
+            WakeBudget {
+                budget: Duration::from_millis(300),
+                retry: Duration::from_millis(50),
+            },
+        )
+        .await;
+        assert!(matches!(woke, Err(AuthApiError::Timeout)), "{woke:?}");
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn dt05_the_default_wake_budget_is_90_seconds_every_2_seconds() {
+        assert_eq!(
+            WakeBudget::default(),
+            WakeBudget {
+                budget: Duration::from_secs(90),
+                retry: Duration::from_secs(2),
+            }
+        );
+        assert_eq!(SERVER_REQUEST_TIMEOUT, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn dt05_a_new_session_arms_the_callbacks_and_dropping_it_disarms_them() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *deep_link_slot().lock().unwrap() = None;
+        let session = begin_sign_in("http://127.0.0.1:9");
+        assert!(deep_link_armed());
+        let port = reqwest::Url::parse(&session.url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "port")
+            .and_then(|(_, port)| port.parse::<u16>().ok())
+            .expect("loopback port");
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
+        drop(session);
+        assert!(!deep_link_armed());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn dt05_a_session_takes_the_woken_server_as_given() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session = begin_sign_in("https://woken.example.test");
+        assert!(
+            session.url.starts_with(
+                "https://woken.example.test/api/desktop/session/request?type=api_key&port="
+            ),
+            "{}",
+            session.url
+        );
+    }
+
+    #[test]
+    fn deep_links_without_a_pending_sign_in_are_dropped() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *deep_link_slot().lock().unwrap() = None;
+        submit_deep_link("cosmoxyn-loom://signin?api_key=k&user_id=u");
+        assert!(!deep_link_armed());
+    }
+
+    #[test]
+    fn parse_auth_params_needs_a_user_id_and_a_credential() {
+        assert_eq!(parse_auth_params("cosmoxyn-loom://signin?api_key=k"), None);
+        assert_eq!(parse_auth_params("cosmoxyn-loom://signin?user_id=u"), None);
+        assert_eq!(parse_auth_params("cosmoxyn-loom://signin?token=t"), None);
+        assert_eq!(parse_auth_params("not a url"), None);
+        assert_eq!(
+            parse_auth_params("cosmoxyn-loom://signin?api_key=k&token=t&user_id=u"),
+            Some(AuthParams::ApiKey {
+                api_key: "k".into(),
+                user_id: "u".into(),
+            })
+        );
+        assert_eq!(
+            parse_auth_params("cosmoxyn-loom://auth?token=t&user_id=u&expires=soon"),
+            Some(AuthParams::Session {
+                token: "t".into(),
+                user_id: "u".into(),
+                expires: 0,
+            })
+        );
+        assert_eq!(
+            parse_auth_params("http://127.0.0.1:1/?api_key=a%2Bb%3D&user_id=u%201"),
+            Some(AuthParams::ApiKey {
+                api_key: "a+b=".into(),
+                user_id: "u 1".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_loopback_callback_answers_404_without_credentials_and_stays_open() {
+        let control = Arc::new(CallbackControl::default());
+        let local = start_local_callback(control.clone()).unwrap();
+        for target in ["/", "/?api_key=k", "/?user_id=u", "/?state=x"] {
+            let response = request(
+                local.port,
+                Duration::ZERO,
+                &format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+            );
+            assert!(response.starts_with("HTTP/1.1 404"), "{target}: {response}");
+            assert!(response.contains("Cache-Control: no-store"), "{response}");
+        }
+        assert!(local.complete.try_recv().is_err());
+        control.stop.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn the_signed_in_page_is_not_cached_and_names_the_app() {
+        assert!(CALLBACK_HTML.contains("Cosmoxyn Loom"));
+        assert!(!CALLBACK_HTML.contains("Cap"));
+        assert!(CALLBACK_HTML.contains("no-store"));
+    }
+
+    #[test]
+    fn server_urls_are_normalized_without_a_trailing_slash() {
+        assert_eq!(
+            normalize_server_url("https://loom.example.test///"),
+            "https://loom.example.test"
+        );
+        assert_eq!(
+            normalize_server_url("  https://loom.example.test/  "),
+            "https://loom.example.test"
+        );
+        assert_eq!(normalize_server_url(""), DEFAULT_SERVER_URL);
     }
 
     #[test]

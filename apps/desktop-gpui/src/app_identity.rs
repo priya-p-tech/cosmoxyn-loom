@@ -25,6 +25,10 @@ pub fn is_app_link(raw: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../loom_server_url.rs"]
+mod loom_server_url;
+
+#[cfg(test)]
 mod tests {
     use super::{
         APP_ID, APP_NAME, DEFAULT_SERVER_URL, LINK_SCHEME, MAIN_BINARY_NAME, RELEASES_URL,
@@ -149,6 +153,24 @@ mod tests {
     }
 
     #[test]
+    fn dt01_pidfile_lives_in_the_app_data_dir() {
+        let pidfile = crate::single_instance::pidfile();
+        let app_data = crate::store::app_data_dir();
+        assert_eq!(pidfile.parent(), Some(app_data.as_path()));
+        assert_eq!(
+            pidfile.file_name().and_then(|name| name.to_str()),
+            Some("cap-gpui.pid")
+        );
+        if env_unset("CAP_GPUI_APP_DATA_DIR") {
+            assert!(
+                pidfile.parent().unwrap().ends_with(APP_ID),
+                "{}",
+                pidfile.display()
+            );
+        }
+    }
+
+    #[test]
     fn dt01_packaging_matches_the_identity() {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
@@ -236,6 +258,56 @@ mod tests {
         assert_eq!(url.path(), "/");
         assert!(!DEFAULT_SERVER_URL.ends_with('/'));
         assert!(url.query().is_none() && url.fragment().is_none());
+    }
+
+    #[test]
+    fn dt03_default_server_url_passes_the_build_check() {
+        assert_eq!(
+            super::loom_server_url::check(DEFAULT_SERVER_URL, !cfg!(debug_assertions)),
+            Ok(())
+        );
+        assert!(
+            !DEFAULT_SERVER_URL
+                .chars()
+                .any(|c| c.is_ascii_control() || c.is_whitespace()),
+            "{DEFAULT_SERVER_URL:?}"
+        );
+    }
+
+    #[test]
+    fn dt03_the_build_script_runs_the_server_url_check() {
+        let build = include_str!("../build.rs");
+        assert!(build.contains("#[path = \"loom_server_url.rs\"]"));
+        assert!(build.contains("loom_server_url::check(&url, release)"));
+        assert!(build.contains("cargo:rerun-if-env-changed=LOOM_SERVER_URL"));
+    }
+
+    #[test]
+    fn every_test_that_starts_a_sign_in_takes_the_deep_link_lock() {
+        let needles = [
+            concat!(".start(SignIn", "Origin"),
+            concat!("begin_sign", "_in("),
+            concat!("submit_deep", "_link("),
+        ];
+        let offenders: Vec<String> = app_sources()
+            .into_iter()
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(&path).ok()?;
+                let is_test_file = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with("_tests.rs"));
+                let tests = if is_test_file {
+                    text.as_str()
+                } else {
+                    &text[text.find("mod tests {")?..]
+                };
+                (needles.iter().any(|needle| tests.contains(needle))
+                    && !tests.contains(concat!("DEEP_LINK", "_TEST_LOCK")))
+                .then(|| path.display().to_string())
+            })
+            .collect();
+        assert!(offenders.is_empty(), "{offenders:#?}");
     }
 
     #[test]

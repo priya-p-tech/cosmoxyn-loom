@@ -1,5 +1,7 @@
 #[path = "../../scripts/diagnostic-build.rs"]
 mod diagnostic_build;
+#[path = "loom_server_url.rs"]
+mod loom_server_url;
 
 fn main() {
     check_loom_server_url();
@@ -35,24 +37,25 @@ fn main() {
 }
 
 fn check_loom_server_url() {
+    println!("cargo:rerun-if-changed=loom_server_url.rs");
     println!("cargo:rerun-if-env-changed=LOOM_SERVER_URL");
+    let release = std::env::var("PROFILE").as_deref() == Ok("release");
     match std::env::var("LOOM_SERVER_URL") {
         Ok(url) => {
-            let valid = (url.starts_with("https://") || url.starts_with("http://"))
-                && !url.ends_with('/')
-                && !url.contains(['?', '#', ' '])
-                && url.splitn(4, '/').count() == 3;
-            if !valid {
-                panic!(
-                    "LOOM_SERVER_URL must be an http(s) origin with no path or trailing slash, got {url:?}"
-                );
+            if let Err(error) = loom_server_url::check(&url, release) {
+                panic!("{error}");
             }
         }
-        Err(_) if std::env::var("PROFILE").as_deref() == Ok("release") => {
+        Err(std::env::VarError::NotUnicode(url)) => {
+            panic!(
+                "LOOM_SERVER_URL must be an http(s) origin with no path or trailing slash, got {url:?}"
+            );
+        }
+        Err(std::env::VarError::NotPresent) if release => {
             println!(
                 "cargo:warning=LOOM_SERVER_URL is not set; this release build signs in against http://localhost:8080"
             );
         }
-        Err(_) => {}
+        Err(std::env::VarError::NotPresent) => {}
     }
 }
