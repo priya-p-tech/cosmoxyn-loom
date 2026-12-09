@@ -1,0 +1,290 @@
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+Cosmoxyn Loom — Release Process &
+Release Page Standard
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+The release standard at a glance
+Every new feature or fix reaches the team as one GitHub Release, titled Cosmoxyn Loom
+X.Y.Z. It is built only by the release workflow, from a tagged commit, and carries an
+installer for each platform, a zip of each, one all-in-one zip, checksums and clear release
+notes. The setup copies what works in Yaseen Docs: a free self-signed Mac certificate, a
+tag checked against the app's version, and install steps that walk people past the macOS
+and Windows warnings.
+
+      One tag, one release: loom-v1.2.0 → "Cosmoxyn Loom 1.2.0".
+      Built by CI only: nobody uploads files by hand.
+      Draft first: the workflow creates a draft; a person reads it and clicks Publish.
+      Every platform, every time: Apple Silicon Mac, Intel Mac and Windows x64.
+      Easy to choose: a download table tells people which file is theirs.
+      Checkable: SHA256SUMS.txt covers every file.
+
+
+Versioning, tags and CHANGELOG
+Versions are MAJOR.MINOR.PATCH . The version lives in apps/desktop-gpui/Cargo.toml ,
+and the tag must match it.
+
+
+  Change                                                  Bump     Example
+
+  Internal test builds before the team rollout            0.x.y     loom-v0.3.0
+
+  First release to the whole team                         1.0.0     loom-v1.0.0
+
+  New feature                                             MINOR     1.1.0 → 1.2.0
+
+  Fixes only                                              PATCH     1.2.0 → 1.2.1
+
+  Breaking change (sign-in must be redone, data           MAJOR     1.9.0 → 2.0.0
+  moves)
+
+
+      Tags look exactly like loom-v1.2.0 . No suffixes such as -beta : every tag becomes a
+      normal release.
+      A tag must point at a commit already on the loom branch.
+
+
+                                                                                         Page 1 of 6
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+       CHANGELOG.md at the repo root keeps one section per version, newest first, with the
+      headings New, Improved, Fixed and Known issues. Every pull request that changes
+      behaviour adds a line under ## Unreleased ; the release commit renames that
+      heading to the version and date.
+      The release notes are built from that section, so the changelog and the release page
+      never disagree.
+
+
+What every release contains
+The workflow renames the bundler's output to these exact names (example for 1.2.0):
+
+
+  File                                                For                      Notes
+
+   Cosmoxyn-Loom-1.2.0-mac-                           Macs with M1–M4          Drag to Applications
+  apple-silicon.dmg                                   chips
+
+   Cosmoxyn-Loom-1.2.0-mac-                           Macs with Intel          Drag to Applications
+  intel.dmg                                           processors
+
+   Cosmoxyn-Loom-1.2.0-                               Windows 10 and 11, 64-   Installer
+  windows-x64-setup.exe                               bit
+
+   Cosmoxyn-Loom-1.2.0-mac-                           Apple Silicon Macs       The .app , zipped with ditto -c
+  apple-silicon.zip                                   that prefer a zip        -k --keepParent so the
+                                                                               signature survives
+
+   Cosmoxyn-Loom-1.2.0-mac-                           Intel Macs that prefer   Same, Intel build
+  intel.zip                                           a zip
+
+   Cosmoxyn-Loom-1.2.0-                               Windows, for sharing     Holds the setup .exe and
+  windows-x64.zip                                     over chat or drive       INSTALL.txt
+
+   Cosmoxyn-Loom-1.2.0-all-                           Sharing one file with    All three installers, INSTALL.md ,
+  platforms.zip                                       the whole team           RELEASE_NOTES.md ,
+                                                                               SHA256SUMS.txt
+
+   SHA256SUMS.txt                                     Checking downloads       One line per file above
+
+
+GitHub adds "Source code (zip)" and "Source code (tar.gz)" to every release by itself;
+together with the public repo, that covers the AGPLv3 source requirement.
+
+
+
+
+                                                                                                             Page 2 of 6
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+Release notes template
+ scripts/loom-release-notes.mjs fills this from the version's CHANGELOG.md section.
+Keep each line short and about what the user gets, not about code. Add one screenshot or
+short GIF per highlight when a feature is visible.
+
+  # Cosmoxyn Loom 1.2.0
+
+
+  One sentence on what this release brings.
+
+  ## Highlights
+  - **Feature name.** One line on what it does for you.
+
+  ## New
+  - …
+
+  ## Improved
+  - …
+
+  ## Fixed
+  - …
+
+  ## Known issues
+  - None. (Or one line each, with a workaround.)
+
+  ## Download
+  | Your computer | File |
+  | --- | --- |
+  | Mac with Apple Silicon (M1–M4) | Cosmoxyn-Loom-1.2.0-mac-apple-silicon.dmg
+  |
+  | Mac with Intel | Cosmoxyn-Loom-1.2.0-mac-intel.dmg |
+  | Windows 10 or 11 (64-bit) | Cosmoxyn-Loom-1.2.0-windows-x64-setup.exe |
+  | Everything in one file | Cosmoxyn-Loom-1.2.0-all-platforms.zip |
+
+
+  Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple
+  Silicon; "Processor … Intel" means Intel.
+
+  ## Install or update
+  **Mac:** open the .dmg and drag Cosmoxyn Loom to Applications. The first
+  time, macOS blocks it: go to System Settings › Privacy & Security and click
+  Open Anyway.
+  **Windows:** run the setup .exe. SmartScreen warns once: click More info,
+  then Run anyway.
+  **Updating:** install the new version over the old one. Your sign-in,
+  settings and recordings stay.
+
+
+
+
+                                                                                  Page 3 of 6
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+  ## Checksums
+  SHA256SUMS.txt lists every file. Mac: `shasum -a 256 <file>`. Windows:
+  `certutil -hashfile <file> SHA256`.
+
+  **Full changelog:** loom-v1.1.0...loom-v1.2.0
+
+
+
+
+The release workflow, step by step
+ .github/workflows/loom-release.yml runs on a pushed loom-v* tag, or by hand with
+an existing tag. Every third-party action is pinned to a full commit SHA, as in the Yaseen
+Docs workflow.
+
+   1. Validate (Ubuntu, no secrets): the tag matches loom-vX.Y.Z ; it points at a commit on
+       loom ; the version in apps/desktop-gpui/Cargo.toml equals the tag; CHANGELOG.md
+      has a section for it. Any failure stops the release with a plain error.
+   2. Build on standard GitHub runners only: macos-latest builds aarch64-apple-darwin
+      and x86_64-apple-darwin ; windows-latest builds x86_64-pc-windows-msvc .
+      Cache Rust target/ .
+   3. Sign the Mac apps with the self-signed certificate from MACOS_SIGNING_CERT_P12
+      and MACOS_SIGNING_CERT_PASSWORD , in a temporary keychain. If the secrets are
+      missing, the job fails: a release never ships an ad-hoc build. Then codesign --verify
+      --deep --strict and print the signature.
+   4. Smoke-test each build: run the bundled cap-cli --version and cap-cli targets -
+      -json where the runner can run it. The Intel build is smoke-tested by hand on the Intel
+      Mac before Publish.
+   5. Package: rename files to the standard names, make the zips ( ditto on macOS), the
+      all-platforms zip and SHA256SUMS.txt .
+   6. Write the notes with scripts/loom-release-notes.mjs from CHANGELOG.md .
+   7. Create a draft release titled Cosmoxyn Loom X.Y.Z with every file attached; the job
+      fails if any expected file is missing.
+   8. Clean up: always delete the temporary keychain and certificate file.
+   9. Human gate: read the draft, install the Intel and Windows builds, run the release
+      checklist, then click Publish release.
+10. After publishing: run the Playwright link checks (LNK-01 to LNK-07) and post the
+      release link in Slack.
+
+
+
+
+                                                                                          Page 4 of 6
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+README and download section
+The repo's front page should look like the Yaseen Docs README: centred, short, and one
+click from the download. The agent replaces Cap's README with this structure (Cap's
+original moves to docs/CAP-README.md ).
+
+   1. Banner image docs/assets/banner.png (1,720 × 600 px): the app name and one line,
+      "Record your screen. Share a link. Done."
+   2. Badges: version (from releases/latest through shields.io), licence AGPL-3.0,
+      platforms "Mac (Apple Silicon · Intel) · Windows (x64)".
+   3. Links row: Download · How it works · Install guide · Changelog.
+   4. Hero GIF docs/assets/hero.gif : record, stop, Share, copy the link, paste in Slack
+      (under 10 MB).
+   5. Download buttons: "Download for Mac" and "Download for Windows", both to
+       releases/latest , with the line "Free · Videos on your own YouTube channel ·
+      cosmoxyn.com accounts only".
+   6. How it works: three numbered steps with one screenshot each.
+   7. Install: the Mac and Windows steps from the release notes, including Open Anyway
+      and Run anyway.
+   8. Questions: "Why does my computer warn me?", "Where are my videos stored?", "Who
+      can see my videos?" (anyone with the link; Unlisted).
+   9. Credits and licence: "Built on Cap, the open source Loom alternative. AGPL-3.0."
+10. For developers: link to docs/loom/ and loom-server/README.md .
+
+Also set the repo's description, website (the release page), topics ( screen-recorder ,
+ loom-alternative , youtube ) and a social preview image (1,280 × 640 px) in the GitHub
+settings.
+
+
+Release checklist
+Copy this into the release pull request and tick every box before clicking Publish.
+
+      Version bumped in apps/desktop-gpui/Cargo.toml ; CHANGELOG.md section written
+      and dated.
+      CI green on the release commit: SV, DT, Playwright SI and API, Cap regression tests.
+      Tag loom-vX.Y.Z pushed; the workflow finished and created a draft.
+      The draft has all eight files with the standard names.
+      Release notes read well: summary, highlights, download table, install steps, no
+      placeholders.
+
+
+
+
+                                                                                         Page 5 of 6
+Cosmoxyn Loom — Release Process & Release Page Standard
+
+
+
+
+      Apple Silicon build installed on the M4 Pro MacBook Pro: opens, signs in, records,
+      shares.
+      Intel build installed on the Intel Mac: same checks, plus cap-cli --version .
+      Windows build installed on the Windows 11 PC: same checks.
+      Upgrading over the previous version keeps sign-in, settings and recordings (note
+      whether macOS asked for Screen Recording again).
+      Published; Playwright LNK checks pass; link posted in Slack.
+
+
+Later: an in-app "New version" notice
+For v1.1, the app can tell people when a release is out, the way Yaseen Docs shows a "New
+update ready" pill. It still does not install anything by itself.
+
+      Once a day, and at launch, the app reads
+       https://api.github.com/repos/<owner>/<repo>/releases/latest (no sign-in;
+      GitHub allows 60 such requests an hour per IP address).
+      If the tag's version is newer than the app's, a small "New version ready" pill appears in
+      the main window.
+      Clicking it opens the release page in the browser. "Skip this version" hides it until the
+      next release.
+      No request is made when the setting "Check for new versions" is off. Offline is silent.
+
+This replaces Cap's "Check for updates" item, which the plan already points at the
+Releases page.
+
+
+
+
+                                                                                          Page 6 of 6
+

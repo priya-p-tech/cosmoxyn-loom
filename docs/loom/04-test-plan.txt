@@ -1,0 +1,525 @@
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+Cosmoxyn Loom — Test Plan & Test Cases
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+Test strategy and levels
+Everything that can run without a person runs automatically in CI on every push. Only real
+Google sign-ins, real YouTube uploads and installs on real machines are tested by hand.
+
+
+  Level                           What it covers                        Runs where          Who
+
+  Server unit and                 Every endpoint, auth, validation,     CI, in-memory       Agent
+  API tests                       search, paging, soft delete           MongoDB             writes, CI
+                                                                                            runs
+
+  Contract tests                  The server's replies match what the   CI                  Agent
+                                  desktop app parses: sign-in
+                                  redirect, plan , organizations ,
+                                  video JSON
+
+  Desktop unit                    PKCE, token refresh, chunking,        CI ( cargo test )   Agent
+  tests                           resume maths, transcript text,
+                                  config
+
+  Desktop                         YouTube upload and our API against    CI                  Agent
+  integration tests               local mock HTTP servers, like Cap's
+                                   upload/verify_tests.rs
+
+  Cap regression                  Cap's existing apps/desktop-gpui      CI                  Agent
+  tests                           tests still pass after our changes
+
+  Manual end-to-                  Real Google sign-in, real YouTube     Mac + Windows       You
+  end                             upload, two teammates, Slack link     PC
+
+  Install and                     Gatekeeper, SmartScreen, Screen       Clean Mac +         You
+  permission tests                Recording, upgrade over an older      clean Windows
+                                  build                                 PC
+
+
+A change is not merged until its automated tests pass. A release is not shared until the
+acceptance checklist at the end passes.
+
+Extra edge cases, the Playwright suites and the CLI-driven desktop tests are in
+ ​Document .
+
+
+
+
+                                                                                                    Page 1 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+Test environments, accounts and devices
+
+  Item                                   Detail
+
+  Mac A (build and test)                 Your M4 Pro MacBook Pro (Apple Silicon), latest
+                                         macOS, 40 GB free disk, Xcode command line tools
+
+  Mac B (clean install)                  An employee's Intel Mac, without developer tools
+                                         (Intel support is required)
+
+  Windows PC                             An employee's Windows 11 x64 PC; a clean
+                                         Windows VM is a bonus for first-install tests
+
+  Google accounts                        Two cosmoxyn.com Workspace accounts with
+                                         YouTube on and a channel each; one personal Gmail
+                                         account for the "refused" test
+
+  Test database                          A separate Atlas database loom_test on the same
+                                         free cluster, wiped after each run
+
+  Test server                            A second Render service, or the server running
+                                         locally on Mac A
+
+  Network tools                          A network monitor (Little Snitch or LuLu on
+                                         macOS, Wireshark or Fiddler on Windows) for the
+                                         "no Cap services" check
+
+  Sample files                           10-second, 5-minute and 20-minute test
+                                         recordings, with and without speech
+
+
+
+
+Automated tests: server
+Vitest with an in-memory MongoDB ( mongodb-memory-server ). Google's token exchange
+and ID-token check sit behind an interface, so tests inject fake Google answers.
+
+
+  ID          Test                                                        Expected result
+
+  SV-          GET /healthz                                               200 {"ok": true} without auth
+  01
+
+  SV-         Start with missing environment variable                     Process exits with a message
+  02                                                                      naming the variable
+
+  SV-          /api/desktop/session/request?                              302 to Google with our client ID,
+  03          type=api_key&port=4280&platform=desktop                     hd , scopes and a signed state
+                                                                          holding the port
+
+
+
+                                                                                                        Page 2 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+  ID          Test                                            Expected result
+
+  SV-         Callback with a valid company ID token          User created; 302 to
+  04                                                          http://127.0.0.1:4280/?
+                                                              type=api_key&api_key=…
+                                                              &user_id=…
+
+  SV-         Callback without a port in state                302 to cosmoxyn-loom://signin?
+  05                                                          api_key=…&user_id=…
+
+  SV-         Callback with a Gmail account, wrong hd , or    403 page "Use your company
+  06           email_verified: false                          account"; no key created
+
+  SV-         Callback with tampered or expired state         400; no key created
+  07
+
+  SV-         API key storage                                 Only the SHA-256 hash is in
+  08                                                          api_keys ; the raw key appears
+                                                              nowhere in the DB or logs
+
+  SV-         Request with no key, wrong key or revoked key   401 JSON error
+  09
+
+  SV-          GET /api/desktop/plan and /organizations       {"upgraded": true} and []
+  10
+
+  SV-          POST /api/auth/signout                         Key revoked; the next request
+  11                                                          with it gets 401
+
+  SV-          POST /api/videos with valid body               201; record stored with owner and
+  12                                                          timestamps
+
+  SV-          POST /api/videos twice with the same           Second call returns the same
+  13           youtubeVideoId                                 record (200), no duplicate
+
+  SV-          POST /api/videos with bad link, empty title    400 naming the field
+  14          or transcript over 200,000 characters
+
+  SV-          GET /api/videos with 120 records               50 newest first, a cursor, then the
+  15                                                          next 50, then the last 20
+
+  SV-          GET /api/videos?q=invoice                      Records whose title or transcript
+  16                                                          contains "invoice"
+
+  SV-          GET /api/videos?owner=me                       Only the caller's records
+  17
+
+  SV-          PATCH and DELETE /api/videos/:id by            403; record unchanged
+  18          another user
+
+
+
+
+                                                                                             Page 3 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+  ID          Test                                              Expected result
+
+  SV-          DELETE /api/videos/:id by the owner              Hidden from list and get; still in
+  19                                                            the DB with deletedAt
+
+  SV-         Comments: add, list oldest first, empty body,     201; ordered list; 400; 400; 403
+  20          2,001 characters, delete by non-author
+
+  SV-         121 requests in a minute with one key             Request 121 gets 429
+  21
+
+  SV-         Server logs during SV-04 to SV-20                 No API key, Google token or
+  22                                                            transcript text in any log line
+
+
+
+
+Automated tests: desktop app
+ cargo test in apps/desktop-gpui . Network tests use a local mock HTTP server, the
+same way Cap's src/upload/verify_tests.rs mocks Cap's API.
+
+
+  ID           Test                                      Expected result
+
+  DT-           APP_ID                                   No so.cap.desktop left in source
+  01                                                     outside tests; data, log and model folders
+                                                         use the new ID
+
+  DT-          Link scheme                                cosmoxyn-loom://signin?
+  02                                                     api_key=k&user_id=u is accepted; cap-
+                                                         desktop:// and cosmoxyn-loom-
+                                                         evil:// are rejected
+
+  DT-          Default server URL                        Comes from LOOM_SERVER_URL at build
+  03                                                     time; a custom URL in settings still wins
+
+  DT-          Updater                                   No request to cdn.crabnebula.app at
+  04                                                     startup or from "Check for updates"
+
+  DT-          Sign-in against a mock server that        App shows "Waking the server…" and
+  05           answers after 60 s                        signs in; no error
+
+  DT-          PKCE                                      Verifier 43–128 characters; challenge is
+  06                                                     the base64url SHA-256 of it
+
+  DT-          YouTube OAuth loopback                    Correct code and state complete sign-
+  07                                                     in; wrong state is refused
+
+
+
+
+                                                                                                  Page 4 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+  ID           Test                                    Expected result
+
+  DT-          Token refresh                           Expired access token is refreshed once; a
+  08                                                   revoked refresh token marks YouTube
+                                                       "disconnected"
+
+  DT-          Keychain                                Token saved, read and deleted through
+  09                                                   the keychain wrapper (an in-memory fake
+                                                       in CI); never in the store file
+
+  DT-          Upload start                            Request has uploadType=resumable ,
+  10                                                    privacyStatus: "unlisted" ,
+                                                        selfDeclaredMadeForKids: false and
+                                                       the file size
+
+  DT-11        Chunking                                8 MiB chunks; every chunk but the last is
+                                                       a multiple of 256 KiB; Content-Range is
+                                                       correct
+
+  DT-          Resume after failure at 40%             App asks for status, resumes from the
+  12                                                   reported byte, finishes; total bytes sent ≤
+                                                       file size + one chunk
+
+  DT-          App quits mid-upload, restarts, Retry   Resumes from the saved session URL in
+  13                                                   loom-upload.json
+
+  DT-          Cancel                                  Upload stops; state shows Paused; Retry
+  14                                                   continues
+
+  DT-          Mock YouTube returns 403                Clear message; no endless retry
+  15           quotaExceeded or
+                uploadLimitExceeded
+
+  DT-          Success                                 Link https://youtu.be/<id> saved in
+  16                                                   the recording's sharing metadata; POST
+                                                       /api/videos sent once
+
+  DT-          Our server down after the YouTube       Record kept pending; sent on next
+  17           upload                                  launch; no second YouTube upload
+
+  DT-          Transcript text                         Project with a transcript gives plain text
+  18                                                   in order; project without one gives none
+
+  DT-          Team videos client                      Parses list, paging, comments and error
+  19                                                   replies from the mock server
+
+  DT-          i18n                                    Every new string key exists in
+  20                                                   locales/en.toml ; Cap's i18n tests pass
+
+
+
+
+                                                                                             Page 5 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+  ID           Test                                       Expected result
+
+  DT-          Cap regression                             All of Cap's existing apps/desktop-gpui
+  21                                                      tests pass, except those for removed
+                                                          features, which are deleted with a note
+
+
+
+
+Manual end-to-end test cases
+Run on Mac A (Apple Silicon), Mac B (Intel) and the Windows PC unless the row says
+otherwise. Record Pass or Fail and a note in the last two columns.
+
+
+  ID            Steps                            Expected result                    Pass/Fail   Note
+
+  E2E-          Download the .dmg from           Blocked once; opens after
+  01            GitHub Releases on clean         Privacy & Security → Open
+                Mac B; install; open             Anyway; app is named
+                                                 Cosmoxyn Loom
+
+  E2E-          Download the -setup.exe on       SmartScreen warning; installs
+  02            the clean Windows PC; install;   after More info → Run anyway;
+                open                             app opens
+
+  E2E-          First recording on macOS         Screen Recording,
+  03                                             Microphone and Camera
+                                                 prompts name Cosmoxyn
+                                                 Loom; recording works after
+                                                 granting
+
+  E2E-          Sign in with company account     Browser opens, Google sign-
+  04            A                                in, "You're signed in" page, app
+                                                 shows account A
+
+  E2E-          Sign in with a personal Gmail    "Use your company account"
+  05            account                          page; app stays signed out
+
+  E2E-          Settings → YouTube →             Page shows channel A's name
+  06            Connect YouTube, choose          and picture
+                channel A
+
+  E2E-          Record 10 seconds with           Progress bar, then a youtu.be
+  07            speech in Studio Mode; Share     link with Copy
+
+  E2E-          Open the link in a private       Video plays; YouTube Studio
+  08            browser window, signed out       shows it as Unlisted
+
+
+
+
+                                                                                                Page 6 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+  ID            Steps                           Expected result                     Pass/Fail   Note
+
+  E2E-          On account B's machine, open    E2E-07's video is listed with
+  09            Team videos                     owner A, title, date and
+                                                transcript
+
+  E2E-          Search Team videos for a        The video is found
+  10            word spoken in E2E-07
+
+  E2E-          Account B adds a comment;       Comment shows for both
+  11            account A opens the same
+                video
+
+  E2E-          Record 5 minutes; Share         Link in under 10 minutes on
+  12                                            office Wi-Fi
+
+  E2E-          Record 20 minutes on a          Upload succeeds; full length
+  13            phone-verified channel; Share   plays
+
+  E2E-          Switch to a second channel or   New video lands on the new
+  14            brand channel; Share            channel
+
+  E2E-          Disconnect YouTube; Share       App asks to connect YouTube;
+  15                                            nothing uploads
+
+  E2E-          Copy link; paste in Slack       Slack shows the YouTube
+  16                                            preview; teammates can play it
+
+  E2E-          Owner deletes a record in       Gone from both machines'
+  17            Team videos                     lists; YouTube video still exists
+
+  E2E-          Install a newer Cosmoxyn        Settings, sign-in and
+  18            Loom build over the old one     recordings kept; note whether
+                (Mac and Windows)               macOS asks for Screen
+                                                Recording again
+
+  E2E-          Real Cap installed on the       Both apps run; neither sees
+  19            same machine                    the other's settings or
+                                                recordings
+
+  E2E-          Sign out                        App signed out; old API key
+  20                                            rejected by the server
+
+
+
+
+                                                                                                Page 7 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+Failure and edge-case tests
+
+  ID           Situation                               Expected result                     Pass/Fail
+
+  FE-          Turn Wi-Fi off at 40% of an upload,     Upload resumes from about
+  01           wait 1 minute, turn it on               40%, not from zero
+
+  FE-          Quit the app mid-upload; reopen;        Resumes from the saved point
+  02           Retry
+
+  FE-          Render server asleep (idle 20           "Waking the server…" for up to
+  03           minutes), then sign in                  about a minute, then signed in
+
+  FE-          Render server stopped after the         Link still shown and copyable;
+  04           YouTube upload finishes                 record saved to the server on
+                                                       next launch
+
+  FE-          Revoke the app's access at              App shows "Reconnect
+  05           myaccount.google.com, then Share        YouTube"; no crash
+
+  FE-          YouTube turned off for the account in   Connect or upload shows a
+  06           the Workspace admin console             clear "YouTube is off for this
+                                                       account" message
+
+  FE-          Account with no YouTube channel         Message with a link to create a
+  07                                                   channel
+
+  FE-          Upload longer than 15 minutes on an     YouTube's error is shown in
+  08           unverified channel                      plain words, with the verify link
+
+  FE-          Disk nearly full during render          Render fails with a clear
+  09                                                   message; nothing uploads
+
+  FE-          Two shares started at once              Both finish, or the second waits
+  10                                                   in the queue; no mixed-up links
+
+  FE-          Title with emoji and non-English        Upload and record keep the
+  11           characters                              title exactly
+
+  FE-          Recording with no audio                 Upload works; record has no
+  12                                                   transcript
+
+  FE-          API key revoked on the server while     Next request shows "Signed
+  13           the app is open                         out, sign in again"
+
+  FE-          Clock on the computer wrong by 1        Sign-in and uploads still work
+  14           hour
+
+
+
+
+                                                                                              Page 8 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+Security and privacy checks
+
+  ID             Check                               Expected result                        Pass/Fail
+
+  SEC-           Watch network traffic for a full    Requests go only to our Render
+  01             session: launch, sign in, record,   URL, Google (accounts, oauth2,
+                 share, Team videos                  googleapis), YouTube, Hugging
+                                                     Face (model download) and
+                                                     GitHub; none to cap.so or
+                                                     crabnebula.app
+
+  SEC-           Search the repo and built app for   No MongoDB URI, Google web
+  02             secrets                             client secret or signing key in the
+                                                     repo or inside the .app / .exe
+
+  SEC-           Look at the app's store file and    No YouTube token and no API key
+  03             logs                                in logs; the YouTube token is only
+                                                     in the OS keychain
+
+  SEC-           Read MongoDB directly               api_keys holds hashes only; no
+  04                                                 raw keys
+
+  SEC-           Call the API with another user's    403
+  05             video ID to rename or delete
+
+  SEC-           Call any /api/videos endpoint       401
+  06             with no key
+
+  SEC-           Atlas user permissions              The app's database user can read
+  07                                                 and write only the loom database
+
+  SEC-           Release integrity                   The GitHub Release was created
+  08                                                 by our workflow run, from a
+                                                     tagged commit on our fork
+
+  SEC-           Licence                             The fork keeps Cap's LICENSE
+  09                                                 files; the Release notes link to the
+                                                     source
+
+
+
+
+Release acceptance checklist
+A release is shared with the team only when every box is ticked.
+
+       CI is green: server tests (SV), desktop tests (DT) and Cap's regression tests.
+       E2E-01 to E2E-20 pass on an Apple Silicon Mac, an Intel Mac and a Windows PC.
+       FE-01 to FE-05 pass; any other failures are written up as GitHub Issues with a decision.
+
+
+
+                                                                                               Page 9 of 10
+Cosmoxyn Loom — Test Plan & Test Cases
+
+
+
+
+      SEC-01 to SEC-09 pass.
+       INSTALL.md was followed by someone who did not build the app, without help.
+      Release notes list what changed and any known problems.
+      The previous release stays available on GitHub in case of a rollback.
+
+
+
+
+                                                                                     Page 10 of 10
+

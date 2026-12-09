@@ -1,0 +1,595 @@
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+Cosmoxyn Loom — Technical Plan & Fork
+Changes
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+Architecture overview
+The desktop app does the heavy work on each teammate's computer. It uploads videos
+straight to YouTube and sends only text to our API on Render, which stores it in MongoDB
+Atlas.
+
+
+
+
+Cosmoxyn Loom architecture · desktop app, YouTube, Google sign-in, Render API, MongoDB Atlas
+
+The app holds two Google sign-ins. The company sign-in goes through our API and gives
+the app an API key. The YouTube sign-in goes straight to Google and stays in the OS
+keychain. Viewers never touch our system; they open the YouTube link pasted in Slack.
+
+
+Sign-in flow
+Our server copies the sign-in contract the Cap desktop app already speaks, so auth.rs
+barely changes. Today the app opens {server}/api/desktop/session/request?
+type=api_key&port=<port>&platform=desktop and waits for a callback carrying
+
+
+
+
+                                                                                               Page 1 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+ api_key and user_id , on a loopback port or the app's link scheme. It then sends
+ Authorization: Bearer <api_key> on every request.
+
+   1. The user clicks Sign in. auth::begin_sign_in() starts a loopback listener on
+      127.0.0.1:<port> and opens the browser at our server's
+       /api/desktop/session/request?...&port=<port> .
+   2. The server stores port in a short-lived signed state value and redirects to Google
+      sign-in (OAuth "Web application" client, scopes openid email profile , hd=<our
+      domain> ).
+   3. Google returns to /auth/google/callback . The server checks the ID token:
+       email_verified is true and hd equals WORKSPACE_DOMAIN . Anything else gets a
+      "Use your company account" page.
+   4. The server creates or updates the user, generates a random 32-byte API key, and
+      stores only its SHA-256 hash.
+   5. The server redirects the browser to http://127.0.0.1:<port>/?
+      type=api_key&api_key=<key>&user_id=<id> . If no port was given, it uses the app's
+      own link scheme: cosmoxyn-loom://signin?api_key=<key>&user_id=<id> .
+   6. The app saves the key in its store's auth section, as it does today.
+   7. The app then calls GET /api/desktop/plan and GET /api/desktop/organizations .
+      The server answers {"upgraded": true} and [] , so every feature is unlocked and
+      no Cap organizations appear.
+
+Sign-out calls POST /api/auth/signout , which revokes that key on the server, then
+clears the store as the app already does.
+
+
+YouTube connection, recording and upload
+The app uploads straight to YouTube with the user's own Google sign-in. Our server never
+sees the file or the YouTube token.
+
+Connect YouTube (Settings → YouTube):
+
+   1. Connect YouTube starts a loopback listener on 127.0.0.1:<random port> and
+      opens Google sign-in. It uses the "Desktop app" OAuth client, PKCE with S256,
+       access_type=offline , prompt=consent select_account , and scopes
+       youtube.upload and youtube.readonly . Google recommends the loopback method
+      and PKCE for desktop apps, and no longer allows custom link schemes for them.
+   2. The app exchanges the code for tokens and saves the refresh token in the OS
+      keychain (macOS Keychain, Windows Credential Manager) through the keyring
+      crate.
+
+
+
+
+                                                                                      Page 2 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+   3. It calls channels.list?part=snippet&mine=true and shows the channel name and
+      picture. It saves channel_id and channel_title in the store's new youtube
+      section.
+   4. Switch channel repeats step 1. Disconnect revokes the token at Google and deletes it
+      from the keychain.
+
+Record and share:
+
+   1. The user records in Studio Mode and stops. Cap's editor opens, as today.
+   2. Share runs the existing render ( render_for_project ). It then calls a new
+       youtube_upload::upload_exported_video instead of
+       upload::upload_exported_video .
+   3. The app gets a fresh access token from the refresh token.
+   4. It starts a resumable upload: POST
+      https://www.googleapis.com/upload/youtube/v3/videos?
+      uploadType=resumable&part=snippet,status . The body sets the title (the project
+      name), privacyStatus: "unlisted" and selfDeclaredMadeForKids: false .
+   5. It saves the returned session URL in the recording's metadata, then sends the file in 8
+      MiB chunks (a multiple of 256 KiB) with Content-Range headers. A 308 reply means
+      "send the next chunk".
+   6. After a failure it asks YouTube how much arrived ( Content-Range: bytes
+      */<total> ) and resumes from there. Retry and Cancel reuse the existing upload-
+      queue UI.
+   7. The final reply carries the video ID. The app builds https://youtu.be/<id> and
+      writes it to the recording's sharing metadata, so Cap's existing Copy link UI works
+      unchanged.
+   8. The app sends the record to POST /api/videos : YouTube ID, link, title, duration,
+      channel, recorded time and transcript. If the server is asleep it retries for up to 90
+      seconds. If it still fails, it keeps the record pending and retries on the next launch.
+
+Transcript: if the project already has a transcript from Cap's local transcription (Whisper
+or Parakeet), the app sends it as plain text. If transcription is set to run automatically and a
+model is installed, it runs before the upload. Without a model, the record has no transcript.
+
+
+Server: Render + MongoDB Atlas
+The server is a small Node.js 22 + TypeScript app (Fastify, the official mongodb driver, zod
+for input checks). It lives in a loom-server/ folder of our fork and is deployed as a Render
+free web service with that folder as its root directory. It never stores files.
+
+Endpoints (all JSON; "Key" = Authorization: Bearer <api_key> ):
+
+
+
+                                                                                           Page 3 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+  Method            Path                            Auth     Purpose
+
+  GET                /healthz                       none     Health check for Render and
+                                                             for waking the server
+
+  GET                /api/desktop/session/request   none     Start Google sign-in; keeps
+                                                             port in a signed state value
+
+  GET                /auth/google/callback          none     Verify the Google ID token
+                                                             and domain, mint an API key,
+                                                             redirect to the app
+
+  GET                /api/desktop/plan              Key      Always {"upgraded": true}
+
+  GET                /api/desktop/organizations     Key      Always []
+
+  GET                /api/me                        Key      Signed-in user's name, email,
+                                                             picture
+
+  POST               /api/auth/signout              Key      Revoke this API key
+
+  POST               /api/videos                    Key      Create a video record;
+                                                             idempotent on
+                                                             youtubeVideoId
+
+  GET                /api/videos?                   Key      List records, newest first, 50
+                    q=&owner=me&cursor=                      per page; q searches title
+                                                             and transcript
+
+  GET                /api/videos/:id                Key      One record with its full
+                                                             transcript
+
+  PATCH              /api/videos/:id                Key,     Edit the title
+                                                    owner
+                                                    only
+
+  DELETE             /api/videos/:id                Key,     Soft-delete the record (the
+                                                    owner    YouTube video stays)
+                                                    only
+
+  GET                /api/videos/:id/comments       Key      List comments, oldest first
+
+  POST               /api/videos/:id/comments       Key      Add a comment (1–2,000
+                                                             characters)
+
+  DELETE             /api/comments/:id              Key,     Soft-delete a comment
+                                                    author
+                                                    only
+
+
+
+
+                                                                                        Page 4 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+Collections:
+
+
+  Collection           Fields                                             Indexes
+
+   users                email , name , pictureUrl ,                       unique email
+                        createdAt , lastSeenAt , disabled
+
+   api_keys             userId , keyHash , deviceLabel ,                  unique keyHash
+                        createdAt , lastUsedAt , revokedAt
+
+   videos               ownerId , youtubeVideoId , link ,                 unique youtubeVideoId ; createdAt
+                        title , durationSec , channelId ,                 desc; text index on title +
+                        channelTitle , transcript ,                       transcript
+                        recordedAt , createdAt ,
+                        updatedAt , deletedAt
+
+   comments             videoId , authorId , body ,                       videoId + createdAt
+                        createdAt , deletedAt
+
+
+Rules: transcripts are capped at 200,000 characters. Every list hides soft-deleted rows.
+Each API key is checked on every request and lastUsedAt is updated at most once a
+minute. Requests are rate-limited to 120 per minute per key.
+
+
+Cap fork change list
+Fork CapSoftware/Cap and branch from the release tag cap-v0.6.3 . All app work is in
+ apps/desktop-gpui/ , Cap's native Rust app built on GPUI. The old Tauri app
+( apps/desktop ) no longer exists on Cap's main branch. Paths below are relative to
+ apps/desktop-gpui/ unless they start with / . They come from reading Cap's code at
+commit adc4ddc (21 Nov 2026); the agent should confirm each before editing.
+
+
+  ID         Area                   Files                                      Change
+
+  A1         Branding                tauri.conf.json (packaging only)          productName → Cosmoxyn Loom ;
+                                                                               identifier → com.cosmoxyn.loom ;
+                                                                               deep-link scheme cap-desktop →
+                                                                               cosmoxyn-loom ; remove the updater
+                                                                               endpoint and key.
+
+  A2         Separate data           src/store.rs , src/transcription.rs ,     Replace every hard-coded
+             folders                 src/diagnostics.rs , src/main.rs ,         so.cap.desktop with one APP_ID
+                                     src/notifications.rs ,                    constant, so settings, logs, models
+                                     src/app_windows.rs , src/library.rs ,     and thumbnails never mix with a real
+                                     src/platform/windows/url_scheme.rs        Cap install.
+
+
+
+
+                                                                                                              Page 5 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+  ID         Area                   Files                                       Change
+
+  A3         Link scheme             src/single_instance.rs ,                   Accept cosmoxyn-loom:// instead
+                                     src/deeplink.rs ,                          of cap-desktop:// and cap:// .
+                                     src/platform/windows/url_scheme.rs
+
+  A4         Branding                Info.plist ,                               App name in permission prompts,
+                                     macos/*.lproj/InfoPlist.strings ,          installer and bundle paths. A new
+                                     icons/ , packaging/windows/installer-      icon is optional.
+                                    hooks.nsh , /scripts/bundle-gpui.mjs
+
+  A5         Server                  src/store.rs ( DEFAULT_SERVER_URL )        https://cap.so → our Render URL,
+             address                                                            read at build time from
+                                                                                 LOOM_SERVER_URL .
+
+  B1         Remove Cap              src/updates.rs , src/installer.rs          Turn off update checks; no request to
+             services                                                            cdn.crabnebula.app . "Check for
+                                                                                updates" opens our GitHub Releases
+                                                                                page.
+
+  B2         Remove Cap              src/settings_window.rs ( Page enum),       Hide the License, Integrations
+             services                src/settings_pages.rs                      (custom S3), Feedback and
+                                                                                Changelog pages.
+
+  B3         Remove Cap             every file that contains cap.so             Remove or point at our server or repo.
+             services               ( auth.rs , menus.rs , app_windows.rs ,     Keep model downloads from Hugging
+                                     diagnostics.rs , editor_export.rs ,        Face in transcription.rs .
+                                     recording.rs , settings_pages.rs ,
+                                    others)
+
+  B4         Bundled CLI            /apps/cli (shipped inside the app as cap-   Reroute the upload command to the
+                                    cli)                                        YouTube upload code; remove cap.so
+                                                                                defaults and the install-cli scripts'
+                                                                                download of Cap. Keep record,
+                                                                                export and targets: the E2E tests
+                                                                                drive the app through them. Allow a
+                                                                                test-only setting that points YouTube
+                                                                                calls at a mock server.
+
+  C1         Sign-in                 src/auth.rs                                Keep the protocol. Raise request
+                                                                                timeouts to 90 s for a sleeping
+                                                                                Render server; retry GET /healthz
+                                                                                before sign-in.
+
+  C2         Sign-in                 src/sign_in.rs                             Text: "Sign in with your company
+                                                                                Google account"; show "Waking the
+                                                                                server…" while waiting.
+
+  D1         YouTube                new src/youtube/ ( oauth.rs ,               Loopback + PKCE sign-in, token
+                                    keychain.rs , api.rs , upload.rs )          refresh and revoke, channels.list ,
+                                                                                resumable upload with resume,
+                                                                                progress and cancel.
+
+
+
+
+                                                                                                                 Page 6 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+  ID         Area                   Files                                    Change
+
+  D2         YouTube                 Cargo.toml                              Add keyring (native macOS and
+                                                                             Windows stores) plus any
+                                                                             hashing/random crates the tree
+                                                                             lacks.
+
+  D3         YouTube                 src/store.rs                            New youtube section: channel ID,
+                                                                             channel title, account email,
+                                                                             connected time. Never the token.
+
+  D4         YouTube                 src/settings_window.rs ,                New YouTube page: Connect, Switch
+                                     src/settings_pages.rs                   channel, Disconnect, status, link to
+                                                                             YouTube Studio, clear errors
+                                                                             (YouTube off for the account, no
+                                                                             channel yet).
+
+  D5         Share                   src/recordings_overlay.rs               Call the YouTube upload instead of
+                                    ( share_recording ), src/automation.rs   upload::upload_exported_video .
+                                                                             Not connected → open Settings →
+                                                                             YouTube.
+
+  D6         Share                   src/upload.rs , src/upload/queue.rs     Save upload state (session URL,
+                                                                             bytes, video ID, server record status)
+                                                                             in a loom-upload.json file inside the
+                                                                             project, so retries resume. On
+                                                                             success write the link to the
+                                                                             recording's sharing metadata.
+
+  D7         Modes                   src/main_window.rs                      Hide Instant Mode in v1; keep Studio
+                                                                             and Screenshot.
+
+  D8         Screenshots             src/recordings_overlay.rs ,             Hide Share for screenshots; keep
+                                     src/screenshot_editor.rs                Copy and Save.
+
+  E1         Team videos            new src/team_api.rs                      Typed calls to our server through
+                                                                              auth::authed_request .
+
+  E2         Team videos            new src/team_videos.rs ,                 New Team videos page: list, search,
+                                     src/settings_window.rs                  open in browser, copy link,
+                                                                             comments, delete own record.
+
+  F1         Transcript              src/transcription.rs ,                  Function returning a project's
+                                     src/transcript.rs                       transcript as plain text; run
+                                                                             transcription before upload when
+                                                                             auto-transcribe is on and a model is
+                                                                             installed.
+
+  G1         Strings                 locales/en.toml                         Add every new string; other
+                                                                             languages fall back to English. Keep
+                                                                             Cap's i18n tests passing.
+
+
+
+
+                                                                                                             Page 7 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+  ID         Area                   Files                                Change
+
+  H1         Build                  new /.github/workflows/loom-         Built from Cap's desktop-
+                                    release.yml                          release.yml : macOS arm64 and x64,
+                                                                         Windows x64; no notarization,
+                                                                         Windows signing, CrabNebula or
+                                                                         Linux; publish the .dmg and -
+                                                                         setup.exe to a GitHub Release on
+                                                                         tags loom-v* .
+
+  H2         Build                  other files in /.github/workflows/   Disable upstream workflows that
+                                                                         publish, deploy or need Cap's
+                                                                         secrets.
+
+  T1         Tests                  new tests beside D1, D6, E1          Mock HTTP server tests, following
+                                                                         the pattern of
+                                                                          src/upload/verify_tests.rs .
+
+
+
+
+Build and distribution without an Apple developer account
+Releases are built by GitHub Actions and attached to a GitHub Release. Nobody needs a
+paid Apple or Windows certificate. Cap packages its GPUI app with tauri bundle as a
+packaging tool only ( /scripts/bundle-gpui.mjs ), and our workflow reuses that.
+
+macOS ( .dmg , Apple Silicon and Intel):
+
+       Apple Silicon only runs signed code, but a free local signature is enough. Sign every
+       build with one self-made code-signing certificate, created once in Keychain Access
+       and stored as a GitHub secret. Fall back to ad-hoc signing ( - ) if that fails.
+       A steady signature should let macOS keep the Screen Recording permission across
+       updates. With ad-hoc signing, expect to grant it again after each new build. The first
+       spike checks this.
+       No notarization. On macOS 15 and later, Apple removed the Control-click way to open
+       such apps. First launch: open the app, close the warning, then System Settings →
+       Privacy & Security → Open Anyway. This is needed once per install.
+
+Windows ( -setup.exe , x64):
+
+       Unsigned NSIS installer. SmartScreen shows "Windows protected your PC" → More
+       info → Run anyway.
+
+Releases and updates:
+
+       Pushing a tag loom-v1.0.0 runs loom-release.yml and creates a draft GitHub
+       Release titled "Cosmoxyn Loom 1.0.0". Its files, names, zips, checksums and notes
+       follow the Release Process & Release Page Standard doc (for example Cosmoxyn-
+
+
+
+
+                                                                                                       Page 8 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+      Loom-1.0.0-mac-apple-silicon.dmg , Cosmoxyn-Loom-1.0.0-mac-intel.dmg ,
+       Cosmoxyn-Loom-1.0.0-windows-x64-setup.exe ).
+      The repo is public, so teammates download installers without a GitHub account.
+      Anyone can download them, but only cosmoxyn.com accounts can sign in and use the
+      app. No secret lives in the repo or in the installers.
+      Auto-update is off in v1. Teammates download the new installer and install over the old
+      one; settings and recordings stay.
+      Build machines: one standard GitHub macOS runner builds both Mac versions,
+      because Cap's own release workflow already builds its Intel version on an Apple
+      Silicon runner. A Windows runner builds the installer. Cache target/ : the first build
+      takes about 11 minutes and 6.4 GB for the app crate alone, per Cap's README.
+      Cost: standard GitHub-hosted runners are free for public repos (GitHub billing). Use
+      standard runners only; Cap's workflow uses larger macos-latest-xlarge runners,
+      which are always billed.
+      Licence: the public repo makes the full source available, which keeps us in line with
+      AGPLv3.
+
+
+Configuration and secrets
+No secret is committed to the repo. Server values live in Render's environment settings;
+build values live in GitHub Actions secrets and variables.
+
+
+  Name                                          Where    Example                            Secret?
+
+   MONGODB_URI                                  Render   mongodb+srv://loom:                Yes
+                                                         <password>@<cluster>.mongodb.net
+
+   MONGODB_DB                                   Render   loom                               No
+
+   PUBLIC_BASE_URL                              Render   https://cosmoxyn-loom-             No
+                                                         api.onrender.com
+
+   WORKSPACE_DOMAIN                             Render   cosmoxyn.com                       No
+
+   GOOGLE_WEB_CLIENT_ID                         Render   from the "Web application" OAuth   No
+                                                         client
+
+   GOOGLE_WEB_CLIENT_SECRET                     Render   from the same client               Yes
+
+   STATE_SIGNING_SECRET                         Render   32 random bytes, base64            Yes
+
+   APP_LINK_SCHEME                              Render   cosmoxyn-loom                      No
+
+
+
+
+                                                                                                  Page 9 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+  Name                                          Where       Example                               Secret?
+
+   LOOM_SERVER_URL                              GitHub      same as PUBLIC_BASE_URL               No
+                                                variable,
+                                                build
+                                                time
+
+   LOOM_GOOGLE_DESKTOP_CLIENT_ID                GitHub      from the "Desktop app" OAuth client   No
+                                                variable,
+                                                build
+                                                time
+
+   LOOM_GOOGLE_DESKTOP_CLIENT_SECRET            GitHub      from the same client                  Not truly:
+                                                secret,                                           Google
+                                                build                                             treats
+                                                time                                              desktop
+                                                                                                  apps as
+                                                                                                  public
+                                                                                                  clients
+
+   MACOS_SIGNING_CERT_P12                       GitHub      the self-made certificate, base64     Yes
+                                                secret
+
+   MACOS_SIGNING_CERT_PASSWORD                  GitHub      its password                          Yes
+                                                secret
+
+   MACOS_SIGNING_IDENTITY                       GitHub      e.g. Cosmoxyn Loom Self-Signed        No
+                                                variable
+
+
+For local development, the agent copies these into loom-server/.env and a root
+ .env.loom , both listed in .gitignore .
+
+
+
+Security and privacy
+      Who can sign in: the OAuth consent screen is Internal, and the server also checks the
+       hd claim, so only our Workspace accounts get an API key.
+      API keys: 32 random bytes, sent once to the app, stored on the server only as a SHA-
+      256 hash. Sign-out revokes the key. An admin can revoke all of a user's keys in Atlas.
+      YouTube tokens: stay on the user's computer in the OS keychain. The
+       youtube.upload scope can upload but not delete videos. youtube.readonly only
+      reads the channel name.
+      Video privacy: Unlisted means anyone with the link can watch and forward it. Team
+      rule: no passwords, keys, customer data or private messages on screen.
+      Database access: Render's free tier has no fixed outbound IP, so Atlas must allow
+       0.0.0.0/0 . Protect it with a long random database password and a database user
+      that can only read and write the loom database.
+
+
+
+
+                                                                                                        Page 10 of 11
+Cosmoxyn Loom — Technical Plan & Fork Changes
+
+
+
+
+       No Cap services: the app makes no request to cap.so or crabnebula.app. Test this
+       with a network monitor (Test Plan, security checks).
+       Logs: the server never logs API keys, Google tokens or transcripts. The app's local
+       logs must not contain tokens either.
+       Unsigned builds: teammates install only from our repo's Releases page and check the
+       release was made by our GitHub Actions workflow.
+
+
+Open questions and spikes to run first
+Run these before the main build. Each takes an hour or less, and each can change the plan.
+
+
+  Spike         Question                                If it fails
+
+  S1            Does the unmodified cap-v0.6.3 GPUI     Fix the toolchain first; nothing else can
+                app build and record on our Mac and     start.
+                Windows PC, using Cap's own scripts?
+
+  S2            Does a self-signed macOS build keep     Use ad-hoc signing and tell users to re-
+                the Screen Recording permission after   grant the permission after each update.
+                installing a second build over it?
+
+  S3            Can a Workspace user with YouTube       Check the Workspace admin setting,
+                turned on upload an Unlisted video      the channel, and the API project.
+                through the API from a test script?
+
+  S4            Does the render-then-upload path        Change the export preset used before
+                produce an MP4 YouTube accepts          upload.
+                without re-encoding problems?
+
+  S5            How long does Render's free service     Raise timeouts or move to a paid Render
+                take to wake, measured from the app?    instance.
+
+
+Decisions confirmed on 21 Nov 2026:
+
+       App name Cosmoxyn Loom; app ID com.cosmoxyn.loom ; link scheme cosmoxyn-
+       loom:// .
+       Sign-in limited to cosmoxyn.com Google Workspace accounts; nobody outside the
+       domain.
+       Fork repo is public on GitHub.
+       Supported: Apple Silicon Macs, Intel Macs and Windows x64.
+
+
+
+
+                                                                                            Page 11 of 11
+

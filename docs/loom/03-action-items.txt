@@ -1,0 +1,245 @@
+Cosmoxyn Loom — Action Items & Rollout
+
+
+
+
+Cosmoxyn Loom — Action Items & Rollout
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+How to use this list
+Work the phases in order: each one needs the one before it. You marks steps only a
+person can do (accounts, sign-ins, approvals, testing on real machines). Agent marks
+steps for Claude Code, described in detail in the Claude Code Build Brief.
+
+   1. Phase 0: setup and spikes. You, about half a day.
+   2. Phase 1: metadata server. Agent, then you deploy it on Render.
+   3. Phase 2: desktop app changes. Agent, over one or more overnight runs.
+   4. Phase 3: build and release. Agent writes the workflow; you push the first tag.
+   5. Phase 4: team rollout. You and the team, about an hour each.
+
+Tick each box as it is done. The IDs (A1, D4…) match the change list in the Technical Plan.
+
+
+Phase 0: setup and spikes
+Step-by-step instructions for each account are in the Claude Code Build Brief, under
+Prerequisites.
+
+      You: decisions made on 21 Nov 2026: app name Cosmoxyn Loom, domain
+      cosmoxyn.com, public GitHub repo, builds for Apple Silicon Macs, Intel Macs and
+      Windows.
+      You: fork CapSoftware/Cap into our GitHub account as a public repo and create the
+      branch loom from tag cap-v0.6.3 .
+      You: in the Google Workspace admin console, turn YouTube on for the team.
+      You: each teammate opens youtube.com with their company account, creates a
+      channel and verifies it by phone (needed for videos over 15 minutes).
+      You: create a Google Cloud project, enable the YouTube Data API v3, set the OAuth
+      consent screen to Internal, and create two OAuth clients (Web application, Desktop
+      app).
+      You: create a MongoDB Atlas free cluster, a database user and the network rule
+       0.0.0.0/0 ; copy the connection string.
+      You: create a Render account and connect it to GitHub (the service itself comes in
+      Phase 1).
+      You: on the build Mac, create a self-signed code-signing certificate named Cosmoxyn
+      Loom Self-Signed and export it as a .p12 .
+
+
+
+
+                                                                                        Page 1 of 5
+Cosmoxyn Loom — Action Items & Rollout
+
+
+
+
+      You: put every value from the Technical Plan's configuration table into a password
+      manager, ready to paste.
+      Agent: spike S1, building unmodified cap-v0.6.3 on the build Mac with Cap's own
+      scripts and recording 10 seconds.
+      Agent: spike S3, a small test script that uploads a 10-second MP4 as Unlisted to your
+      channel. You do the Google sign-in when it asks.
+      You + Agent: spikes S2 (permissions survive a second signed build), S4 (rendered
+      MP4 plays on YouTube) and S5 (Render wake time) once the first builds exist.
+
+
+Phase 1: metadata server
+      Agent: scaffold loom-server/ (Node.js 22, TypeScript, Fastify, mongodb driver, zod ,
+      Vitest), with npm run dev , npm test and npm start .
+      Agent: config loader that fails fast on missing environment variables; GET /healthz .
+      Agent: Google sign-in: /api/desktop/session/request , /auth/google/callback ,
+      the hd domain check, API key minting and hashing, the redirect to
+       http://127.0.0.1:<port> or cosmoxyn-loom://signin .
+      Agent: auth middleware (Bearer key → user), /api/desktop/plan ,
+       /api/desktop/organizations , /api/me , /api/auth/signout .
+      Agent: video endpoints (create, list with search and paging, get, rename, soft-delete)
+      and comment endpoints.
+      Agent: create indexes at startup; rate limit 120 requests per minute per key; no
+      secrets or transcripts in logs.
+      Agent: automated tests from the Test Plan (server section), all passing against an in-
+      memory MongoDB.
+      Agent: render.yaml blueprint (root directory loom-server , health check
+       /healthz ) and a loom-server/README.md with deploy steps.
+      You: create the Render web service from the repo, paste the environment variables,
+      deploy, and open /healthz .
+      You: add https://<render-url>/auth/google/callback to the Web OAuth client's
+      redirect URIs.
+      You: sign in once in a browser at /api/desktop/session/request?
+      type=api_key&platform=web to check the Google flow end to end.
+
+
+
+Phase 2: desktop app changes on the Cap fork
+Each item is one reviewable commit, in this order. Run Cap's existing tests after each.
+
+
+
+
+                                                                                         Page 2 of 5
+Cosmoxyn Loom — Action Items & Rollout
+
+
+
+
+      Agent — A2: one APP_ID constant replaces every so.cap.desktop .
+      Agent — A1, A3, A4: rename to Cosmoxyn Loom, new identifier, cosmoxyn-loom://
+      link scheme, installer and bundle names.
+      Agent — A5: default server URL from LOOM_SERVER_URL at build time.
+      Agent — B1, B2, B3: updater off, Cap-only settings pages hidden, every cap.so call
+      removed or redirected.
+      Agent — C1, C2: sign-in against our server with 90-second waits and a "Waking the
+      server…" state.
+      Agent — D1, D2, D3: the youtube module: loopback + PKCE sign-in, keychain storage,
+      refresh, revoke, channel lookup.
+      Agent — D4: the YouTube settings page.
+      Agent — D1 upload, D5, D6: resumable YouTube upload wired into Share, with retry,
+      resume and progress; link saved to the recording.
+      Agent — D7, D8: Instant Mode and screenshot Share hidden.
+      Agent — F1: transcript text taken from the project, generated before upload when
+      auto-transcribe is on.
+      Agent — E1, E2: server client and the Team videos page with search, open, copy,
+      comments and delete.
+      Agent — G1: all new strings in locales/en.toml ; i18n tests passing.
+      Agent — T1: desktop automated tests from the Test Plan, all passing.
+      You: run a dev build on the Mac, connect YouTube, share one real recording, and
+      check it in Team videos.
+
+
+Phase 3: build, release on GitHub, install guide
+      Agent — H2: disable upstream workflows that publish, deploy or need Cap's secrets;
+      keep the ones that test apps/desktop-gpui .
+      Agent — H1: loom-release.yml : on tag loom-v* , build macOS arm64, macOS x64
+      and Windows x64; sign macOS with the self-signed certificate (fall back to ad-hoc);
+      create a GitHub Release with the .dmg and -setup.exe files.
+      Agent: cache Rust target/ between runs; job summary lists file names and sizes.
+      Agent: INSTALL.md at the repo root: download, Open Anyway on macOS, Run anyway
+      on Windows, permissions, sign-in, connect YouTube, first share. Short, with
+      placeholders for screenshots.
+      You: add the GitHub secrets and variables from the configuration table.
+      You: push tag loom-v0.1.0 , wait for the workflow, and download all three installers
+      (Apple Silicon, Intel, Windows).
+
+
+
+                                                                                        Page 3 of 5
+Cosmoxyn Loom — Action Items & Rollout
+
+
+
+
+      You: install on a clean Apple Silicon Mac, an Intel Mac and a clean Windows PC using
+      only INSTALL.md .
+
+Added on 21 Nov 2026, from ​Document and ​Document :
+
+      Agent — W18: Playwright harness and the SI and API suites, with the e2e-web CI job.
+      Agent — W19, B4: bundled CLI upload rerouted to YouTube; scripts/loom-e2e-
+      desktop.mjs ; nightly link checks.
+      Agent — W20: release standard: version and CHANGELOG.md , release notes script,
+      standard file names, zips, SHA256SUMS.txt , draft releases, new README with
+      badges.
+      You: make the banner (1,720 × 600 px), hero GIF and social preview image (1,280 × 640
+      px), or ask the agent for placeholders.
+      You: for every release, follow the release checklist and click Publish only after the
+      Intel and Windows installs pass.
+
+
+Phase 4: team rollout and acceptance tests
+      You: run the manual end-to-end test cases in the Test Plan on an Apple Silicon Mac, an
+      Intel Mac and a Windows PC.
+      You: check the v1 definition of done in the Scope doc; every box ticked.
+      You: share the Release link and INSTALL.md with the team in Slack, with the rule: no
+      passwords, keys or customer data on screen.
+      Each teammate: install, sign in, connect YouTube, record a 1-minute test, share it in
+      Slack.
+      You: after one week, collect problems in GitHub Issues and plan v1.1 (candidates:
+      Instant Mode with upload on stop, auto-update from GitHub Releases, screenshot
+      sharing).
+
+
+Ongoing maintenance
+
+  Task                                          How often                        Who
+
+  Check Render and Atlas dashboards for         Monthly                          You
+  errors, usage and free-tier limits
+
+  Review Cap's new releases; merge              Every 2–3 months                 Agent, then
+  upstream only for fixes we need, on a                                          you
+  branch, with the full test plan
+
+
+
+
+                                                                                          Page 4 of 5
+Cosmoxyn Loom — Action Items & Rollout
+
+
+
+
+  Task                                                      How often                        Who
+
+  Rotate the MongoDB password and                           Yearly, or when someone          You
+   STATE_SIGNING_SECRET                                     leaves
+
+  Revoke a leaver's API keys in Atlas; they                 When someone leaves              You
+  disconnect YouTube or you remove the app
+
+  Renew the self-signed macOS certificate                   When it nears expiry             You
+  before it expires
+
+  Check Google's YouTube API and OAuth                      When Google emails the           You
+  notices for changes                                       project owner
+
+
+
+
+Effort summary
+Expect about 1–2 weeks of calendar time, mostly set by how quickly you can review and
+test each overnight run. These are rough estimates, not commitments. A human
+developer would need roughly 4–8 weeks for the same work.
+
+
+  Phase                              Your time      Agent time        Notes
+
+  0. Setup and                       3–5 hours      2–4 hours         The first Cap build alone takes
+  spikes                                                              about 11 minutes and 6.4 GB on a
+                                                                      fast Mac.
+
+  1. Metadata server                 about 1 hour   1 overnight run   You deploy on Render and test sign-
+                                                                      in.
+
+  2. Desktop app                     1–2 hours      2–4 overnight     The largest phase; YouTube upload
+  changes                            per run        runs              and Team videos are most of it.
+
+  3. Build and                       about 1 hour   1 run             Plus GitHub Actions build time for
+  release                                                             each release.
+
+  4. Rollout                         2–3 hours      none              About 30 minutes per teammate to
+                                                                      install and test.
+
+
+
+
+                                                                                                     Page 5 of 5
+

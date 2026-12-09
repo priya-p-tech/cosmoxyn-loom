@@ -1,0 +1,37 @@
+# Cosmoxyn Loom — build progress
+
+Source of truth: the planning docs in this folder (01–07). Scope follows the 29 Nov 2026 update (watch page, timestamp comments, Recordings statuses).
+Decision (10 Dec 2026, owner): CI runs **locally** (`scripts/loom-ci-local.sh`); GitHub Actions is disabled on the fork. Workflow files are still written and linted with actionlint, but not run on GitHub.
+
+## Phase 0 — groundwork and spikes
+- [x] W0: PROGRESS.md
+- [ ] W1: spike S1 — build unmodified apps/desktop-gpui, run its tests (recording check needs a human: Screen Recording permission)
+- [ ] S3: YouTube upload test script (needs a human Google sign-in + channel)
+
+## Phase 1 — server (loom-server/)
+- [ ] W2: scaffold, config, /healthz, Vitest, in-memory MongoDB (SV-01, SV-02)
+- [ ] W3: Google sign-in flow and API keys (SV-03..SV-11)
+- [ ] W4: videos, comments, indexes, rate limit, log redaction, render.yaml, README (SV-12..SV-22)
+- [ ] W4b: watch page /v/<id>: web session (30 days), player, transcript, timestamp comments, replies, edit/delete (scope 29 Nov)
+
+## Phase 2 — desktop (apps/desktop-gpui)
+- [ ] W5: A2 one APP_ID constant (DT-01)
+- [ ] W6: A1, A3, A4, A5 rename, link scheme, installer names, server URL from build env (DT-02, DT-03)
+- [ ] W7: B1, B2, B3 updater off, Cap pages hidden, cap.so removed (DT-04)
+- [ ] W8: C1, C2 sign-in against our server, cold start (DT-05)
+- [ ] W9: D1, D2, D3 YouTube OAuth, keychain, refresh, revoke, channel (DT-06..DT-09)
+- [ ] W10: D4 YouTube settings page
+- [ ] W11: D1, D5, D6 resumable upload in Share, retry, resume, record sent (DT-10..DT-17)
+- [ ] W11b: Recordings page statuses + watch link copy (scope 29 Nov)
+- [ ] W12: D7, D8 hide Instant Mode and screenshot Share
+- [ ] W13: F1 transcript with each record (DT-18)
+- [ ] W14: E1, E2 Team videos page and server client (DT-19)
+- [ ] W15: G1 strings in locales/en.toml (DT-20)
+
+## Phase 3 — tests, CLI, release
+- [ ] W16: H1, H2 loom-release.yml, upstream workflows disabled, INSTALL.md
+- [ ] W17: T1 full test pass (DT-21)
+- [ ] W18: Playwright harness, SI + API suites
+- [ ] W19: B4 CLI upload rerouted, scripts/loom-e2e-desktop.mjs, LNK suite
+- [ ] W20: release standard (version, CHANGELOG, notes script, names, zips, SHA256SUMS, README)
+- [ ] CI-LOCAL: scripts/loom-ci-local.sh runs every suite locally (replaces GitHub Actions runs)

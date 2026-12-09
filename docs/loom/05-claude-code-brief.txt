@@ -1,0 +1,456 @@
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+Cosmoxyn Loom — Claude Code Build Brief
+& Prerequisites
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+How to use this brief with Claude Code
+Finish the prerequisites below, put all seven docs into the repo, then start Claude Code on
+the build Mac with the kickoff prompt. Plan on 3–5 overnight runs; review and test in the
+morning before starting the next.
+
+   1. Complete every prerequisite in the next section.
+   2. Clone our fork on the build Mac and check out the loom branch.
+   3. Unzip the docs bundle into docs/loom/ : the seven PDFs, 01-scope.pdf to 07-
+       release-standard.pdf (Claude Code reads PDFs; for Markdown, use each doc's
+       Export menu and keep the same names) . Commit them.
+   4. Fill loom-server/.env and .env.loom with your values (never committed).
+   5. Start Claude Code in the repo root and paste the prompt below. Allow it to run cargo ,
+        npm , bun , node , git and the repo's scripts/ without asking each time.
+   6. In the morning, read docs/loom/RUN-REPORT-<date>.md , test what it lists, then start
+       the next run with "Continue from the last run report."
+
+Kickoff prompt:
+
+  You are building Cosmoxyn Loom, an internal fork of Cap's desktop app
+  (apps/desktop-gpui) plus a small server (loom-server/).
+  First read every planning doc in docs/loom/ (01 to 07), then the repo's
+  AGENTS.md and CLAUDE.md.
+  Work on the branch "loom". Follow the ordered work plan in the 05 Claude Code
+  brief, starting at the first task not yet marked done in
+  docs/loom/PROGRESS.md.
+  For every task: make the change, add the tests the test plan names for it,
+  run them, then commit with the message "<task ID>: <summary>" and tick it in
+  PROGRESS.md.
+  Obey the rules and stop conditions in the 05 Claude Code brief. Never print,
+  log or commit secrets from .env files.
+  Before you stop, write docs/loom/RUN-REPORT-<today>.md: tasks done, tests run
+  and their results, anything blocked, and exactly what the human must test or
+  do next.
+
+
+
+
+                                                                                      Page 1 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+Prerequisites you set up before the run
+The agent cannot create accounts or sign in to Google for you. Do these first and keep
+every value in a password manager. No YouTube API key is needed: uploads use each
+person's Google sign-in.
+
+1. Decisions
+
+       Decided: app name Cosmoxyn Loom, app ID com.cosmoxyn.loom , link scheme
+        cosmoxyn-loom:// .
+       Decided: sign-in limited to cosmoxyn.com Google Workspace accounts.
+       Decided: the fork is a public GitHub repo.
+       Decided: builds for Apple Silicon Macs, Intel Macs and Windows x64.
+
+2. Build machine (a Mac)
+
+       Your M4 Pro MacBook Pro (Apple Silicon) is the build machine. Keep 40 GB of disk
+       free.
+       Xcode command line tools ( xcode-select --install ), Rust via rustup, Node.js 22,
+       Bun, Git. Claude Code can install these; the Xcode tools installer opens a window you
+       click through once.
+       Claude Code installed and signed in.
+       Test machines: an employee's Windows 11 PC and an employee's Intel Mac.
+
+3. GitHub
+
+       Fork github.com/CapSoftware/Cap into our account; enable Actions on the fork.
+       Keep the fork public: builds on GitHub's standard runners are then free.
+       Create branch loom from tag cap-v0.6.3 and make it the default branch.
+
+4. Google Workspace admin console
+
+       Apps → Additional Google services → YouTube → Service status → On for the team.
+       Google's steps.
+       If anyone will upload to a shared brand channel, also turn on Brand Accounts.
+       New Workspace accounts may need 30 days before full YouTube access.
+
+5. YouTube channels (each teammate)
+
+       Sign in to youtube.com with the company account → Create a channel.
+       Verify the channel by phone at youtube.com/verify so videos over 15 minutes can
+       upload.
+
+6. Google Cloud project (YouTube API and sign-in)
+
+   1. console.cloud.google.com → New project cosmoxyn-loom , under our organization.
+
+
+
+                                                                                       Page 2 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+   2. APIs & Services → Library → YouTube Data API v3 → Enable.
+   3. Google Auth Platform (formerly "OAuth consent screen"): app name Cosmoxyn Loom ,
+       support email, Audience Internal.
+   4. Data access → add scopes openid , email , profile , .../auth/youtube.upload ,
+      .../auth/youtube.readonly .
+   5. Clients → Create client → Web application Cosmoxyn Loom server . Redirect URIs:
+        http://localhost:8080/auth/google/callback now; add https://<render-
+       name>.onrender.com/auth/google/callback in Phase 1. Save the client ID and secret.
+   6. Clients → Create client → Desktop app Cosmoxyn Loom desktop . Save the client ID
+       and secret. No redirect URI is needed.
+   7. Leave quotas at the default: 100 uploads a day for the project.
+
+7. MongoDB Atlas
+
+   1. cloud.mongodb.com → new project cosmoxyn-loom → Create cluster → Free tier, in a
+       region near Render's (for India, Singapore or Mumbai).
+   2. Database Access → add user loom with a long random password, read and write on
+       the loom database only.
+   3. Network Access → add 0.0.0.0/0 (Render's free tier has no fixed IP address).
+   4. Connect → Drivers → copy the mongodb+srv:// connection string.
+
+8. Render
+
+       Sign up at render.com with GitHub and allow access to the fork. The web service itself
+       is created in Phase 1: root directory loom-server , Free instance, region Singapore,
+       health check /healthz .
+
+9. macOS signing certificate (free, self-made)
+
+   1. Keychain Access → Certificate Assistant → Create a Certificate. Name Cosmoxyn
+       Loom Self-Signed , Identity Type Self Signed Root, Certificate Type Code Signing.
+   2. Export it as cosmoxyn-loom.p12 with a password, then run base64 -i cosmoxyn-
+       loom.p12 | pbcopy and save the result.
+
+10. GitHub secrets and variables
+
+       Add every build-time value from the table in section 7 of this brief under Settings →
+       Secrets and variables → Actions.
+
+
+Context and fixed decisions for the agent
+You are turning Cap's desktop app into Cosmoxyn Loom, an internal recorder for a 2–3
+person team. Do not reopen these decisions; if one blocks you, stop and report.
+
+
+
+                                                                                         Page 3 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+       Work only in apps/desktop-gpui/ (native Rust, GPUI) and a new loom-server/ . The
+       Tauri app apps/desktop no longer exists on Cap's main branch; do not restore it.
+       Videos go from the app straight to YouTube as Unlisted, using each user's own Google
+       sign-in (loopback + PKCE, refresh token in the OS keychain). No video file ever goes
+       to our server.
+       Our server copies Cap's desktop sign-in contract so auth.rs keeps working:
+        /api/desktop/session/request → Google → redirect to http://127.0.0.1:
+       <port>/?type=api_key&api_key=…&user_id=… ; Bearer key on every request;
+        /api/desktop/plan returns {"upgraded": true} ; /api/desktop/organizations
+       returns [] .
+       The server is Node.js 22 + TypeScript + Fastify + MongoDB (Atlas) on Render's free
+       tier. It must survive cold starts of about a minute.
+       Only Google Workspace accounts on WORKSPACE_DOMAIN may sign in.
+       No Apple developer account and no Windows certificate. macOS builds use a self-
+       signed certificate (fallback ad-hoc); Windows builds are unsigned. Releases are
+       GitHub Releases. Auto-update is off.
+       The app must never contact cap.so or crabnebula.app.
+       Instant Mode and screenshot sharing are hidden in v1.
+       Keep Cap's licence files. All new code is AGPLv3-compatible.
+
+Useful facts from Cap's code (commit adc4ddc ): src/auth.rs builds the sign-in URL and
+parses api_key / user_id ; src/store.rs holds DEFAULT_SERVER_URL and the store
+sections; src/recordings_overlay.rs::share_recording renders then calls
+ upload::upload_exported_video ; src/upload/verify_tests.rs shows how Cap
+mocks HTTP in tests; src/settings_window.rs has the Page enum for settings pages;
+ src/transcription.rs runs Whisper or Parakeet locally.
+
+
+
+
+                                                                                      Page 4 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+Repository layout and where to work
+  /                                                        Cap monorepo (fork), branch "loom"
+  ├─ AGENTS.md, CLAUDE.md                                    Cap's own agent rules: read and follow them
+  ├─ apps/desktop-gpui/                                      THE APP. All desktop changes go here
+  │     ├─ src/                                              Rust sources (auth.rs, store.rs, upload.rs,
+  …)
+  │     │     ├─ youtube/                                    NEW: oauth.rs, keychain.rs, api.rs, upload.rs
+  │     │     ├─ team_api.rs                                 NEW: client for our server
+  │     │     └─ team_videos.rs                             NEW: Team videos settings page
+  │     ├─ locales/en.toml                                   strings
+  │     ├─ tauri.conf.json                                   packaging config only (no Tauri runtime)
+  │     └─ README.md                                        how Cap builds and ships this app
+  ├─ crates/                                                 shared Cap crates: change only if unavoidable
+  ├─ scripts/                                                Cap build scripts (bundle-gpui.mjs, …)
+  ├─ .github/workflows/                                      add loom-release.yml; disable publish jobs
+  ├─ loom-server/                                         NEW: Node.js API for Render
+  │     ├─ src/ test/                  package.json           tsconfig.json   .env.example
+  │     └─ README.md
+  ├─ render.yaml                                             NEW: Render blueprint
+  ├─ INSTALL.md                                              NEW: teammate install guide
+  └─ docs/loom/                                           the seven planning docs, PROGRESS.md, run
+  reports
+
+
+Leave apps/web , apps/mobile-ios and the other apps untouched; they are not built or
+shipped. apps/cli is the exception: it ships inside the app as cap-cli , so change B4
+reroutes its upload command and removes its cap.so defaults.
+
+
+
+Ordered work plan with acceptance criteria
+Do the tasks in this order. Each one is a commit named <Task>: <summary> . IDs in the
+second column match the Technical Plan's change list; test IDs match the Test Plan.
+
+
+  Task         Plan IDs            Work                                         Done when
+
+  W0           —                   Create docs/loom/PROGRESS.md                 File exists with every task
+                                   listing W1–W20                               unticked
+
+  W1           Spike S1            Build unmodified apps/desktop-               App launches and records 10 s;
+                                   gpui with Cap's scripts; run its tests       test results noted in the run
+                                                                                report
+
+  W2           —                   Scaffold loom-server/ with config,            npm test passes; SV-01, SV-02
+                                   /healthz , Vitest, in-memory                 pass
+                                   MongoDB
+
+
+
+                                                                                                              Page 5 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+  Task         Plan IDs            Work                                     Done when
+
+  W3           —                   Server sign-in flow and API keys         SV-03 to SV-11 pass
+
+  W4           —                   Server videos and comments,              SV-12 to SV-22 pass;
+                                   indexes, rate limit, log redaction       render.yaml and server
+                                                                            README written
+
+  W5           A2                  One APP_ID constant                      DT-01 passes; Cap's tests still
+                                                                            pass
+
+  W6           A1, A3,             Rename, link scheme, installer           DT-02, DT-03 pass; bundle
+               A4, A5              names, server URL from build env         builds as Cosmoxyn Loom
+
+  W7           B1, B2,             Updater off, Cap pages hidden, Cap       DT-04 passes; grep -rn
+               B3                  URLs removed                             "cap.so" apps/desktop-
+                                                                            gpui/src shows only tests or
+                                                                            comments
+
+  W8           C1, C2              Sign-in against our server with cold-    DT-05 passes; manual sign-in
+                                   start handling                           works against the local server
+
+  W9           D1, D2,             YouTube OAuth, keychain, refresh,        DT-06 to DT-09 pass
+               D3                  revoke, channel lookup
+
+  W10          D4                  YouTube settings page                    Page shows Connect, Switch,
+                                                                            Disconnect and the connected
+                                                                            channel; error states render
+
+  W11          D1, D5,             Resumable upload wired into Share,       DT-10 to DT-17 pass
+               D6                  retry, resume, link saved, record sent
+
+  W12          D7, D8              Hide Instant Mode and screenshot         Neither appears in the UI
+                                   Share
+
+  W13          F1                  Transcript text with each record         DT-18 passes
+
+  W14          E1, E2              Team videos page and server client       DT-19 passes; page lists,
+                                                                            searches, comments, deletes
+                                                                            against the local server
+
+  W15          G1                  All new strings in locales/en.toml       DT-20 passes
+
+  W16          H1, H2               loom-release.yml , upstream             Workflow passes actionlint ;
+                                   workflows disabled, INSTALL.md           a manual run on a test tag
+                                                                            produces both installers
+
+
+
+
+                                                                                                         Page 6 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+  Task         Plan IDs            Work                                  Done when
+
+  W17          T1                  Full test pass and clean-up           All SV and DT tests and Cap's
+                                                                         regression tests pass (DT-21);
+                                                                         run report lists manual tests for
+                                                                         the human
+
+  W18          —                   Playwright harness in loom-           All SI and API tests pass in CI;
+                                   server/e2e (fake Google, loopback     traces are uploaded when a
+                                   catcher, seed) and the SI and API     test fails
+                                   suites; CI job e2e-web
+
+  W19          B4                  Bundled CLI upload rerouted to        DSK-01 to DSK-16 pass (CLI
+                                   YouTube with a test mock setting;     script and Rust mocks); the
+                                   scripts/loom-e2e-desktop.mjs;         LNK workflow runs on a
+                                   nightly LNK workflow                  schedule
+
+  W20          —                   Release standard: version in          A manual run on test tag loom-
+                                   Cargo.toml, CHANGELOG.md,             v0.1.0 creates a draft with all
+                                   release notes script, standard file   eight files and notes that match
+                                   names, zips, SHA256SUMS.txt, draft    the template
+                                   release, new README with badges
+
+
+
+
+Rules for the agent, stop conditions and what needs a human
+Rules:
+
+       Commit to the loom branch only. Never force-push, never push tags, never change
+       GitHub settings.
+       Never print, log, commit or send the values in .env files. Use .env.example with
+       placeholder values.
+       Do not sign in to Google, YouTube, Render or Atlas, and do not upload real videos. Use
+       mocks; leave real sign-ins and uploads to the human.
+       Keep changes small and inside the files named in the change list. If another file must
+       change, say why in the commit message.
+       Do not change shared crates/ unless there is no other way; note it in the run report.
+       Do not delete Cap's tests to make the suite pass. A test for a removed feature may go,
+       with a note in the run report.
+       Follow the repo's AGENTS.md and CLAUDE.md , and Cap's style: performance-heavy
+       loops go in kernels/ , as its README explains.
+       After each task, run the tests it touches plus cargo check for the app; run the full
+       suite before stopping.
+
+
+
+                                                                                                       Page 7 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+Stop and write the run report when:
+
+       A decision in this brief turns out to be impossible, or a spike fails.
+       The same build or test error survives three different fix attempts.
+       A task needs a real account, a secret you do not have, or a paid service.
+       The disk has less than 10 GB free.
+
+Needs a human, always:
+
+       Google Cloud, Workspace admin, YouTube channel, Atlas, Render and GitHub
+       settings.
+       The first real Google sign-in and YouTube upload (spike S3, E2E tests).
+       macOS permission prompts, Gatekeeper and SmartScreen checks on real machines.
+       Pushing release tags.
+
+
+Environment variables and secrets
+The agent creates these two example files with placeholders; you fill the real copies,
+which .gitignore keeps out of Git.
+
+ loom-server/.env (and the same names in Render):
+
+  MONGODB_URI=mongodb+srv://loom:<password>@<cluster>.mongodb.net/?
+  retryWrites=true&w=majority
+  MONGODB_DB=loom
+  PUBLIC_BASE_URL=http://localhost:8080                      # Render:
+  https://<name>.onrender.com
+  WORKSPACE_DOMAIN=cosmoxyn.com
+  GOOGLE_WEB_CLIENT_ID=<web client id>.apps.googleusercontent.com
+  GOOGLE_WEB_CLIENT_SECRET=<web client secret>
+  STATE_SIGNING_SECRET=<32 random bytes, base64>
+  APP_LINK_SCHEME=cosmoxyn-loom
+  PORT=8080                                                  # Render sets this itself
+
+
+ .env.loom at the repo root (build time; the same names as GitHub variables and secrets):
+
+  LOOM_SERVER_URL=http://localhost:8080
+  LOOM_GOOGLE_DESKTOP_CLIENT_ID=<desktop client id>.apps.googleusercontent.com
+  LOOM_GOOGLE_DESKTOP_CLIENT_SECRET=<desktop client secret>
+  MACOS_SIGNING_IDENTITY=Cosmoxyn Loom Self-Signed
+  # GitHub secrets only, not in this file: MACOS_SIGNING_CERT_P12,
+  MACOS_SIGNING_CERT_PASSWORD
+
+
+
+
+                                                                                         Page 8 of 9
+Cosmoxyn Loom — Claude Code Build Brief & Prerequisites
+
+
+
+
+Make STATE_SIGNING_SECRET with openssl rand -base64 32 . Google treats desktop
+OAuth clients as public, so the desktop client secret built into the app is not a real secret;
+the web client secret is.
+
+
+Definition of done and the morning report
+The agent's work is done when W0–W20 are ticked in PROGRESS.md , every SV and DT test
+passes, Cap's own tests pass, and a test tag builds both installers. v1 is done for the team
+only after you pass the Test Plan's release acceptance checklist.
+
+Every run ends with docs/loom/RUN-REPORT-<date>.md in this shape:
+
+  # Run report <date>
+
+
+  ## Done
+  - W5: one APP_ID constant (commit abc1234)
+
+
+  ## Tests
+  - Server: 22/22 passed. Desktop: 18/18 passed. Cap regression: passed (2
+  removed, see below).
+
+  ## Blocked or skipped
+  - <task>: <why> — <what would unblock it>
+
+
+  ## For you to do next
+  1. <manual test or account step, with exact clicks or commands>
+
+
+  ## Notes
+  - <files changed outside the change list, removed tests, open questions>
+
+
+Related docs: ​Document · ​Document · ​Document · ​Document
+
+
+
+
+                                                                                         Page 9 of 9
+

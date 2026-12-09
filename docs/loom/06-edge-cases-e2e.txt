@@ -1,0 +1,473 @@
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+Cosmoxyn Loom — Edge Cases &
+Automated E2E Tests (Playwright + CLI)
+  ​Nov 21, 2026 · ​@Smeet
+
+
+
+What Playwright can and cannot test here
+Playwright drives web browsers (and Electron apps), so it covers everything in Cosmoxyn
+Loom that is a web page or an HTTP API. It cannot click inside the desktop app: Cap's app
+is native Rust drawn with GPUI, with no web view for Playwright to attach to. The desktop
+app is tested through Cap's bundled command-line tool and Rust integration tests
+instead.
+
+
+  Part of the system                                        Automated with                    Runs where
+
+  Server API ( loom-server )                                Playwright request tests          CI on every push
+
+  Sign-in pages in the browser                              Playwright browser tests with a   CI on every push
+  (start, Google, callback, "You're                         fake Google sign-in server
+  signed in")
+
+  YouTube links and the release                             Playwright tests (read-only)      Nightly and after
+  page on GitHub                                                                              each release
+
+  Desktop recording, export and                             Cap's bundled CLI ( cap           Build Mac and the
+  transcript pipeline                                       record , cap export , JSON        Windows PC
+                                                            output) driven by a test script
+
+  Desktop YouTube upload, retry,                            Rust integration tests against    CI on every push
+  resume, our API client                                    local mock servers
+
+  Native windows, OS permission                             Manual (Test Plan E2E and FE      Real machines
+  prompts, Gatekeeper,                                      tables)
+  SmartScreen
+
+
+Real Google sign-in and real YouTube uploads are never automated: Google blocks
+automated sign-ins, and uploads use the 100-a-day quota.
+
+
+Test harness
+All Playwright tests live in loom-server/e2e/ and run against a real server process, an in-
+memory MongoDB and a fake Google sign-in server. Nothing touches real Google,
+YouTube or Atlas.
+
+
+
+                                                                                                              Page 1 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  loom-server/
+  ├─ e2e/
+  │ ├─ playwright.config.ts                                    starts the fakes and the server before the
+  tests
+  │ ├─ fixtures/
+  │ │ ├─ fakeGoogle.ts                                         OpenID provider: issues ID tokens with chosen
+  email, hd, email_verified
+  │ │ ├─ loopbackCatcher.ts                                    stands in for the desktop app's 127.0.0.1
+  listener
+  │ │ └─ seed.ts                                               creates users, keys, videos, comments
+  │      ├─ signin.spec.ts
+  │      ├─ api.spec.ts
+  │      └─ links.spec.ts                                      nightly only: YouTube and GitHub checks
+
+
+        Fake Google: the server reads Google's sign-in and token addresses from config.
+        Only when NODE_ENV=test and ALLOW_FAKE_GOOGLE=1 may they point at the fake. A
+        production start with either set must refuse to boot (test SI-14).
+        Database: mongodb-memory-server , a fresh database per test file.
+        Loopback catcher: a tiny HTTP listener on a random port that records the query
+        string it receives, exactly as the desktop app's sign-in listener would.
+        CI: a job e2e-web on ubuntu-latest (free on a public repo) runs npx playwright
+        install --with-deps chromium and npx playwright test . It uploads the
+        Playwright HTML report and traces when a test fails.
+        Nightly job: links.spec.ts runs on a schedule with one real, long-lived Unlisted test
+        video ID stored as the repo variable LOOM_TEST_VIDEO_ID .
+
+
+Playwright: sign-in flow edge cases
+Each test opens /api/desktop/session/request in Chromium the way the desktop app
+would, signs in at the fake Google, and checks where the browser ends up.
+
+
+  ID          Edge case                                                   Expected result
+
+  SI-01       Normal sign-in, port=<catcher port> ,                       Browser lands on the catcher with
+              user ana@cosmoxyn.com                                        type=api_key , api_key and user_id ;
+                                                                          the catcher's page says "You're signed
+                                                                          in"
+
+  SI-         No port given                                               Browser is sent to cosmoxyn-
+  02                                                                      loom://signin?api_key=…&user_id=…
+                                                                          (Playwright records the blocked
+                                                                          navigation)
+
+
+
+
+                                                                                                            Page 2 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  ID          Edge case                                               Expected result
+
+  SI-          port is 0 , 70000 , abc or empty                       400 page; no redirect
+  03
+
+  SI-         Gmail account, hd missing                               "Use your cosmoxyn.com account"
+  04                                                                  page; no key in the database
+
+  SI-          hd=evil.com but email ends with                        Refused: the hd claim decides, not the
+  05           @cosmoxyn.com                                          email text
+
+  SI-          email_verified: false                                  Refused
+  06
+
+  SI-         User presses Cancel at Google                           Friendly "Sign-in cancelled" page with a
+  07          ( error=access_denied )                                 Try again link
+
+  SI-         Callback replayed with the same state a                 Second attempt refused
+  08          second time
+
+  SI-          state edited, or older than 10 minutes                 Refused; no key
+  09
+
+  SI-10       Two sign-ins at once in two tabs with                   Each tab lands on its own port with its
+              different ports                                         own key
+
+  SI-11       Same user signs in on two devices                       Two keys; signing out on one leaves the
+                                                                      other working
+
+  SI-12       User marked disabled in the database                    Refused with "Ask your admin"
+
+  SI-13       Upper-case email Ana@Cosmoxyn.com                       Same user as ana@cosmoxyn.com , not a
+                                                                      second account
+
+  SI-14       Server started in production with                       Process refuses to start
+               ALLOW_FAKE_GOOGLE=1
+
+  SI-15       Server cold start: first request waits                  Sign-in still completes; no timeout page
+              about 60 s (simulated delay)
+
+
+
+
+Playwright: API edge cases
+Playwright's request fixture calls the API directly with seeded users and keys. These add
+edge cases on top of the Test Plan's SV tests.
+
+
+
+
+                                                                                                          Page 3 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  ID            Edge case                                             Expected result
+
+  API-           Authorization header missing, empty,                 401 JSON {"error": "unauthorized"}
+  01             Bearer with no key, wrong scheme                     each time
+                ( Basic )
+
+  API-          Key with extra spaces or a newline at                 401; keys are compared exactly
+  02            the end
+
+  API-          Create a video with title of 0, 1, 200 and            400, 201, 201, 400
+  03            201 characters
+
+  API-          Title with emoji, Hindi, Arabic (right-to-            Stored and returned exactly; never run
+  04            left) and <script> text                               as HTML anywhere
+
+  API-           link that is not a YouTube URL, or                   400 naming the field
+  05             youtubeVideoId not 11 characters
+
+  API-          Transcript of 0, 200,000 and 200,001                  201, 201, 400
+  06            characters
+
+  API-          Body over 1 MB, or not JSON, or wrong                 413 or 400; server keeps running
+  07             Content-Type
+
+  API-          Same youtubeVideoId posted by two                     Second user gets 409; the record keeps
+  08            users                                                 its first owner
+
+  API-          10 parallel creates of the same video by              Exactly one record
+  09            its owner
+
+  API-          List with no videos; with exactly 50;                 Empty list and no cursor; 50 and no
+  10            with 51                                               cursor; 50 then 1
+
+  API-11        Cursor from another query, edited or                  400; never another user's private data
+                garbage
+
+  API-          Search with an empty q , one character,               Works or 400; never a 500 or a slow
+  12            regex symbols .*[( , and a 1,000-                     query over 2 s
+                character q
+
+  API-          Get, rename, delete a video that is soft-             404
+  13            deleted or never existed
+
+  API-          Comment on a deleted video; comment                   404; 400; 201; 400
+  14            of only spaces; 2,000 and 2,001
+                characters
+
+  API-          121 requests in a minute, then wait 60 s              429 on 121, then 200 again
+  15
+
+
+
+
+                                                                                                            Page 4 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  ID            Edge case                                             Expected result
+
+  API-          Signed-out key used again                             401
+  16
+
+  API-          Every error response                                  JSON with error ; no stack traces, file
+  17                                                                  paths or database messages
+
+  API-           /healthz while MongoDB is down                       503 {"ok": false} ; recovers when
+  18                                                                  MongoDB returns
+
+
+
+
+Playwright: YouTube link, install page and release page checks
+These run nightly and right after each release. They only read public pages.
+
+
+  ID             Check                                                       Expected result
+
+  LNK-           Open                                                        Player loads; the page does not
+  01              https://youtu.be/<LOOM_TEST_VIDEO_ID> in                   say "Video unavailable" or
+                 a fresh, signed-out Chromium                                "Private video"
+
+  LNK-           YouTube's oEmbed address for the test video                 200 with the expected title. If
+  02                                                                         YouTube refuses oEmbed for
+                                                                             Unlisted videos, LNK-01 alone
+                                                                             counts
+
+  LNK-            releases/latest on our GitHub repo                         Title Cosmoxyn Loom
+  03                                                                         <version> ; every file listed in
+                                                                             the Release standard is attached
+
+  LNK-           Download SHA256SUMS.txt and every asset                     Each file's SHA-256 matches its
+  04                                                                         line
+
+  LNK-           Release notes body                                          Has the sections the Release
+  05                                                                         standard requires, in order; no
+                                                                              TODO or placeholder text
+
+  LNK-           Every link in README.md and INSTALL.md                      No 404s; download links point at
+  06                                                                         releases/latest
+
+  LNK-           README badges                                               Version badge shows the same
+  07                                                                         version as LNK-03
+
+
+
+
+                                                                                                          Page 5 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+Desktop app edge cases through the CLI and Rust tests
+Cap ships a command-line tool inside the app bundle ( cap-cli ). It records, exports and
+lists screens with JSON output, which makes it the automation handle for the desktop
+side. In our fork, its upload command is rerouted to the same YouTube code as the Share
+button. In tests, a build setting points it at a mock YouTube server. A script,
+ scripts/loom-e2e-desktop.mjs , drives the CLI on the build Mac and the Windows PC;
+upload logic is also covered by Rust tests with mock servers in CI.
+
+
+  ID             Edge case                                            How         Expected result
+
+  DSK-           Record 10 s of the main display,                     CLI         NDJSON shows start and
+  01             then stop                                                        stop; the project folder
+                                                                                  exists and plays
+
+  DSK-           Stop immediately (under 1 s)                         CLI         Clear error or a tiny valid file;
+  02                                                                              Share is refused, nothing
+                                                                                  crashes
+
+  DSK-           Microphone unplugged mid-                            CLI +       Recording continues without
+  03             recording                                            manual      mic audio; a warning is
+                                                                                  logged
+
+  DSK-           Export a 60-minute recording                         CLI         Finishes; the MP4 plays end
+  04                                                                              to end
+
+  DSK-           Export with under 500 MB free                        CLI         JSON error about disk space;
+  05             disk                                                             no half-written file left
+
+  DSK-           Transcript: silence, English, Hindi,                 CLI         Empty text; English text;
+  06             no model installed                                               Hindi text with a multilingual
+                                                                                  model; "no model" result,
+                                                                                  upload still allowed
+
+  DSK-           Upload fails at chunk 3 with a                       Rust mock   Asks YouTube for the
+  07             network error                                                    received range, resumes,
+                                                                                  finishes
+
+  DSK-           YouTube replies 308 with an odd                      Rust mock   Resumes from the exact
+  08             Range (not chunk-aligned)                                        next byte
+
+  DSK-           YouTube replies 500 or 503 three                     Rust mock   Retries with growing waits;
+  09             times, then 200                                                  finishes
+
+  DSK-           Access token expires mid-upload                      Rust mock   Refreshes once and
+  10             (401)                                                            continues; no restart from
+                                                                                  zero
+
+
+
+
+                                                                                                              Page 6 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  ID             Edge case                                            How         Expected result
+
+  DSK-            quotaExceeded or                                    Rust mock   Stops; message "YouTube
+  11              uploadLimitExceeded (403)                                       daily limit reached"; no retry
+                                                                                  loop
+
+  DSK-           Session URL expired (404 on                          Rust mock   Starts a fresh upload; only
+  12             resume)                                                          one video and one record in
+                                                                                  the end
+
+  DSK-           Project re-exported after an upload                  Rust mock   Old session dropped; the
+  13             started                                                          new file uploads
+
+  DSK-           Title over 100 characters, or with <                 Rust mock   YouTube title cut to 100
+  14              >                                                               characters with < >
+                                                                                  removed; our server keeps
+                                                                                  the full title
+
+  DSK-           Our server down after YouTube                        Rust mock   Link shown; record pending;
+  15             succeeded                                                        sent on next launch exactly
+                                                                                  once
+
+  DSK-           Two uploads at once, app quits                       Rust mock   Both resume after restart;
+  16             during both                                                      links not mixed up
+
+  DSK-           macOS keychain access denied                         Manual      Message "Allow Cosmoxyn
+  17                                                                              Loom to use the keychain";
+                                                                                  no crash
+
+  DSK-           Windows user folder with non-                        CLI on      Record, export and upload
+  18             English letters (e.g.                                Windows     paths all work
+                 C:\Users\Réka )
+
+  DSK-           Laptop sleeps mid-upload, wakes                      Manual      Upload resumes by itself or
+  19             10 minutes later                                                 on Retry
+
+  DSK-           Wi-Fi switches to a phone hotspot                    Manual      Upload continues or resumes
+  20             mid-upload
+
+
+
+
+Edge cases that stay manual
+These need a person at a real machine. They are listed in the Test Plan's E2E and FE tables;
+the ones below are extra edge cases to add there.
+
+
+
+
+                                                                                                            Page 7 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  ID               Edge case                                          Expected result
+
+  MAN-             Two displays; record the second one;               Recording stops cleanly or continues
+  01               unplug it mid-recording                            on the main display; the file is usable
+
+  MAN-             Retina display plus a 1080p external               The exported video is sharp and the
+  02               display                                            right size
+
+  MAN-             macOS Screen Recording permission                  App shows how to turn it back on
+  03               turned off in System Settings while the
+                   app is open
+
+  MAN-             macOS Do Not Disturb or Focus on                   Recording and upload still work; no
+  04                                                                  stuck notification
+
+  MAN-             Windows display scaling at 150%                    Picker and recorded area line up
+  05
+
+  MAN-             Real Google sign-in with 2-step                    Works; the app waits up to 15 minutes
+  06               verification                                       for the browser
+
+  MAN-             Real YouTube channel switch to a                   Next upload lands on the brand
+  07               brand channel                                      channel
+
+  MAN-             Real Cap installed next to Cosmoxyn                Separate windows, settings and
+  08               Loom                                               recordings
+
+
+
+
+How the agent runs and reports these tests
+
+  Suite                                          Command                         When
+
+  Playwright sign-in and API                      cd loom-server && npx          Every push (CI job e2e-web )
+  (SI, API)                                      playwright test signin api      and before every commit
+                                                                                 that touches the server
+
+  Playwright links (LNK)                          npx playwright test links      Nightly (scheduled
+                                                                                 workflow) and after each
+                                                                                 release
+
+  Desktop Rust mocks                              cd apps/desktop-gpui &&        Every push (CI) and after
+  (DSK-07 to DSK-16)                             cargo test youtube              every desktop change
+
+  Desktop CLI script (DSK-                        node scripts/loom-e2e-         On the build Mac in each
+  01 to DSK-06, DSK-18)                          desktop.mjs --json              overnight run; on the
+                                                                                 Windows PC before a
+                                                                                 release
+
+
+
+                                                                                                          Page 8 of 9
+Cosmoxyn Loom — Edge Cases & Automated E2E Tests (Playwright + CLI)
+
+
+
+
+  Suite                                          Command                  When
+
+  Manual (DSK-17, DSK-19,                        The Test Plan's tables   Before each release
+  DSK-20, MAN)
+
+
+Rules for the agent:
+
+      Write the SI, API, DSK-07 to DSK-16 and LNK tests in the same commits as the code
+      they cover.
+      A flaky test is a failing test: fix the cause, never add retries to hide it.
+      Add each run's totals to the run report, with the IDs of anything failing or skipped and
+      why.
+      Keep Playwright traces of failures as CI artifacts for 14 days.
+
+
+
+
+                                                                                                Page 9 of 9
+

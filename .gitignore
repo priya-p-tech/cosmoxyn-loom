@@ -80,3 +80,10 @@ analysis/plans/
 tmp/
 
 __pycache__/
+
+# Cosmoxyn Loom
+.env.loom
+loom-server/.env
+loom-server/playwright-report
+loom-server/test-results
+*.p12

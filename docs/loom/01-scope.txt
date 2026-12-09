@@ -1,0 +1,564 @@
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+Cosmoxyn Loom — Scope & Requirements
+  ​Nov 29, 2026 · ​@Smeet
+
+
+
+Summary and goals
+We will fork Cap, the open-source Loom alternative, into Cosmoxyn Loom, an internal
+screen recorder for our 2–3 person team. Videos go to YouTube as Unlisted, so video
+storage costs nothing, and our own server stores only text data. Teammates share a
+company-only watch link, where they watch the video and leave comments pinned to
+moments in it.
+
+Goals for v1:
+
+      Record screen, camera and microphone on macOS and Windows, Loom-style.
+      Get a company-only watch link a few minutes after stopping, ready to paste into
+      Slack.
+      Let teammates comment on an exact moment in a video, and jump to that moment.
+      Keep a transcript for every video, generated on the recorder's own computer.
+      Show every recording with its YouTube upload status, and the team's videos, inside
+      the desktop app.
+      Pay nothing for video storage. The only running cost is one small server.
+      Ship without an Apple developer account. Teammates download releases from our
+      GitHub repo.
+
+We are building two parts:
+
+      Desktop app (Cosmoxyn Loom, for whoever records): record, edit, share to YouTube,
+      copy the watch link, see every recording and its upload status, and browse the team's
+      videos.
+      Web app (served by our server, for whoever watches): open a watch link, sign in with a
+      cosmoxyn.com account, watch the video with its transcript, and add timestamp
+      comments. There is no video list on the web; people arrive from links pasted in Slack.
+
+
+Decisions already made
+These are fixed for v1. Changing one changes the plan.
+
+
+
+
+                                                                                       Page 1 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+  Area                             Decision                                Why
+
+  Recorder                         Fork Cap's current desktop app,         Cap's old Tauri app was
+                                   apps/desktop-gpui (native Rust,         removed from the repo after
+                                   GPUI).                                  0.6.2; the GPUI app is the one
+                                                                           Cap ships and maintains.
+
+  Video host                       YouTube, every video Unlisted.          Free, no storage limit, no
+                                                                           deletion of old videos. The
+                                                                           raw YouTube link is never
+                                                                           shared; people get our watch
+                                                                           link.
+
+  YouTube account                  Each recorder connects the YouTube      YouTube uploads need the
+                                   channel of their own cosmoxyn.com       channel owner's sign-in; an
+                                   account in a new YouTube settings       API key cannot upload.
+                                   page (Google sign-in). Viewers never
+                                   connect YouTube.
+
+  Upload path                      The desktop app uploads straight to     No video file ever touches our
+                                   YouTube.                                server.
+
+  App sign-in                      "Sign in with Google", limited to       No passwords to manage;
+                                   cosmoxyn.com Google Workspace           only staff can use it.
+                                   accounts.
+
+  Server                           One small Node.js API on a Render       Holds no files; only sign-in,
+                                   free web service.                       text data and the watch page.
+
+  Database                         MongoDB Atlas free cluster.             Free; stores users, video
+                                                                           records, transcripts,
+                                                                           comments.
+
+  Transcripts                      Cap's existing on-device                No cloud cost; text saved to
+                                   transcription (Whisper / Parakeet).     our database.
+
+  Distribution                     GitHub Releases on our public fork: a   No Apple developer account,
+                                   .dmg each for Apple Silicon and Intel   no code-signing certificates.
+                                   Macs, a -setup.exe for Windows.
+
+  Updates                          Auto-update off in v1; teammates        Cap's updater points at Cap's
+                                   download new versions from GitHub.      own servers and keys.
+
+  Sharing                          Copy the watch link                     No Slack integration needed.
+                                   (https://<server>/v/<id>) from the      A forwarded link shows
+                                   app and paste it into Slack. It opens   outsiders only a sign-in page.
+                                   only for cosmoxyn.com accounts.
+
+
+
+
+                                                                                                       Page 2 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+  Area                             Decision                              Why
+
+  Watch page and                   Our server serves a page at /v/<id>   YouTube cannot limit viewers
+  comments                         with the embedded YouTube player,     to one company, and Private
+                                   the transcript and comments pinned    videos can't be embedded or
+                                   to timestamps. Comments live in       take comments.
+                                   MongoDB.
+
+
+
+
+Users and user journey
+Users are our 2–3 team members, all on Google Workspace accounts, using macOS (Apple
+Silicon or Intel) or Windows 10/11. Viewers are teammates who open a watch link from
+Slack; they need a browser and their cosmoxyn.com Google account.
+
+First time only:
+
+Install the app, sign in and connect YouTube, as set out in Setup and accounts below.
+
+Every recording:
+
+  1. Choose screen or window, camera and mic, then record.
+  2. Stop. The recording opens in Cap's editor; trim if needed.
+  3. Click Share. The app renders the video and uploads it straight to YouTube as Unlisted.
+  4. Settings → Recordings shows the upload's status and progress. The upload keeps
+     going while you record or edit something else.
+  5. When it finishes, the app saves the title, YouTube video ID and transcript to our server,
+      which returns the watch link. The status changes to Shared.
+  6. Click Copy link, in the editor or on the Recordings page, and paste it into Slack.
+  7. Later, open Settings → Team videos to find, open or copy any teammate's video and
+      read its comments.
+
+Watching and commenting:
+
+  1. A teammate clicks the watch link in Slack. The first time, they sign in with their
+      cosmoxyn.com Google account; the browser stays signed in for 30 days.
+  2. The video plays on the watch page, with the transcript and comments beside it.
+  3. They pause at 2:14 and type a comment. It is saved with that time and shows as a
+      marker on the bar under the player.
+  4. Anyone can click a comment, a marker or a transcript line to jump the video to that
+      moment, and reply to a comment in its thread.
+
+
+
+
+                                                                                                Page 3 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+Setup and accounts
+Nobody pastes a YouTube API key. YouTube only accepts uploads authorised by the
+channel owner's Google sign-in, so the desktop app has a Connect YouTube button that
+opens Google in the browser and keeps the resulting token in the computer's keychain.
+
+Which account goes where:
+
+
+  Who                  Where                    Account                     YouTube channel
+                                                                            needed?
+
+  Recorder             Desktop app → Sign in    Their own cosmoxyn.com      No
+                                                Google account
+
+  Recorder             Desktop app → Settings   The same cosmoxyn.com       Yes, one per
+                       → YouTube → Connect      account, which must own     recorder
+                       YouTube                  the channel
+
+  Viewer               Browser, on the watch    Their own cosmoxyn.com      No. Viewers never
+                       page                     Google account              connect YouTube
+
+  Smeet                Workspace admin          Admin cosmoxyn.com          No
+  (admin)              console, Google Cloud,   account and the company's
+                       Render, Atlas, GitHub    service logins
+
+
+One-time company setup (Smeet):
+
+  1. Workspace admin console → Apps → Additional Google services → YouTube. Turn the
+      service on for the team, and under Permissions choose Unrestricted YouTube access
+      for the team. Uploading needs YouTube on, and Restricted Mode can hide videos from
+      signed-in teammates and block uploads.
+  2. Google Cloud console: create one project, enable the YouTube Data API v3, set the
+      OAuth consent screen to Internal, and create two OAuth clients: a Web application
+      client for our server's sign-in (used by the desktop app and the watch page) and a
+      Desktop app client for Connect YouTube. No API key is created.
+  3. MongoDB Atlas: create the free cluster and a database user, and allow access from
+      anywhere (0.0.0.0/0), since Render has no fixed address.
+  4. Render: create the free web service from loom-server/ , with the Atlas connection
+      string, the web client ID and secret, a session secret and the allowed domain
+      (cosmoxyn.com).
+  5. GitHub: on the public fork, turn on Actions and add the build secrets
+      ( LOOM_SERVER_URL , LOOM_GOOGLE_DESKTOP_CLIENT_ID ,
+       LOOM_GOOGLE_DESKTOP_CLIENT_SECRET , MACOS_SIGNING_* ). Each release has the
+      server address and the YouTube client built in, so teammates never type them.
+
+
+                                                                                           Page 4 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+Each recorder, once per computer:
+
+  1. Download and install the app from GitHub Releases (macOS: Open Anyway; Windows:
+      More info → Run anyway), and grant Screen Recording, Microphone and Camera.
+  2. Click Sign in and sign in with your cosmoxyn.com account in the browser.
+  3. If your cosmoxyn.com account has no YouTube channel yet, open youtube.com signed
+      in with it and create one. To upload videos longer than 15 minutes, verify the channel
+      with a phone number.
+  4. Settings → YouTube → Connect YouTube. The browser opens Google; pick your
+      cosmoxyn.com account and allow upload access. The page then shows your channel
+      name.
+  5. Optional: Settings → Transcription → download a transcription model.
+
+Each viewer:
+
+      Nothing to install: no YouTube channel, no YouTube connection, no API key.
+      Click a watch link, sign in with your cosmoxyn.com Google account (once every 30
+      days), then watch and comment.
+
+Which channel the videos go to: by default each recorder uploads to the channel on their
+own cosmoxyn.com account. If a recorder leaves and their account is deleted, their
+channel and videos go with it, and their watch links stop playing. The alternative is one
+shared company channel. Every recorder then needs the Owner role on it (YouTube
+Studio → Settings → Permissions), because third-party tool guides report that Manager
+and Editor roles can't connect a channel through the API; confirm this in the first spike.
+Pick one before the first real upload.
+
+
+
+In scope and out of scope (v1)
+
+  In scope (v1)                                  Out of scope (v1)
+
+  Studio Mode recording, Cap's editor, render    Instant Mode (upload while recording); it is
+  and Share                                      hidden in v1
+
+  Direct upload to YouTube as Unlisted, with     Private YouTube videos and per-person
+  resumable upload and retry                     sharing
+
+  YouTube settings page: connect, switch,        Uploading with a pasted API key (YouTube
+  disconnect channel                             does not allow it)
+
+  Google Workspace sign-in through our           Email/password accounts, outside users
+  server
+
+
+
+
+                                                                                         Page 5 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+  In scope (v1)                                  Out of scope (v1)
+
+  Team videos page: list, search, open, copy     Comments on the YouTube page itself;
+  link, comments, delete own record              viewer analytics
+
+  Company-only watch page: player,               Drawing on the video, emoji reactions, Slack
+  transcript, comments pinned to timestamps,     or email alerts for new comments
+  replies, edit and delete own comments
+
+  Recordings page: every recording on this       Uploads that keep running after the app is
+  computer with its upload status, retry and     quit
+  copy link
+
+  Transcript text saved with each video          Uploading captions to YouTube
+
+  Rebranded app that installs next to the real   Cap Pro, Cap Cloud, custom S3, license keys,
+  Cap                                            Cap AI
+
+  macOS (Apple Silicon and Intel) and            Linux builds, notarized or code-signed
+  Windows 10/11 builds on GitHub Releases        builds, auto-update
+
+  Every call to Cap's own services (cap.so,      Any analytics of our own
+  CrabNebula) removed or pointed at our
+  server
+
+
+Screenshots stay local in v1. Sharing a screenshot would need a separate image host.
+
+
+Requirements
+Functional:
+
+  1. Sign-in. A user signs in with a Google account on cosmoxyn.com. Other accounts are
+      refused with a clear message.
+  2. YouTube connection. A recorder connects, switches and disconnects a YouTube
+      channel in Settings → YouTube by signing in to Google in the browser; there is no API
+      key field. The page shows the channel name and the Google account. Viewers never
+      need this.
+  3. Share. Share renders the project, uploads it to YouTube as Unlisted with embedding
+      allowed, and shows progress. A failed upload can be retried and resumes where it
+      stopped.
+  4. Recordings page. Settings → Recordings lists every recording on this computer,
+     newest first, with title, length, date and its status: Not shared, Rendering, Uploading
+      (with %), Waiting for network, Upload failed (with the reason and a Retry button),
+      Saving link, or Shared. Shared rows have Copy link and Open (the watch page in the
+
+
+
+
+                                                                                          Page 6 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+      browser). Any row can be opened in the editor or shared. Uploads keep running while
+      the user records or edits something else, and an interrupted upload resumes after the
+      app is reopened.
+  5. Watch link. After upload the app shows the watch link https://<server>/v/<id>
+      with a Copy button, and stores it on the recording. <id> is our own random ID, not the
+      YouTube video ID.
+  6. Record on server. Each upload creates a video record: owner, title, YouTube video ID,
+      watch-link ID, duration, created time, transcript text.
+  7. Watch page. /v/<id> asks for a cosmoxyn.com Google sign-in, then shows the title,
+      owner, date, the embedded YouTube player and the transcript. Anyone else sees only
+      the sign-in page. If YouTube won't play the video (deleted, blocked or embedding
+      turned off), the page says so plainly.
+  8. Timestamp comments. A signed-in teammate adds a comment pinned to the player's
+      current time, for example 2:14; the video pauses while they type. Comments show as
+      markers on a bar under the player and in a list ordered by time. Clicking a comment, a
+      marker or a transcript line jumps the player to that moment. Teammates can reply in a
+      thread and edit or delete their own comments. Comments are stored in MongoDB,
+      never on YouTube.
+  9. Team videos. Settings → Team videos lists all team videos, newest first, with search by
+      title or transcript, open (the watch page in the browser), copy link, and comments
+      with their timestamps. Clicking a comment opens the watch page at that moment.
+      Owners can delete their own record.
+10. Transcript. If a transcription model is installed, the transcript is generated on the
+      device and sent with the record. Without a model, the record has no transcript.
+11. Branding. The app is named Cosmoxyn Loom and uses its own app ID
+      (com.cosmoxyn.loom) and link scheme (cosmoxyn-loom://), so it never clashes with a
+      real Cap install.
+
+Non-functional:
+
+      No video or audio file is ever sent to our server.
+      The YouTube sign-in token stays on the user's computer, in the OS keychain.
+      The watch page and the API accept only cosmoxyn.com accounts. A watch-page sign-
+      in lasts 30 days.
+      The watch link uses our own ID, so the Slack message never shows the YouTube
+      address. Known gap: a signed-in teammate can still find the YouTube video ID in the
+      page and share it.
+      The app and the watch page work when the Render server is asleep: they show a
+      waiting state for up to 90 s while it wakes, then retry.
+
+
+
+
+                                                                                        Page 7 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+      Comment times are stored in whole seconds and shown as m:ss (h:mm:ss for videos
+      over an hour).
+      YouTube accepts files up to 256 GB; videos longer than 15 minutes need a phone-
+      verified YouTube account.
+      Server stays inside free tiers: Render free web service, Atlas free cluster, YouTube API
+      default quota.
+      All new strings in English; Cap's other languages may fall back to English.
+
+
+Constraints and assumptions
+Constraints:
+
+      No Apple developer account and no Windows code-signing certificate. macOS builds
+      are signed with a free self-made certificate; Windows builds are unsigned.
+      The fork's code stays under Cap's licence: AGPLv3 for most of it, MIT for the cap-
+      camera* and scap-* crates. Keep the LICENSE files and the source available to
+      anyone we give the app to.
+      YouTube has no setting that limits a video to one company's accounts. Private videos
+      can only be shared with up to 50 email addresses, by hand in YouTube Studio, and
+      cannot be embedded. That is why videos are Unlisted and reached through our watch
+      page.
+      The YouTube Data API allows 100 uploads per day per Google Cloud project by default.
+      That is shared by the whole team.
+      Render's free web service sleeps after 15 minutes idle and takes about a minute to
+      wake.
+      macOS 12.3 or later, the minimum Cap's app already declares.
+
+Assumptions to confirm:
+
+      Every teammate uses a company Google Workspace account, and YouTube is turned
+      on, with Unrestricted access, for them in the Workspace admin console (Setup, step
+      1).
+      Each teammate who records has, or can create, a YouTube channel on that account.
+      Teammates who only watch need no channel.
+      The fork is a public GitHub repo (decided), so builds on GitHub's standard runners are
+      free and anyone can download the installers; only cosmoxyn.com accounts can sign in.
+      One Mac is available for building and testing the macOS app.
+
+
+
+
+                                                                                       Page 8 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+Risks and mitigations
+
+  Risk                                 Impact                      Mitigation
+
+  A raw YouTube link leaks             A video is seen by          Slack gets only watch links,
+  outside the team                     someone it was not meant    which need a cosmoxyn.com
+                                       for                         sign-in. A teammate could still
+                                                                   copy the raw YouTube link
+                                                                   from the page, so the rule is
+                                                                   never to share it and to keep
+                                                                   passwords, keys and
+                                                                   customer data off screen.
+                                                                   Delete the YouTube video if it
+                                                                   leaks.
+
+  YouTube blocks or claims a           That link stops playing     Record without music playing.
+  video (e.g. background                                           Keep the local recording; re-
+  music)                                                           upload if needed.
+
+  A teammate's YouTube                 Their videos go offline     Each person uploads to their
+  channel gets a strike or is                                      own channel, so one channel's
+  suspended                                                        problem affects only its
+                                                                   videos. Keep local recordings.
+
+  Workspace YouTube                    The watch page can't play   Set Unrestricted YouTube
+  restrictions hide a video            it                          access for the team (Setup,
+  from signed-in teammates                                         step 1). The watch page shows
+                                                                   a clear message when the
+                                                                   player reports a blocked
+                                                                   video.
+
+  A recorder leaves and their          Their channel and videos    Before deleting the account,
+  Workspace account is                 are deleted; their watch    re-upload any videos still
+  deleted                              links stop playing          needed from another
+                                                                   recorder's channel, or use one
+                                                                   shared company channel (see
+                                                                   Setup and accounts).
+
+  Cap upstream changes the             Merging upstream fixes      Pin the fork to one Cap
+  GPUI app heavily                     gets hard                   release tag. Merge upstream
+                                                                   only on purpose, a few times a
+                                                                   year.
+
+
+
+
+                                                                                            Page 9 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+  Risk                                 Impact                        Mitigation
+
+  macOS asks for Screen                Annoying after every          Sign every build with the
+  Recording permission again           update                        same self-made signing
+  after each new build                                               certificate instead of a fresh
+                                                                     ad-hoc signature; test this in
+                                                                     the first spike.
+
+  Render free server sleeps or         Sign-in, saving records and   The app and the watch page
+  hits its monthly limit               opening a watch link wait     show a waiting state and
+                                       about a minute                retry. Move to Render's paid
+                                                                     tier if it becomes a problem.
+
+  The 100 uploads/day                  Uploads fail until the next   Far above 3 people's use. The
+  YouTube quota is hit                 day                           app shows a clear "quota
+                                                                     reached" message.
+
+  The fork is large and slow to        Slow agent and CI runs        Cache the Rust target/
+  build (first build about 11                                        folder in CI; build on a Mac
+  minutes, 6.4 GB)                                                   with at least 16 GB RAM and
+                                                                     40 GB free disk.
+
+
+
+
+Success criteria and definition of done for v1
+v1 is done when every item below is true on an Apple Silicon Mac, an Intel Mac and a
+Windows PC:
+
+      A teammate installs the app from GitHub Releases and finishes recorder setup (sign
+      in, connect YouTube) using only the install guide.
+      Sign-in works with a company account and is refused for a personal Gmail account.
+      A 5-minute recording goes from Stop to a copied watch link in under 10 minutes on
+      office Wi-Fi.
+      During that upload, Settings → Recordings shows Uploading with a percentage, then
+      Shared with a Copy link button.
+      The watch link plays for a cosmoxyn.com account and shows only a sign-in page to
+      anyone else, including a personal Gmail account in a private browser window.
+      A teammate who has never connected YouTube opens the watch link, watches and
+      comments.
+      A teammate comments at 1:30 on the watch page; the other teammates see it, and
+      clicking it jumps the video to 1:30.
+      The video appears in Team videos on a teammate's machine, with its transcript when a
+      model is installed and its comments with their timestamps.
+
+
+
+                                                                                              Page 10 of 11
+Cosmoxyn Loom — Scope & Requirements
+
+
+
+
+      Pulling the network mid-upload, then restoring it, finishes the same upload without
+      starting over. Quitting the app mid-upload and reopening it does the same.
+      No request from the app goes to cap.so or crabnebula.app (checked with a network
+      monitor).
+      All automated tests in the Test Plan pass in CI.
+      The real Cap app, if installed on the same machine, still works and is untouched.
+
+
+Related documents and sources
+      Technical plan: ​Document
+      Action items: ​Document
+      Test plan: ​Document
+      Claude Code brief and prerequisites: ​Document
+      Edge cases and automated E2E tests: ​Document
+      Release process and release page standard: ​Document
+
+Sources:
+
+      Cap repository and its GPUI desktop app README (read at commit adc4ddc , 21 Nov
+      2026)
+      YouTube Data API: videos.insert (upload scopes and quota)
+      YouTube Data API revision history (2 Nov 2026: uploads from unverified projects are
+      no longer restricted to Private)
+      YouTube: change video privacy settings (Unlisted and Private; no comments on
+      Private videos)
+      YouTube: older unlisted content (Private videos: up to 50 emails, no embedding)
+      YouTube IFrame Player API (current time, seeking, embedding errors)
+      YouTube: channel permissions (Owner, Manager and Editor roles)
+      Google OAuth for desktop apps
+      Turn YouTube on or off for Workspace users
+      Manage your organization's YouTube settings (Restricted Mode for signed-in users)
+      Render free web services
+      MongoDB Data API end of life
+      Apple: Gatekeeper change in macOS Sequoia
+
+
+
+
+                                                                                      Page 11 of 11
+
