@@ -345,6 +345,72 @@ describe("watch page", () => {
 			expect(response.statusCode).toBe(303);
 			expect(String(response.headers["set-cookie"])).toContain("Max-Age=0");
 		});
+
+		it("refuses a cross-site form POST that arrives without the cookie (logout CSRF)", async () => {
+			for (const origin of ["https://evil.example", "null", undefined]) {
+				const headers: Record<string, string> = {
+					"content-type": "application/x-www-form-urlencoded",
+				};
+				if (origin !== undefined) headers.origin = origin;
+				const response = await t.app.inject({
+					method: "POST",
+					url: "/auth/web/signout",
+					headers,
+					payload: "",
+				});
+				expect(response.statusCode, String(origin)).toBe(403);
+				expect(response.headers["set-cookie"]).toBeUndefined();
+			}
+		});
+
+		it("refuses a cross-site sign-out with a stale cookie and keeps it", async () => {
+			const response = await t.app.inject({
+				method: "POST",
+				url: "/auth/web/signout",
+				headers: {
+					...sessionHeader("not-a-real-session-token"),
+					origin: "https://evil.example",
+				},
+			});
+			expect(response.statusCode).toBe(403);
+			expect(response.headers["set-cookie"]).toBeUndefined();
+		});
+
+		it("clears a stale cookie on a same-origin sign-out", async () => {
+			const response = await t.app.inject({
+				method: "POST",
+				url: "/auth/web/signout",
+				headers: {
+					...sessionHeader("not-a-real-session-token"),
+					origin: ORIGIN,
+					"content-type": "application/x-www-form-urlencoded",
+				},
+				payload: "",
+			});
+			expect(response.statusCode).toBe(303);
+			expect(response.headers.location).toBe("/");
+			expect(String(response.headers["set-cookie"])).toMatch(
+				/^loom_session=;.*Max-Age=0/,
+			);
+		});
+
+		it("signs out only the session that asked, not the user's other sessions", async () => {
+			const first = await signInWithKey(t, "two@cosmoxyn.com");
+			const second = await signInWithKey(t, "two@cosmoxyn.com");
+			const response = await t.app.inject({
+				method: "POST",
+				url: "/auth/web/signout",
+				headers: { ...sessionHeader(first.cookie), origin: ORIGIN },
+			});
+			expect(response.statusCode).toBe(303);
+			expect(
+				(await get("/api/me", sessionHeader(first.cookie))).statusCode,
+			).toBe(401);
+			expect(
+				(await get("/api/me", sessionHeader(second.cookie))).statusCode,
+			).toBe(200);
+			expect((await get("/api/me", bearer(first.apiKey))).statusCode).toBe(200);
+		});
 	});
 
 	describe("home page", () => {

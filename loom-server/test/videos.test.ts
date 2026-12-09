@@ -2,6 +2,11 @@ import { MongoServerError, ObjectId } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { collections } from "../src/db.js";
 import { classifyError } from "../src/errors.js";
+import {
+	SEGMENTS_MAX,
+	TRANSCRIPT_MAX,
+	VIDEO_BODY_LIMIT,
+} from "../src/schemas.js";
 import { createTestApp, type TestApp } from "./helpers/app.js";
 import {
 	bearer,
@@ -304,10 +309,102 @@ describe("POST /api/videos", () => {
 			method: "POST",
 			url: "/api/videos",
 			headers: { ...bearer(ana.apiKey), "content-type": "application/json" },
-			payload: JSON.stringify({ transcript: "x".repeat(1_100_000) }),
+			payload: JSON.stringify({ transcript: "x".repeat(VIDEO_BODY_LIMIT) }),
 		});
 		expect(big.statusCode).toBe(413);
 		expect(big.json()).toEqual({ error: "payload_too_large" });
+	});
+
+	describe("transcriptSegments bodies inside the published limits (D10)", () => {
+		function segments(count: number, text: string, step = 2.1) {
+			return Array.from({ length: count }, (_, i) => ({
+				startSec: i * step,
+				endSec: i * step + 3,
+				text,
+			}));
+		}
+
+		function joinedLength(items: { text: string }[]): number {
+			return [...items.map((item) => item.text).join("\n")].length;
+		}
+
+		it("accepts 12,000 Hindi segments that make a body over 1 MiB", async () => {
+			const items = segments(12_000, "नमस्ते यह एक बा", 3.6);
+			expect(joinedLength(items)).toBe(191_999);
+			const body = videoBody({ transcriptSegments: items });
+			expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(
+				1_048_576,
+			);
+			const response = await post(body);
+			expect(response.statusCode).toBe(201);
+			expect(response.json().hasTranscript).toBe(true);
+		});
+
+		it("accepts 20,000 segments whose joined text is 199,999 code points", async () => {
+			const items = segments(20_000, "नमस्ते यह");
+			expect(items).toHaveLength(SEGMENTS_MAX);
+			expect(joinedLength(items)).toBe(199_999);
+			const response = await post(videoBody({ transcriptSegments: items }));
+			expect(response.statusCode).toBe(201);
+			const detail = await t.app.inject({
+				method: "GET",
+				url: `/api/videos/${response.json().id}`,
+				headers: bearer(ana.apiKey),
+			});
+			expect(detail.json().transcriptSegments).toHaveLength(SEGMENTS_MAX);
+			expect([...detail.json().transcript].length).toBe(199_999);
+		});
+
+		it("accepts the worst case: 20,000 segments of 4-byte characters at the joined cap", async () => {
+			const items = segments(20_000, "😀".repeat(9)).map((item) => ({
+				...item,
+				startSec: 43_199.99,
+				endSec: 43_199.99,
+			}));
+			items[0] = { ...items[0], text: "😀".repeat(10) } as (typeof items)[0];
+			expect(joinedLength(items)).toBe(TRANSCRIPT_MAX);
+			const response = await post(
+				videoBody({
+					durationSec: 43_200,
+					title: "😀".repeat(200),
+					channelTitle: "😀".repeat(200),
+					transcriptSegments: items,
+				}),
+			);
+			expect(response.statusCode).toBe(201);
+		});
+
+		it("still refuses 200,001 joined code points with 400, not 413", async () => {
+			const items = segments(20_000, "नमस्ते यह");
+			items[0] = { ...items[0], text: "नमस्ते यहए" } as (typeof items)[0];
+			items[1] = { ...items[1], text: "नमस्ते यहए" } as (typeof items)[0];
+			expect(joinedLength(items)).toBe(200_001);
+			const response = await post(videoBody({ transcriptSegments: items }));
+			expect(response.statusCode).toBe(400);
+			expect(response.json().field).toBe("transcriptSegments");
+		});
+
+		it("refuses 20,001 segments with 400", async () => {
+			const response = await post(
+				videoBody({ transcriptSegments: segments(20_001, "a") }),
+			);
+			expect(response.statusCode).toBe(400);
+			expect(response.json().field).toBe("transcriptSegments");
+		});
+
+		it("keeps the 1 MiB limit on every other route", async () => {
+			const response = await t.app.inject({
+				method: "PATCH",
+				url: `/api/videos/${(await createVideo(t, ana.apiKey)).id}`,
+				headers: {
+					...bearer(ana.apiKey),
+					"content-type": "application/json",
+				},
+				payload: JSON.stringify({ title: "x".repeat(1_048_577) }),
+			});
+			expect(response.statusCode).toBe(413);
+			expect(response.json()).toEqual({ error: "payload_too_large" });
+		});
 	});
 });
 

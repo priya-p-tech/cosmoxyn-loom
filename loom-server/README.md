@@ -44,10 +44,11 @@ The API contract the desktop app relies on is pinned by example responses in `co
 | `PORT` / `HOST` | no | `8080` / `0.0.0.0` | Render sets `PORT` |
 | `NODE_ENV` | no | `development` | `production`, `development` or `test` |
 | `LOG_LEVEL` | no | `info` | Pino level |
+| `TRUST_PROXY_HOPS` | no | `1` (`NODE_ENV=test`: every hop) | How many proxies in front of the server append to `X-Forwarded-For`. Signed-out callers are rate-limited by the address this many hops back, so a client cannot dodge the limit by sending its own `X-Forwarded-For`. Render has one proxy. `0` to `10` |
 
 Test-only switches (`ALLOW_FAKE_GOOGLE`, `GOOGLE_*_URL`, `GOOGLE_ISSUER`, `LOOM_TEST_FIRST_REQUEST_DELAY_MS`) make the server refuse to start unless `NODE_ENV=test`.
 
-Nothing in the Playwright run talks to real Google or YouTube: `e2e/fixtures/fakeGoogle.ts` is a small OpenID provider, `e2e/fixtures/fake-youtube.ts` answers `https://www.youtube.com/iframe_api` with a fake player and blocks every other YouTube host, and `watch.spec.ts` fails if any request leaves `127.0.0.1` (WP-35). Each test sends its own `X-Forwarded-For`, so signed-out requests from different tests never share a rate-limit bucket.
+Nothing in the Playwright run talks to real Google or YouTube: `e2e/fixtures/fakeGoogle.ts` is a small OpenID provider, `e2e/fixtures/fake-youtube.ts` answers `https://www.youtube.com/iframe_api` with a fake player and blocks every other YouTube host, and `watch.spec.ts` fails if any request leaves `127.0.0.1` (WP-35). Each test sends its own `X-Forwarded-For`, so signed-out requests from different tests never share a rate-limit bucket. This works only because `NODE_ENV=test` trusts every `X-Forwarded-For` hop; production trusts `TRUST_PROXY_HOPS`.
 
 ## Watch page
 

@@ -10,6 +10,26 @@ function compareComments(a: CommentDoc, b: CommentDoc): number {
 	return a._id.toHexString().localeCompare(b._id.toHexString());
 }
 
+export function newestThreadsWindow(
+	newestFirst: CommentDoc[],
+	parents: Map<string, CommentDoc>,
+	max: number,
+): CommentDoc[] {
+	const kept = new Map<string, CommentDoc>();
+	for (const comment of newestFirst) {
+		const id = comment._id.toHexString();
+		const parentKey = comment.parentId?.toHexString() ?? null;
+		const parent = parentKey === null ? undefined : parents.get(parentKey);
+		const needsParent =
+			parent !== undefined && parentKey !== null && !kept.has(parentKey);
+		const cost = (kept.has(id) ? 0 : 1) + (needsParent ? 1 : 0);
+		if (kept.size + cost > max) break;
+		kept.set(id, comment);
+		if (needsParent && parentKey !== null) kept.set(parentKey, parent);
+	}
+	return [...kept.values()].sort(compareComments);
+}
+
 export async function listComments(
 	db: Db,
 	video: Pick<VideoDoc, "_id" | "watchId">,
@@ -18,13 +38,22 @@ export async function listComments(
 	const c = collections(db);
 	const live = await c.comments
 		.find({ videoId: video._id, deletedAt: null })
-		.sort({ createdAt: 1, _id: 1 })
+		.sort({ createdAt: -1, _id: -1 })
 		.limit(COMMENT_LIST_MAX)
 		.toArray();
-	const parentIds = live
-		.map((comment) => comment.parentId)
-		.filter((id): id is ObjectId => id !== null);
-	const deletedParents =
+	const inWindow = new Set(live.map((comment) => comment._id.toHexString()));
+	const parentIds = [
+		...new Map(
+			live
+				.map((comment) => comment.parentId)
+				.filter(
+					(id): id is ObjectId =>
+						id !== null && !inWindow.has(id.toHexString()),
+				)
+				.map((id) => [id.toHexString(), id]),
+		).values(),
+	];
+	const parents =
 		parentIds.length === 0
 			? []
 			: await c.comments
@@ -32,15 +61,22 @@ export async function listComments(
 						_id: { $in: parentIds },
 						videoId: video._id,
 						parentId: null,
-						deletedAt: { $ne: null },
 					})
 					.toArray();
-	const items = [...live, ...deletedParents]
-		.sort(compareComments)
-		.slice(0, COMMENT_LIST_MAX);
+	const topLevel = [
+		...live.filter((comment) => comment.parentId === null),
+		...parents,
+	];
+	const items = newestThreadsWindow(
+		live,
+		new Map(topLevel.map((parent) => [parent._id.toHexString(), parent])),
+		COMMENT_LIST_MAX,
+	);
 	const authorIds = [
 		...new Map(
-			live.map((comment) => [comment.authorId.toHexString(), comment.authorId]),
+			items
+				.filter((comment) => comment.deletedAt === null)
+				.map((comment) => [comment.authorId.toHexString(), comment.authorId]),
 		).values(),
 	];
 	const users = await c.users.find({ _id: { $in: authorIds } }).toArray();

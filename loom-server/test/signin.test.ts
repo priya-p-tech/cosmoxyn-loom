@@ -37,6 +37,7 @@ afterEach(async () => {
 		c.apiKeys.deleteMany({}),
 		c.webSessions.deleteMany({}),
 		c.oauthStates.deleteMany({}),
+		c.videos.deleteMany({}),
 	]);
 });
 
@@ -500,6 +501,195 @@ describe("GET /auth/google/callback, desktop", () => {
 		expect(await collections(t.db).users.countDocuments()).toBe(1);
 		const user = await collections(t.db).users.findOne({});
 		expect(user?.email).toBe("ana@cosmoxyn.com");
+	});
+
+	describe("Google account identity (sub) and email changes", () => {
+		it("keeps one user when the Google email changes but sub stays the same", async () => {
+			const first = await signIn(t, {
+				email: "ana@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			const renamed = await signIn(t, {
+				email: "Ana.K@cosmoxyn.com",
+				sub: "google-sub-ana",
+				name: "Ana K",
+			});
+			expect(renamed.response.statusCode).toBe(302);
+			expect(renamed.location).toContain("http://127.0.0.1:4280/");
+			expect(renamed.userId).toBe(first.userId);
+			expect(renamed.apiKey).not.toBeNull();
+			expect(renamed.cookie).not.toBeNull();
+			expect(await collections(t.db).users.countDocuments()).toBe(1);
+			const user = await collections(t.db).users.findOne({});
+			expect(user?.email).toBe("ana.k@cosmoxyn.com");
+			expect(user?.googleSub).toBe("google-sub-ana");
+			expect(user?.name).toBe("Ana K");
+		});
+
+		it("keeps the user's videos when the email changes", async () => {
+			const first = await signIn(t, {
+				email: "ana@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			if (first.apiKey === null) throw new Error("no key");
+			const created = await t.app.inject({
+				method: "POST",
+				url: "/api/videos",
+				headers: { authorization: `Bearer ${first.apiKey}` },
+				payload: {
+					youtubeVideoId: "dQw4w9WgXcQ",
+					link: "https://youtu.be/dQw4w9WgXcQ",
+					title: "Before the rename",
+					durationSec: 10,
+				},
+			});
+			expect(created.statusCode).toBe(201);
+			const renamed = await signIn(t, {
+				email: "ana.k@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			const list = await t.app.inject({
+				method: "GET",
+				url: "/api/videos?owner=me",
+				headers: { authorization: `Bearer ${renamed.apiKey}` },
+			});
+			expect(list.statusCode).toBe(200);
+			expect(list.json().items).toHaveLength(1);
+			expect(list.json().items[0].owner.email).toBe("ana.k@cosmoxyn.com");
+		});
+
+		it("also works for a web sign-in", async () => {
+			await signIn(t, { email: "ana@cosmoxyn.com", sub: "google-sub-ana" });
+			const start = await startWebSignIn(t);
+			const result = await completeSignIn(t, start, {
+				email: "ana.k@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			expect(result.response.statusCode).toBe(302);
+			expect(result.location).toBe("/");
+			expect(result.cookie).not.toBeNull();
+			expect(await collections(t.db).users.countDocuments()).toBe(1);
+		});
+
+		it("gives a friendly 409 page, not a 500, when the new email belongs to another user", async () => {
+			const ana = await signIn(t, {
+				email: "ana@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			const other = await signIn(t, {
+				email: "ana.k@cosmoxyn.com",
+				sub: "google-sub-old-ana-k",
+			});
+			expect(other.userId).not.toBe(ana.userId);
+			const before = {
+				keys: await collections(t.db).apiKeys.countDocuments(),
+				sessions: await collections(t.db).webSessions.countDocuments(),
+			};
+			const clash = await signIn(t, {
+				email: "ana.k@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			expect(clash.response.statusCode).toBe(409);
+			expect(clash.response.headers["content-type"]).toContain("text/html");
+			expect(clash.response.body).toContain("Ask your admin");
+			expect(clash.apiKey).toBeNull();
+			expect(clash.cookie).toBeNull();
+			expect(await collections(t.db).apiKeys.countDocuments()).toBe(
+				before.keys,
+			);
+			expect(await collections(t.db).webSessions.countDocuments()).toBe(
+				before.sessions,
+			);
+			const users = await collections(t.db)
+				.users.find({}, { sort: { email: 1 } })
+				.toArray();
+			expect(users.map((user) => [user.email, user.googleSub])).toEqual([
+				["ana.k@cosmoxyn.com", "google-sub-old-ana-k"],
+				["ana@cosmoxyn.com", "google-sub-ana"],
+			]);
+		});
+
+		it("lets a new Google account with a reused email take over that email's user (SI-13)", async () => {
+			const old = await signIn(t, {
+				email: "ana@cosmoxyn.com",
+				sub: "google-sub-ana-2019",
+			});
+			const reused = await signIn(t, {
+				email: "ana@cosmoxyn.com",
+				sub: "google-sub-ana-2026",
+			});
+			expect(reused.response.statusCode).toBe(302);
+			expect(reused.userId).toBe(old.userId);
+			const user = await collections(t.db).users.findOne({});
+			expect(user?.googleSub).toBe("google-sub-ana-2026");
+		});
+
+		it("parallel first sign-ins of one new account make one user", async () => {
+			const results = await Promise.all(
+				[5101, 5102, 5103, 5104].map((port) =>
+					signIn(t, { email: "new@cosmoxyn.com", sub: "google-sub-new", port }),
+				),
+			);
+			expect(results.map((r) => r.response.statusCode)).toEqual([
+				302, 302, 302, 302,
+			]);
+			expect(new Set(results.map((r) => r.userId)).size).toBe(1);
+			expect(await collections(t.db).users.countDocuments()).toBe(1);
+		});
+
+		it("parallel sign-ins after a rename make no second user", async () => {
+			await signIn(t, { email: "ana@cosmoxyn.com", sub: "google-sub-ana" });
+			const results = await Promise.all(
+				[5201, 5202, 5203].map((port) =>
+					signIn(t, {
+						email: "ana.k@cosmoxyn.com",
+						sub: "google-sub-ana",
+						port,
+					}),
+				),
+			);
+			expect(results.map((r) => r.response.statusCode)).toEqual([
+				302, 302, 302,
+			]);
+			expect(await collections(t.db).users.countDocuments()).toBe(1);
+		});
+
+		it("logs the refusal reason for an email clash, never the email", async () => {
+			const own = await createTestApp({ env: { LOG_LEVEL: "info" } });
+			try {
+				await signIn(own, { email: "ana@cosmoxyn.com", sub: "google-sub-ana" });
+				await signIn(own, {
+					email: "ana.k@cosmoxyn.com",
+					sub: "google-sub-other",
+				});
+				const before = own.logs.length;
+				const clash = await signIn(own, {
+					email: "ana.k@cosmoxyn.com",
+					sub: "google-sub-ana",
+				});
+				expect(clash.response.statusCode).toBe(409);
+				const lines = own.logs.slice(before).join("\n");
+				expect(lines).toContain('"reason":"email_taken"');
+				expect(lines).not.toContain("ana.k@cosmoxyn.com");
+				expect(lines).not.toContain("google-sub-ana");
+			} finally {
+				await own.close();
+			}
+		});
+
+		it("still refuses a disabled user found by sub", async () => {
+			await signIn(t, { email: "ana@cosmoxyn.com", sub: "google-sub-ana" });
+			await collections(t.db).users.updateOne(
+				{ googleSub: "google-sub-ana" },
+				{ $set: { disabled: true } },
+			);
+			const renamed = await signIn(t, {
+				email: "ana.k@cosmoxyn.com",
+				sub: "google-sub-ana",
+			});
+			expect(renamed.response.statusCode).toBe(403);
+			expect(renamed.apiKey).toBeNull();
+		});
 	});
 
 	it("updates the name and lastSeenAt on each sign-in", async () => {

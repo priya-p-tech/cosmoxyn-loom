@@ -39,6 +39,13 @@ export function disabledPage(): string {
 	);
 }
 
+export function accountConflictPage(): string {
+	return simplePage(
+		"Account needs attention",
+		"Your Google account's email is already used by another Loom account. Ask your admin.",
+	);
+}
+
 export function googleErrorPage(): string {
 	return simplePage("Sign-in failed", "Google sign-in failed. Try again.");
 }

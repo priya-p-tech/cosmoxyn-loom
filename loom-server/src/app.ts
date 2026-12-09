@@ -19,6 +19,7 @@ import { healthRoutes } from "./routes/health.js";
 import { signinRoutes } from "./routes/signin.js";
 import { videoRoutes } from "./routes/videos.js";
 import { watchRoutes } from "./routes/watch.js";
+import { BODY_LIMIT } from "./schemas.js";
 import { randomToken } from "./security/crypto.js";
 import { registerSecurityHeaders } from "./security/headers.js";
 
@@ -35,6 +36,11 @@ function rateLimitKey(request: FastifyRequest): string {
 	if (principal.kind === "apiKey") return `key:${principal.keyId}`;
 	if (principal.kind === "session") return `session:${principal.sessionId}`;
 	return `ip:${request.ip}`;
+}
+
+export function trustProxyOption(trustProxy: Config["trustProxy"]) {
+	if (trustProxy === true) return true;
+	return (_address: string, hop: number) => hop < trustProxy;
 }
 
 function resolveGoogle(config: Config, google: GoogleClient | undefined) {
@@ -57,8 +63,8 @@ export function buildApp({
 	const googleClient = resolveGoogle(config, google);
 	const app = Fastify({
 		logger: loggerOptions(config, logStream),
-		bodyLimit: 1_048_576,
-		trustProxy: config.trustProxy,
+		bodyLimit: BODY_LIMIT,
+		trustProxy: trustProxyOption(config.trustProxy),
 		return503OnClosing: true,
 		genReqId: () => randomToken(8),
 	});

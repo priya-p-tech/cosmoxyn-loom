@@ -21,6 +21,7 @@ import {
 	ListVideosQuerySchema,
 	PatchVideoSchema,
 	TRANSCRIPT_MAX,
+	VIDEO_BODY_LIMIT,
 	WATCH_ID_RE,
 } from "../schemas.js";
 import { randomToken, sha256Hex } from "../security/crypto.js";
@@ -204,46 +205,50 @@ export const videoRoutes: FastifyPluginAsync<VideoDeps> = async (
 		return revived;
 	}
 
-	app.post("/api/videos", write, async (request, reply) => {
-		const { user } = authenticated(request);
-		const body = CreateVideoSchema.parse(request.body);
-		const now = clock.now();
-		const fields = videoFields(body, now);
+	app.post(
+		"/api/videos",
+		{ ...write, bodyLimit: VIDEO_BODY_LIMIT },
+		async (request, reply) => {
+			const { user } = authenticated(request);
+			const body = CreateVideoSchema.parse(request.body);
+			const now = clock.now();
+			const fields = videoFields(body, now);
 
-		for (let attempt = 1; attempt <= WATCH_ID_ATTEMPTS; attempt++) {
-			const existing = await c.videos.findOne({
-				youtubeVideoId: fields.youtubeVideoId,
-			});
-			if (existing) {
-				const video = await resolveExisting(existing, user._id, fields);
-				return reply.code(200).send(await summaryJson(video, user._id));
+			for (let attempt = 1; attempt <= WATCH_ID_ATTEMPTS; attempt++) {
+				const existing = await c.videos.findOne({
+					youtubeVideoId: fields.youtubeVideoId,
+				});
+				if (existing) {
+					const video = await resolveExisting(existing, user._id, fields);
+					return reply.code(200).send(await summaryJson(video, user._id));
+				}
+				const doc: VideoDoc = {
+					_id: new ObjectId(),
+					watchId: randomToken(12),
+					ownerId: user._id,
+					...fields,
+					commentCount: 0,
+					createdAt: now,
+					updatedAt: now,
+					deletedAt: null,
+				};
+				try {
+					await c.videos.insertOne(doc);
+					return reply.code(201).send(
+						toVideoJson(doc, {
+							publicBaseUrl: config.publicBaseUrl,
+							viewerId: user._id,
+							owner: user,
+						}),
+					);
+				} catch (error) {
+					const field = duplicateKeyField(error);
+					if (field !== "watchId" && field !== "youtubeVideoId") throw error;
+				}
 			}
-			const doc: VideoDoc = {
-				_id: new ObjectId(),
-				watchId: randomToken(12),
-				ownerId: user._id,
-				...fields,
-				commentCount: 0,
-				createdAt: now,
-				updatedAt: now,
-				deletedAt: null,
-			};
-			try {
-				await c.videos.insertOne(doc);
-				return reply.code(201).send(
-					toVideoJson(doc, {
-						publicBaseUrl: config.publicBaseUrl,
-						viewerId: user._id,
-						owner: user,
-					}),
-				);
-			} catch (error) {
-				const field = duplicateKeyField(error);
-				if (field !== "watchId" && field !== "youtubeVideoId") throw error;
-			}
-		}
-		throw new Error("could not store the video after several attempts");
-	});
+			throw new Error("could not store the video after several attempts");
+		},
+	);
 
 	app.get("/api/videos", read, async (request) => {
 		const { user } = authenticated(request);

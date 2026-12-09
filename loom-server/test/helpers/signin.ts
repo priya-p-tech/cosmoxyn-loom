@@ -12,6 +12,7 @@ export interface StartedSignIn {
 
 export interface SignInOptions {
 	email?: string;
+	sub?: string;
 	hd?: string | null;
 	emailVerified?: boolean;
 	name?: string | null;
@@ -95,6 +96,7 @@ export async function completeSignIn(
 		hd: options.hd === undefined ? "cosmoxyn.com" : options.hd,
 	};
 	if (options.name !== undefined) claims.name = options.name;
+	if (options.sub !== undefined) claims.sub = options.sub;
 	const code = t.google.issue(claims);
 	const response = await t.app.inject({
 		method: "GET",

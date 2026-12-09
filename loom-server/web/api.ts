@@ -28,6 +28,7 @@ export interface ApiOptions {
 	now?: () => number;
 	budgetMs?: number;
 	wakeAfterMs?: number;
+	newIdempotencyKey?: () => string;
 }
 
 export interface RequestOptions {
@@ -40,6 +41,14 @@ const FIRST_BACKOFF_MS = 2_000;
 
 const defaultSleep = (ms: number) =>
 	new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function randomIdempotencyKey(): string {
+	const bytes = new Uint8Array(16);
+	crypto.getRandomValues(bytes);
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+		"",
+	);
+}
 
 type Attempt =
 	| { kind: "response"; response: Response }
@@ -75,6 +84,7 @@ export function createApi(options: ApiOptions) {
 	const now = options.now ?? (() => Date.now());
 	const budgetMs = options.budgetMs ?? BUDGET_MS;
 	const wakeAfterMs = options.wakeAfterMs ?? WAKE_AFTER_MS;
+	const newIdempotencyKey = options.newIdempotencyKey ?? randomIdempotencyKey;
 	let shown: BannerState["kind"] = "hidden";
 	let wakingRequests = 0;
 
@@ -97,21 +107,16 @@ export function createApi(options: ApiOptions) {
 		method: string,
 		path: string,
 		body: unknown,
+		headers: Record<string, string>,
 		timeoutMs: number,
 	): Promise<Attempt> {
 		const init: RequestInit = {
 			method,
 			credentials: "same-origin",
-			headers: { accept: "application/json" },
+			headers,
 			signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
 		};
-		if (body !== undefined) {
-			init.headers = {
-				accept: "application/json",
-				"content-type": "application/json",
-			};
-			init.body = JSON.stringify(body);
-		}
+		if (body !== undefined) init.body = JSON.stringify(body);
 		try {
 			const response = await doFetch(path, init);
 			if (response.status === 503) return { kind: "unreachable" };
@@ -125,7 +130,9 @@ export function createApi(options: ApiOptions) {
 		method: string,
 		path: string,
 		body: unknown,
+		headers: Record<string, string>,
 		quiet: boolean,
+		onUncertain: () => void,
 	): Promise<Response | null> {
 		const started = now();
 		let backoff = FIRST_BACKOFF_MS;
@@ -139,8 +146,9 @@ export function createApi(options: ApiOptions) {
 		try {
 			for (;;) {
 				const remaining = budgetMs - (now() - started);
-				const result = await attempt(method, path, body, remaining);
+				const result = await attempt(method, path, body, headers, remaining);
 				if (result.kind === "response") return result.response;
+				onUncertain();
 				if (budgetMs - (now() - started) <= backoff) return null;
 				await sleep(backoff);
 				backoff *= 2;
@@ -158,8 +166,22 @@ export function createApi(options: ApiOptions) {
 		requestOptions: RequestOptions = {},
 	): Promise<T | null> {
 		const quiet = requestOptions.quiet === true;
+		const headers: Record<string, string> = { accept: "application/json" };
+		if (body !== undefined) headers["content-type"] = "application/json";
+		if (method === "POST") headers["idempotency-key"] = newIdempotencyKey();
+		let uncertain = false;
+		const markUncertain = () => {
+			uncertain = true;
+		};
 		for (;;) {
-			const response = await withinBudget(method, path, body, quiet);
+			const response = await withinBudget(
+				method,
+				path,
+				body,
+				headers,
+				quiet,
+				markUncertain,
+			);
 			if (response === null) {
 				if (quiet) {
 					throw new ApiFailure(0, "unreachable", "Couldn't reach the server.");
@@ -176,6 +198,9 @@ export function createApi(options: ApiOptions) {
 				continue;
 			}
 			if (response.status === 204) return null;
+			if (method === "DELETE" && response.status === 404 && uncertain) {
+				return null;
+			}
 			const json = await readJson(response);
 			if (response.ok) return json as T;
 			if (response.status === 401) {

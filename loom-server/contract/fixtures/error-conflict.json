@@ -1,0 +1,4 @@
+{
+	"error": "conflict",
+	"message": "This Idempotency-Key was already used for a different comment"
+}

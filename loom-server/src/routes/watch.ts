@@ -111,11 +111,11 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 	);
 
 	app.post("/auth/web/signout", async (request, reply) => {
+		if (request.headers.origin !== expectedOrigin) {
+			throw new ApiError(403, "forbidden");
+		}
 		const principal = request.principal;
 		if (principal.kind === "session") {
-			if (request.headers.origin !== expectedOrigin) {
-				throw new ApiError(403, "forbidden");
-			}
 			await c.webSessions.deleteOne({ _id: principal.sessionId });
 		}
 		return reply

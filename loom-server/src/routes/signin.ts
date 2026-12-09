@@ -24,6 +24,7 @@ import {
 	verifyState,
 } from "../security/state.js";
 import {
+	accountConflictPage,
 	BROKEN_LINK_MESSAGE,
 	badLinkPage,
 	cancelledPage,
@@ -164,28 +165,40 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 	async function upsertUser(
 		identity: GoogleIdentity,
 		now: Date,
-	): Promise<UserDoc> {
+	): Promise<UserDoc | null> {
 		const email = identity.email.toLowerCase();
-		const run = () =>
-			c.users.findOneAndUpdate(
+		const profile = {
+			name: identity.name,
+			pictureUrl: identity.picture,
+			lastSeenAt: now,
+		};
+		const run = async () => {
+			const bySub = await c.users.findOneAndUpdate(
+				{ googleSub: identity.sub },
+				{ $set: { email, ...profile } },
+				{ returnDocument: "after" },
+			);
+			if (bySub !== null) return bySub;
+			return c.users.findOneAndUpdate(
 				{ email },
 				{
-					$set: {
-						googleSub: identity.sub,
-						name: identity.name,
-						pictureUrl: identity.picture,
-						lastSeenAt: now,
-					},
+					$set: { googleSub: identity.sub, ...profile },
 					$setOnInsert: { email, createdAt: now, disabled: false },
 				},
 				{ upsert: true, returnDocument: "after" },
 			);
+		};
 		let user: UserDoc | null;
 		try {
 			user = await run();
 		} catch (error) {
 			if (!isDuplicateKey(error)) throw error;
-			user = await run();
+			try {
+				user = await run();
+			} catch (retryError) {
+				if (!isDuplicateKey(retryError)) throw retryError;
+				return null;
+			}
 		}
 		if (user === null) throw new Error("user upsert returned no document");
 		return user;
@@ -311,6 +324,10 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 		}
 
 		const user = await upsertUser(identity, now);
+		if (user === null) {
+			refuse("email_taken");
+			return sendAuthPage(reply, 409, accountConflictPage());
+		}
 		if (user.disabled) {
 			refuse("user_disabled");
 			return sendAuthPage(reply, 403, disabledPage());

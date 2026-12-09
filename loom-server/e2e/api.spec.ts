@@ -207,12 +207,27 @@ test("API-07: huge, broken and non-JSON bodies are refused and the server lives"
 		await request.post("/api/videos", {
 			headers: { ...bearer(ana.apiKey), "content-type": "application/json" },
 			data: Buffer.from(
-				JSON.stringify(videoBody({ transcript: "x".repeat(1_100_000) })),
+				JSON.stringify(videoBody({ transcript: "x".repeat(4_300_000) })),
 			),
 		}),
 	);
 	expect(huge.status()).toBe(413);
 	expect((await huge.json()).error).toBe("payload_too_large");
+
+	const video = await request.post("/api/videos", {
+		headers: bearer(ana.apiKey),
+		data: videoBody(),
+	});
+	expect(video.status()).toBe(201);
+	const hugeComment = await collect(
+		"API-07 huge comment",
+		await request.post(`/api/videos/${(await video.json()).id}/comments`, {
+			headers: { ...bearer(ana.apiKey), "content-type": "application/json" },
+			data: Buffer.from(JSON.stringify({ body: "x".repeat(1_100_000) })),
+		}),
+	);
+	expect(hugeComment.status()).toBe(413);
+	expect((await hugeComment.json()).error).toBe("payload_too_large");
 
 	const broken = await collect(
 		"API-07 broken",

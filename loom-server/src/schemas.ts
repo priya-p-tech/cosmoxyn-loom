@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { codePointLength } from "./text.js";
 
+export const BODY_LIMIT = 1_048_576;
+export const VIDEO_BODY_LIMIT = 4 * BODY_LIMIT;
 export const TITLE_MAX = 200;
 export const TRANSCRIPT_MAX = 200_000;
 export const SEGMENTS_MAX = 20_000;
@@ -13,6 +15,7 @@ export const LIST_LIMIT_MAX = 50;
 export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 export const WATCH_ID_RE = /^[A-Za-z0-9_-]{16}$/;
 export const OBJECT_ID_RE = /^[0-9a-f]{24}$/;
+export const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 const YOUTUBE_WATCH_HOSTS = new Set([
 	"www.youtube.com",

@@ -75,6 +75,7 @@ export interface CommentDoc {
 	createdAt: Date;
 	editedAt: Date | null;
 	deletedAt: Date | null;
+	idempotencyKey?: string;
 }
 
 export interface Mongo {
@@ -151,7 +152,14 @@ export async function ensureIndexes(db: Db): Promise<void> {
 			{ key: { deletedAt: 1, createdAt: -1, _id: -1 } },
 			{ key: { ownerId: 1, deletedAt: 1, createdAt: -1, _id: -1 } },
 		]),
-		c.comments.createIndexes([{ key: { videoId: 1, createdAt: 1, _id: 1 } }]),
+		c.comments.createIndexes([
+			{ key: { videoId: 1, createdAt: 1, _id: 1 } },
+			{
+				key: { authorId: 1, idempotencyKey: 1 },
+				unique: true,
+				partialFilterExpression: { idempotencyKey: { $type: "string" } },
+			},
+		]),
 	]);
 }
 

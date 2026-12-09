@@ -9,6 +9,7 @@ import {
 } from "./comments.js";
 import { byTestId, h } from "./dom.js";
 import { formatDate, formatTime } from "./format.js";
+import { createFreshness } from "./freshness.js";
 import { renderMarkers } from "./markers.js";
 import { createPlayer } from "./player.js";
 import { renderTranscript, type TranscriptSegment } from "./transcript.js";
@@ -142,6 +143,15 @@ function main() {
 	}
 
 	const api = createApi({ banner: { show: showBanner } });
+	const freshness = createFreshness();
+
+	async function write<T>(run: () => Promise<T>): Promise<T> {
+		try {
+			return await run();
+		} finally {
+			freshness.touch();
+		}
+	}
 
 	function selectTab(which: "comments" | "transcript") {
 		const comments = which === "comments";
@@ -181,21 +191,23 @@ function main() {
 		{
 			seek,
 			async reply(parentId, body) {
-				const created = await api.post<CommentJson>(commentsPath, {
-					body,
-					parentId,
-				});
+				const created = await write(() =>
+					api.post<CommentJson>(commentsPath, { body, parentId }),
+				);
 				if (created) view.setItems(upsertComment(view.all, created));
 			},
 			async edit(id, body) {
-				const updated = await api.patch<CommentJson>(
-					`/api/comments/${encodeURIComponent(id)}`,
-					{ body },
+				const updated = await write(() =>
+					api.patch<CommentJson>(`/api/comments/${encodeURIComponent(id)}`, {
+						body,
+					}),
 				);
 				if (updated) view.setItems(upsertComment(view.all, updated));
 			},
 			async remove(id) {
-				await api.delete(`/api/comments/${encodeURIComponent(id)}`);
+				await write(() =>
+					api.delete(`/api/comments/${encodeURIComponent(id)}`),
+				);
 				view.setItems(removeComment(view.all, id));
 			},
 		},
@@ -289,10 +301,9 @@ function main() {
 		composerInput.readOnly = true;
 		const timeSec = player?.getTime() ?? 0;
 		try {
-			const created = await api.post<CommentJson>(commentsPath, {
-				body,
-				timeSec,
-			});
+			const created = await write(() =>
+				api.post<CommentJson>(commentsPath, { body, timeSec }),
+			);
 			if (created) view.setItems(upsertComment(view.all, created));
 			composerInput.value = "";
 			writeDraft(video.id, "");
@@ -315,11 +326,14 @@ function main() {
 
 	async function poll() {
 		if (document.visibilityState !== "visible") return;
+		const isFresh = freshness.snapshot();
 		try {
 			const result = await api.get<{ items: CommentJson[] }>(commentsPath, {
 				quiet: true,
 			});
-			if (result) view.setItems(result.items);
+			if (!result || !isFresh()) return;
+			freshness.touch();
+			view.setItems(result.items);
 		} catch {}
 	}
 

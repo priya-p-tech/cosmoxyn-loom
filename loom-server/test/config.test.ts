@@ -153,6 +153,57 @@ describe("loadConfig defaults and derived values", () => {
 	});
 });
 
+describe("trustProxy (D30, D59)", () => {
+	const production = {
+		NODE_ENV: "production",
+		PUBLIC_BASE_URL: "https://loom.example.com",
+	};
+
+	it("trusts exactly one proxy hop in production", () => {
+		const config = loadConfig({ ...baseEnv(), ...production });
+		expect(config.trustProxy).toBe(1);
+		expect(config.trustProxy).not.toBe(true);
+	});
+
+	it("trusts exactly one proxy hop in development", () => {
+		const env = baseEnv();
+		delete env.NODE_ENV;
+		expect(loadConfig(env).trustProxy).toBe(1);
+	});
+
+	it("trusts every X-Forwarded-For entry only when NODE_ENV=test (D53)", () => {
+		expect(loadConfig(baseEnv()).trustProxy).toBe(true);
+	});
+
+	it("reads TRUST_PROXY_HOPS in any environment", () => {
+		for (const [raw, hops] of [
+			["0", 0],
+			["2", 2],
+			["10", 10],
+		] as const) {
+			expect(
+				loadConfig({ ...baseEnv(), ...production, TRUST_PROXY_HOPS: raw })
+					.trustProxy,
+			).toBe(hops);
+			expect(
+				loadConfig({ ...baseEnv(), TRUST_PROXY_HOPS: raw }).trustProxy,
+			).toBe(hops);
+		}
+	});
+
+	for (const raw of ["true", "-1", "11", "1.5", "one", " 1"]) {
+		it(`refuses TRUST_PROXY_HOPS=${JSON.stringify(raw)}`, () => {
+			const error = configError({
+				...baseEnv(),
+				...production,
+				TRUST_PROXY_HOPS: raw,
+			});
+			expect(error.variables).toEqual(["TRUST_PROXY_HOPS"]);
+			expect(error.message).toContain("TRUST_PROXY_HOPS");
+		});
+	}
+});
+
 describe("loadConfig refuses invalid values and names the variable", () => {
 	const cases: Array<[string, Record<string, string>]> = [
 		["NODE_ENV", { NODE_ENV: "staging" }],

@@ -433,3 +433,107 @@ test("keyboard: tabs move with the arrow keys", async ({ page, e2e }) => {
 	await expect(page.locator("#panel-transcript")).toBeVisible();
 	await expect(page.locator("#panel-comments")).toBeHidden();
 });
+
+test("a slow poll does not remove a comment posted meanwhile", async ({
+	page,
+	e2e,
+}) => {
+	const video = await ownerVideo({ durationSec: 600 });
+	let holdNextPoll = false;
+	let pollFetched: () => void = () => {};
+	let releasePoll: () => void = () => {};
+	const fetched = new Promise<void>((resolve) => {
+		pollFetched = resolve;
+	});
+	const released = new Promise<void>((resolve) => {
+		releasePoll = resolve;
+	});
+	await page.route(`**/api/videos/${video.id}/comments`, async (route) => {
+		if (route.request().method() !== "GET" || !holdNextPoll) {
+			await route.continue();
+			return;
+		}
+		holdNextPoll = false;
+		const stale = await route.fetch();
+		pollFetched();
+		await released;
+		await route.fulfill({ response: stale });
+	});
+	await openSignedIn(page, e2e.baseUrl, `/v/${video.id}`);
+	await fakeYT(page, "setTime", 42);
+
+	holdNextPoll = true;
+	await page.evaluate(() =>
+		document.dispatchEvent(new Event("visibilitychange")),
+	);
+	await fetched;
+
+	const created = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url().endsWith(`/api/videos/${video.id}/comments`),
+	);
+	await page.getByTestId("composer-input").fill("Posted during a poll");
+	await page.getByTestId("composer-input").press("Control+Enter");
+	expect((await created).status()).toBe(201);
+	const comment = page
+		.getByTestId("comment")
+		.filter({ hasText: "Posted during a poll" });
+	await expect(comment).toBeVisible();
+
+	const pollAnswered = page.waitForResponse(
+		(response) =>
+			response.request().method() === "GET" &&
+			response.url().endsWith(`/api/videos/${video.id}/comments`),
+	);
+	releasePoll();
+	await pollAnswered;
+	await page.waitForTimeout(500);
+	await expect(comment).toBeVisible();
+	await expect(
+		page.locator('[data-testid="marker"][data-time="42"]'),
+	).toBeVisible();
+});
+
+test("a retried comment POST after a dropped connection makes one comment", async ({
+	page,
+	e2e,
+}) => {
+	const video = await ownerVideo({ durationSec: 600 });
+	let dropFirst = true;
+	const keys: (string | undefined)[] = [];
+	await page.route(`**/api/videos/${video.id}/comments`, async (route) => {
+		if (route.request().method() !== "POST") {
+			await route.continue();
+			return;
+		}
+		keys.push(route.request().headers()["idempotency-key"]);
+		if (dropFirst) {
+			dropFirst = false;
+			await route.fetch();
+			await route.abort("connectionreset");
+			return;
+		}
+		await route.continue();
+	});
+	await openSignedIn(page, e2e.baseUrl, `/v/${video.id}`);
+	await fakeYT(page, "setTime", 30);
+	await page.getByTestId("composer-input").fill("Only once please");
+	await page.getByTestId("composer-submit").click();
+	const comment = page
+		.getByTestId("comment")
+		.filter({ hasText: "Only once please" });
+	await expect(comment).toHaveCount(1, { timeout: 10_000 });
+	expect(keys).toHaveLength(2);
+	expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+	expect(keys[1]).toBe(keys[0]);
+
+	await page.reload();
+	await waitForFakePlayer(page);
+	await expect(
+		page.getByTestId("comment").filter({ hasText: "Only once please" }),
+	).toHaveCount(1);
+	await expect(page.getByRole("tab", { name: /Comments/ })).toHaveText(
+		"Comments (1)",
+	);
+});

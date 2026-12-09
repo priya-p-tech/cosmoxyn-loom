@@ -20,7 +20,7 @@ Whoever builds this has not read the code. Every name, shape and rule they need 
 | D7 | Desktop and web sign-in both use the same Google **Web** client and the same `/auth/google/callback`. The signed `state` carries `k: "desktop"` or `k: "web"`. The desktop's `platform=web` query value is **not** the web-session switch. Web sign-in starts at `/auth/web/start`. | `apps/desktop-gpui/src/auth.rs:165-175` (`sign_in_request_url`) sends `platform=web` in debug builds and for any non-default server (`should_use_local_server_session`, `auth.rs:674`). Using `platform` as the switch would break desktop sign-in in development. |
 | D8 | The OAuth `state` is HMAC-signed **and** single-use: a nonce row in `oauth_states` (TTL 10 min) is consumed with `findOneAndDelete`. The same nonce goes to Google as `nonce` and is checked in the ID token. | SI-08 (replay refused) cannot rest on Google's code being single-use, because the fake Google might not enforce that. |
 | D9 | Search uses a case-insensitive, regex-escaped substring match on `title` OR `transcript`. `q` may be at most 100 code points after trimming, otherwise 400. The query has `maxTimeMS: 1500`, and a timeout returns 503. **No text index.** | SV-16 wants "contains invoice". `$text` cannot match substrings and stems English only (bad for Hindi). The data set is tiny: 2–3 people, roughly 10 MB of transcripts a year. Removing the text index is a change from 02. |
-| D10 | Transcripts: `POST /api/videos` accepts **either** `transcript` (plain text) **or** `transcriptSegments` (`[{startSec,endSec,text}]`), not both. When segments are sent, the server builds the search text by joining the segment texts with `\n`. The 200,000 code-point cap applies to that text. | The scope requires click-to-seek on transcript lines, so the times must reach the server. Sending only segments keeps the body under the 1 MiB limit (API-07) even for long Hindi transcripts. **Cross-spec impact (W13):** the desktop should send `transcriptSegments` built from Cap's `CaptionSegment { start, end, text }` (`crates/project/src/configuration.rs:2667`), **in the exported video's timeline**, not in source time (`CaptionsData.source_timed`, `configuration.rs:2814`). |
+| D10 | Transcripts: `POST /api/videos` accepts **either** `transcript` (plain text) **or** `transcriptSegments` (`[{startSec,endSec,text}]`), not both. When segments are sent, the server builds the search text by joining the segment texts with `\n`. The 200,000 code-point cap applies to that text. | The scope requires click-to-seek on transcript lines, so the times must reach the server. Sending only segments keeps the body small, but JSON overhead (about 50 bytes a segment) plus 3-byte UTF-8 text can pass 1 MiB inside the published limits, so `POST /api/videos` alone accepts bodies up to 4 MiB (`VIDEO_BODY_LIMIT`, DECISIONS D60); every other route keeps 1 MiB. **Cross-spec impact (W13):** the desktop should send `transcriptSegments` built from Cap's `CaptionSegment { start, end, text }` (`crates/project/src/configuration.rs:2667`), **in the exported video's timeline**, not in source time (`CaptionsData.source_timed`, `configuration.rs:2814`). |
 | D11 | Rate limiting is our own fixed-window limiter in memory (one Render instance). The limit is 120 requests per 60 s per principal: API key, web session, or client IP when there is no principal. It runs **after** auth. `/healthz` and `/static/*` are exempt. | The behaviour is deterministic for SV-21 and API-15, and it avoids hook-order quirks in `@fastify/rate-limit`. |
 | D12 | The Playwright config sits at `loom-server/playwright.config.ts` (`testDir: "e2e"`), not at `e2e/playwright.config.ts`. | Doc 06 tells you to run `cd loom-server && npx playwright test signin api`, and that only works when the config file is at the package root. Everything else follows the 06 tree. |
 | D13 | Build the Playwright harness (fake Google, seed, server spawn, fake YouTube) in **W4b**, because the watch page cannot be checked without a browser. W18 then adds the SI and API suites on top of it. | Without this, W4b cannot be done. |
@@ -263,7 +263,7 @@ loom-server/
 
 Missing variables produce `Missing required environment variable: <NAME>`. If several are missing, list them all, comma-separated, in one line.
 
-Derived values: `cookieSecure = PUBLIC_BASE_URL.startsWith("https:")`, `redirectUri = PUBLIC_BASE_URL + "/auth/google/callback"`, `trustProxy = true` (Render's proxy; only per-IP limiting uses it).
+Derived values: `cookieSecure = PUBLIC_BASE_URL.startsWith("https:")`, `redirectUri = PUBLIC_BASE_URL + "/auth/google/callback"`, `trustProxy = TRUST_PROXY_HOPS` (default 1: Render's proxy appends one `X-Forwarded-For` entry; only per-IP limiting uses it). `true` (trust every entry) only when `NODE_ENV=test` and `TRUST_PROXY_HOPS` is unset, for the Playwright harness (D53). A hop count is passed to Fastify as `(address, hop) => hop < n`, because Fastify 5.12 fails closed on a bare number (DECISIONS D59).
 
 `.env.example`:
 ```
@@ -339,7 +339,7 @@ Rules (from 02): transcripts are capped at 200,000 code points. Every list and g
 
 ### 6.1 Cross-cutting behaviour
 
-- `Fastify({ logger: loggerOptions(config), bodyLimit: 1_048_576, trustProxy: true, return503OnClosing: true, genReqId: () => randomToken(8) })`. Register `@fastify/cookie` with no secret.
+- `Fastify({ logger: loggerOptions(config), bodyLimit: 1_048_576, trustProxy: trustProxyOption(config.trustProxy), return503OnClosing: true, genReqId: () => randomToken(8) })`; `POST /api/videos` sets its own `bodyLimit: 4 * 1_048_576` (D60). Register `@fastify/cookie` with no secret.
 - **Characters** always means Unicode code points: `codePointLength(s) = [...s].length`. The desktop must cut text by `chars()` the same way.
 - **Error shape (API-17):** every non-2xx JSON response is `{"error": "<code>"}`, optionally with `"message"` (plain English, safe to show) and `"field"` (dotted path). It never contains a stack, a file path, a Mongo message or the received input. The `401` body is exactly `{"error":"unauthorized"}` (API-01).
 
@@ -353,7 +353,7 @@ Rules (from 02): transcripts are capped at 200,000 code points. Every list and g
 | 403 | `forbidden` | not the owner or author; cookie-authenticated unsafe method with a missing or foreign `Origin` |
 | 404 | `not_found` | unknown or soft-deleted resource, malformed ID, unknown `/api/*` route |
 | 409 | `conflict` | `youtubeVideoId` already belongs to another user (`message`: "This YouTube video is already shared by another teammate.") |
-| 413 | `payload_too_large` | body over 1 MiB (`FST_ERR_CTP_BODY_TOO_LARGE`) |
+| 413 | `payload_too_large` | body over 1 MiB, or over 4 MiB on `POST /api/videos` (`FST_ERR_CTP_BODY_TOO_LARGE`) |
 | 429 | `rate_limited` | 121st request in the window; headers `Retry-After: <s>`, `X-RateLimit-Limit: 120`, `X-RateLimit-Remaining: 0` |
 | 503 | `unavailable` | Mongo unreachable, or search `maxTimeMS` exceeded |
 | 500 | `internal` | anything else (logged with `err.name`, `err.code`, and a message truncated to 300 characters) |
@@ -418,7 +418,7 @@ resolvePrincipal(request):
 4. `identity = await google.exchangeCode(code)`. On a network, HTTP or verification failure return 502 `googleErrorPage` "Google sign-in failed. Try again." **HttpGoogleClient** POSTs `application/x-www-form-urlencoded` `{code, client_id, client_secret, redirect_uri, grant_type: "authorization_code"}` to `GOOGLE_TOKEN_URL` with `AbortSignal.timeout(10_000)`. It reads `id_token` and checks it with `jose.jwtVerify(idToken, createRemoteJWKSet(new URL(GOOGLE_JWKS_URL)), { issuer, audience: GOOGLE_WEB_CLIENT_ID, algorithms: ["RS256"], clockTolerance: 60 })`. It returns `{ sub, email, emailVerified, hd, name, picture, nonce }`. **It never logs or returns the access or ID token.**
 5. If `identity.nonce !== payload.n`, return 400 `badLinkPage`.
 6. If `identity.emailVerified !== true` or `(identity.hd ?? "").toLowerCase() !== WORKSPACE_DOMAIN`, return 403 `notCompanyPage`. Its `<h1>` is "Use your company account" and its text is "Use your cosmoxyn.com account. Personal Gmail accounts can't use Cosmoxyn Loom." The page contains both strings, so SV-06 and SI-04 both match. **The `hd` claim decides; the email text does not** (SI-05). No user, key or session is created.
-7. Upsert the user by `email.toLowerCase()` (SI-13): `$set { googleSub, name, pictureUrl, lastSeenAt: now }`, `$setOnInsert { email, createdAt: now, disabled: false }`, `upsert: true`, `returnDocument: "after"`. If two concurrent first sign-ins race, catch E11000 and retry once with `findOne`.
+7. Upsert the user by `email.toLowerCase()` (SI-13): `$set { googleSub, name, pictureUrl, lastSeenAt: now }`, `$setOnInsert { email, createdAt: now, disabled: false }`, `upsert: true`, `returnDocument: "after"`. If two concurrent first sign-ins race, catch E11000 and retry once with `findOne`. **Amended (D61):** first look the user up by `googleSub` and `$set { email, name, pictureUrl, lastSeenAt }` (a renamed Workspace account keeps its user); only when no user has that `sub` upsert by email as above. If the new email already belongs to another user, the retry also hits E11000 and the callback answers 409 with the "Account needs attention" page (no key, no session).
 8. If `user.disabled`, return 403 `disabledPage` "Your account is disabled. Ask your admin." with no key and no session (SI-12).
 9. Create a web session (both kinds, D14): `token = randomToken(32)`; insert `web_sessions { userId, tokenHash: sha256Hex(token), createdAt: now, expiresAt: now + 30 days, userAgent: first 200 characters of the UA or null }`; set the cookie (section 6.4).
 10. If `kind === "desktop"`: `apiKey = mintApiKey()`; insert `api_keys { userId, keyHash, deviceLabel: payload.d, createdAt: now, lastUsedAt: null, revokedAt: null }`. Then:
@@ -426,7 +426,7 @@ resolvePrincipal(request):
     - port absent: `302 Location: <APP_LINK_SCHEME>://signin?api_key=<apiKey>&user_id=<userIdHex>` (SV-05, SI-02).
 11. If `kind === "web"`: `302 Location: <payload.x>`.
 
-**`POST /auth/web/signout`** (cookie; same-origin check). Deletes the session row, clears the cookie (`Max-Age=0`) and responds `303 Location: /`.
+**`POST /auth/web/signout`** (cookie; same-origin check on **every** request, signed in or not: a wrong or missing `Origin` gives 403 and no `Set-Cookie`, D64). Deletes the session row, clears the cookie (`Max-Age=0`) and responds `303 Location: /`.
 
 #### 6.4 Web session cookie
 - Name: `__Host-loom_session` when `cookieSecure` is true, otherwise `loom_session` (in tests and local http).
@@ -530,7 +530,7 @@ else:
 ```
 A deleted top-level comment that still has live replies is returned as `{ ..., "body": "", "author": null, "isAuthor": false, "deleted": true }`. Other deleted comments are omitted.
 
-**`GET /api/videos/:id/comments`** → `200 { "items": CommentJson[] }`. Flat, sorted `createdAt` ascending then `_id` ascending (D5, SV-20), at most 2,000 items, no paging in v1. The video must exist and not be deleted, otherwise 404.
+**`GET /api/videos/:id/comments`** → `200 { "items": CommentJson[] }`. Flat, sorted `createdAt` ascending then `_id` ascending (D5, SV-20), at most 2,000 items, no paging in v1. When there are more, the list keeps the **newest** comments (D63): the 2,000 newest live comments are walked newest first, each reply brings its parent (live or a deleted placeholder) along, and the walk stops at the first comment that no longer fits, so a reply is never listed without its parent. The video must exist and not be deleted, otherwise 404.
 
 **`POST /api/videos/:id/comments`.** Body `{ "body": string, "timeSec"?: integer | null, "parentId"?: string | null }`:
 - `body`: trim both ends (inner newlines kept); `1 ≤ codePointLength ≤ 2000`, measured after trimming. Blank or only spaces gives 400 `field: "body"`. 2,000 gives 201 and 2,001 gives 400 (SV-20, API-14).
@@ -538,6 +538,7 @@ A deleted top-level comment that still has live replies is returned as `{ ..., "
 - `parentId`: 24 hex characters, otherwise 400. It must be a live **top-level** comment on the same video, otherwise 404 (a reply to a reply, a deleted parent or another video's comment). A reply with a non-null `timeSec` gives 400 `field: "timeSec"` ("Replies use their parent's time").
 - The video must be live, otherwise 404 (API-14).
 - Insert, then `videos.updateOne({ _id }, { $inc: { commentCount: 1 } })`. Respond `201 CommentJson`.
+- Optional `Idempotency-Key` header (D62): `^[A-Za-z0-9_-]{16,64}$`, otherwise 400. It is stored on the comment (never in JSON) with a unique partial index `{ authorId, idempotencyKey }`. A repeat with the same key from the same author and the same video, trimmed body, `timeSec` and `parentId` answers `201` with the first comment and does not insert or count again (also for parallel repeats, via E11000). The same key with a different request, or after that comment was deleted, gives 409 `conflict`. The watch page sends a fresh key with every POST and reuses it for its retries.
 
 **`PATCH /api/comments/:id`** body `{ "body": string }` (same rule) → author only. Returns 404 (missing, deleted or bad ID), then 403 (not the author), then 400. Sets `body` and `editedAt = now`; responds `200 CommentJson`. `timeSec` and `parentId` cannot be changed.
 **`DELETE /api/comments/:id`** → author only (403 otherwise, SV-20). Sets `deletedAt = now`, applies `$inc: { commentCount: -1 }` to the video, and responds `204`. Deleting a deleted comment gives 404. The video owner **cannot** delete other people's comments (scope: "edit or delete their own").

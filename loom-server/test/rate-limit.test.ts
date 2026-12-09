@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { collections } from "../src/db.js";
 import { createRateLimiter } from "../src/rate-limit.js";
 import { createTestApp, type TestApp } from "./helpers/app.js";
 import { TestClock } from "./helpers/clock.js";
@@ -132,5 +133,99 @@ describe("rate limit on the API (SV-21)", () => {
 		} finally {
 			await own.close();
 		}
+	});
+
+	describe("signed-out callers behind one trusted proxy hop (D59)", () => {
+		const REAL_CLIENT = "203.0.113.7";
+
+		function spoofed(i: number): string {
+			return `10.${(i >> 8) & 255}.${i & 255}.9`;
+		}
+
+		it("cannot dodge the per-IP limit by rotating X-Forwarded-For", async () => {
+			const own = await createTestApp({ configOverrides: { trustProxy: 1 } });
+			try {
+				for (let i = 0; i < 120; i++) {
+					const response = await own.app.inject({
+						method: "GET",
+						url: "/auth/web/start",
+						remoteAddress: "10.200.0.1",
+						headers: { "x-forwarded-for": `${spoofed(i)}, ${REAL_CLIENT}` },
+					});
+					expect(response.statusCode, `request ${i + 1}`).toBe(302);
+				}
+				const limited = await own.app.inject({
+					method: "GET",
+					url: "/auth/web/start",
+					remoteAddress: "10.200.0.1",
+					headers: { "x-forwarded-for": `${spoofed(999)}, ${REAL_CLIENT}` },
+				});
+				expect(limited.statusCode).toBe(429);
+				expect(
+					await collections(own.db).oauthStates.countDocuments(),
+				).toBeLessThanOrEqual(120);
+
+				const someoneElse = await own.app.inject({
+					method: "GET",
+					url: "/auth/web/start",
+					remoteAddress: "10.200.0.1",
+					headers: { "x-forwarded-for": "198.51.100.4" },
+				});
+				expect(someoneElse.statusCode).toBe(302);
+			} finally {
+				await own.close();
+			}
+		});
+
+		it("also caps invalid Bearer keys from one real client", async () => {
+			const own = await createTestApp({ configOverrides: { trustProxy: 1 } });
+			try {
+				for (let i = 0; i < 120; i++) {
+					const response = await own.app.inject({
+						method: "GET",
+						url: "/api/me",
+						remoteAddress: "10.200.0.1",
+						headers: {
+							...bearer(`loom_bad_${i}`),
+							"x-forwarded-for": `${spoofed(i)}, ${REAL_CLIENT}`,
+						},
+					});
+					expect(response.statusCode).toBe(401);
+				}
+				const limited = await own.app.inject({
+					method: "GET",
+					url: "/api/me",
+					remoteAddress: "10.200.0.1",
+					headers: {
+						...bearer("loom_bad_last"),
+						"x-forwarded-for": `${spoofed(7)}, ${REAL_CLIENT}`,
+					},
+				});
+				expect(limited.statusCode).toBe(429);
+			} finally {
+				await own.close();
+			}
+		});
+
+		it("uses the socket address when no proxy header arrives", async () => {
+			const own = await createTestApp({ configOverrides: { trustProxy: 1 } });
+			try {
+				for (let i = 0; i < 120; i++) {
+					await own.app.inject({
+						method: "GET",
+						url: "/api/me",
+						remoteAddress: "10.0.0.5",
+					});
+				}
+				const limited = await own.app.inject({
+					method: "GET",
+					url: "/api/me",
+					remoteAddress: "10.0.0.5",
+				});
+				expect(limited.statusCode).toBe(429);
+			} finally {
+				await own.close();
+			}
+		});
 	});
 });

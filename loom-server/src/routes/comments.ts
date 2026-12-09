@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { type Db, ObjectId } from "mongodb";
+import { type Db, MongoServerError, ObjectId } from "mongodb";
 import {
 	authenticated,
 	requireAuth,
@@ -13,6 +13,7 @@ import { ApiError } from "../errors.js";
 import {
 	CreateCommentSchema,
 	DURATION_MAX_SEC,
+	IDEMPOTENCY_KEY_RE,
 	OBJECT_ID_RE,
 	PatchCommentSchema,
 	WATCH_ID_RE,
@@ -27,6 +28,39 @@ export interface CommentDeps {
 
 function notFound(): ApiError {
 	return new ApiError(404, "not_found");
+}
+
+const KEY_REUSED_MESSAGE =
+	"This Idempotency-Key was already used for a different comment";
+
+function readIdempotencyKey(raw: string | string[] | undefined) {
+	if (raw === undefined) return null;
+	if (typeof raw !== "string" || !IDEMPOTENCY_KEY_RE.test(raw)) {
+		throw new ApiError(
+			400,
+			"invalid_request",
+			"Idempotency-Key must be 16 to 64 letters, digits, - or _",
+		);
+	}
+	return raw;
+}
+
+function isDuplicateKey(error: unknown): boolean {
+	return error instanceof MongoServerError && error.code === 11000;
+}
+
+function sameRequest(
+	existing: CommentDoc,
+	videoId: ObjectId,
+	request: { body: string; timeSec: number | null; parentId: string | null },
+): boolean {
+	return (
+		existing.deletedAt === null &&
+		existing.videoId.equals(videoId) &&
+		existing.body === request.body &&
+		existing.timeSec === request.timeSec &&
+		(existing.parentId?.toHexString() ?? null) === request.parentId
+	);
 }
 
 function maxTimeSec(video: VideoDoc): number {
@@ -79,10 +113,35 @@ export const commentRoutes: FastifyPluginAsync<CommentDeps> = async (
 		write,
 		async (request, reply) => {
 			const { user } = authenticated(request);
+			const idempotencyKey = readIdempotencyKey(
+				request.headers["idempotency-key"],
+			);
 			const video = await liveVideoByWatchId(request.params.id);
 			const body = CreateCommentSchema.parse(request.body);
 			const timeSec = body.timeSec ?? null;
 			const parentId = body.parentId ?? null;
+			const replay = async () => {
+				if (idempotencyKey === null) return null;
+				const existing = await c.comments.findOne({
+					authorId: user._id,
+					idempotencyKey,
+				});
+				if (existing === null) return null;
+				if (
+					!sameRequest(existing, video._id, {
+						body: body.body,
+						timeSec,
+						parentId,
+					})
+				) {
+					throw new ApiError(409, "conflict", KEY_REUSED_MESSAGE);
+				}
+				return reply
+					.code(201)
+					.send(toCommentJson(existing, video.watchId, user._id, user));
+			};
+			const replayed = await replay();
+			if (replayed !== null) return replayed;
 			if (timeSec !== null && timeSec > maxTimeSec(video)) {
 				throw new ApiError(
 					400,
@@ -121,7 +180,15 @@ export const commentRoutes: FastifyPluginAsync<CommentDeps> = async (
 				editedAt: null,
 				deletedAt: null,
 			};
-			await c.comments.insertOne(comment);
+			if (idempotencyKey !== null) comment.idempotencyKey = idempotencyKey;
+			try {
+				await c.comments.insertOne(comment);
+			} catch (error) {
+				if (idempotencyKey === null || !isDuplicateKey(error)) throw error;
+				const raced = await replay();
+				if (raced !== null) return raced;
+				throw error;
+			}
 			await c.videos.updateOne(
 				{ _id: video._id },
 				{ $inc: { commentCount: 1 } },

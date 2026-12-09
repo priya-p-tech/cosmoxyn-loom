@@ -30,7 +30,7 @@ export interface Config {
 	testFirstRequestDelayMs: number | null;
 	cookieSecure: boolean;
 	redirectUri: string;
-	trustProxy: boolean;
+	trustProxy: true | number;
 }
 
 export class ConfigError extends Error {
@@ -73,6 +73,8 @@ const DEFAULT_GOOGLE_ISSUERS = [
 ];
 const MIN_SECRET_BYTES = 32;
 const MAX_FIRST_REQUEST_DELAY_MS = 120_000;
+const DEFAULT_TRUST_PROXY_HOPS = 1;
+const MAX_TRUST_PROXY_HOPS = 10;
 
 function read(env: Env, name: string): string | undefined {
 	const value = env[name];
@@ -306,6 +308,16 @@ export function loadConfig(env: Env): Config {
 		);
 	}
 
+	const trustProxyHops = parseIntegerInRange(
+		env,
+		"TRUST_PROXY_HOPS",
+		0,
+		MAX_TRUST_PROXY_HOPS,
+	);
+	const trustProxy =
+		trustProxyHops ??
+		(nodeEnv === "test" ? (true as const) : DEFAULT_TRUST_PROXY_HOPS);
+
 	return {
 		nodeEnv,
 		port,
@@ -327,6 +339,6 @@ export function loadConfig(env: Env): Config {
 		testFirstRequestDelayMs: delay ?? null,
 		cookieSecure: publicBaseUrl.startsWith("https:"),
 		redirectUri: `${publicBaseUrl}/auth/google/callback`,
-		trustProxy: true,
+		trustProxy,
 	};
 }

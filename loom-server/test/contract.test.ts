@@ -12,6 +12,7 @@ import {
 	OrganizationsSchema,
 	PlanSchema,
 	ProfileSchema,
+	VIDEO_BODY_LIMIT,
 	VideoDetailJsonSchema,
 	VideoJsonSchema,
 	VideoListSchema,
@@ -33,6 +34,8 @@ const FIXTURE_SCHEMAS: Record<string, z.ZodType> = {
 	"comment-list.json": CommentListSchema,
 	"error-unauthorized.json": ErrorSchema,
 	"error-validation.json": ErrorSchema,
+	"error-payload-too-large.json": ErrorSchema,
+	"error-conflict.json": ErrorSchema,
 };
 
 function readFixture(name: string): unknown {
@@ -156,6 +159,53 @@ describe("live responses match the contract (CT-02..CT-04)", () => {
 				await get(`/api/videos/${new ObjectId().toHexString().slice(0, 16)}`)
 			).json(),
 		);
+	});
+
+	it("413 and 409 bodies match their fixtures, and a comment replay matches the first answer", async () => {
+		const tooBig = await t.app.inject({
+			method: "POST",
+			url: "/api/videos",
+			headers: { ...bearer(ana.apiKey), "content-type": "application/json" },
+			payload: JSON.stringify({ transcript: "x".repeat(VIDEO_BODY_LIMIT) }),
+		});
+		expect(tooBig.statusCode).toBe(413);
+		expect(tooBig.json()).toEqual(readFixture("error-payload-too-large.json"));
+
+		const created = await t.app.inject({
+			method: "POST",
+			url: "/api/videos",
+			headers: bearer(ana.apiKey),
+			payload: videoBody(),
+		});
+		const url = `/api/videos/${created.json().id}/comments`;
+		const headers = {
+			...bearer(ana.apiKey),
+			"idempotency-key": "contract-key-000001",
+		};
+		const first = await t.app.inject({
+			method: "POST",
+			url,
+			headers,
+			payload: { body: "Once", timeSec: 1 },
+		});
+		const replay = await t.app.inject({
+			method: "POST",
+			url,
+			headers,
+			payload: { body: "Once", timeSec: 1 },
+		});
+		expect(replay.statusCode).toBe(201);
+		expect(CommentJsonSchema.parse(replay.json())).toEqual(
+			CommentJsonSchema.parse(first.json()),
+		);
+		const conflict = await t.app.inject({
+			method: "POST",
+			url,
+			headers,
+			payload: { body: "Twice", timeSec: 1 },
+		});
+		expect(conflict.statusCode).toBe(409);
+		expect(conflict.json()).toEqual(readFixture("error-conflict.json"));
 	});
 
 	it("the strict schemas refuse extra keys", () => {
