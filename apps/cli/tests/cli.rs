@@ -2410,3 +2410,69 @@ fn upload_interrupted_by_sigint_resumes_the_same_youtube_session() {
     drop(seen);
     assert!(scratch_folders(tmp.path()).is_empty());
 }
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_trace_logs_never_carry_tokens_the_key_the_session_url_or_the_transcript() {
+    let mock = mock_youtube::start();
+    mock.seen.lock().unwrap().record_status = Some(500);
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = dir.path().join("demo.cap");
+    write_single_segment_meta(&project);
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/fixtures/loom-transcripts/english.cap/project-config.json"),
+        project.join("project-config.json"),
+    )
+    .unwrap();
+    write_test_media_frames(&project.join("output").join("result.mp4"), 60);
+    let refresh = "1//cli-refresh-secret";
+
+    let mut outputs = Vec::new();
+    for record_status in [Some(500), None] {
+        mock.seen.lock().unwrap().record_status = record_status;
+        let output = mock_upload(dir.path(), &mock, tmp.path())
+            .env("LOOM_TEST_YOUTUBE_REFRESH_TOKEN", refresh)
+            .args(["--log-level", "trace", "upload"])
+            .arg(&project)
+            .args(["--progress", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            record_status.is_none(),
+            "stderr: {}",
+            stderr(&output)
+        );
+        outputs.push(output);
+    }
+
+    let seen = mock.seen.lock().unwrap();
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    assert!(
+        seen.record
+            .to_string()
+            .contains("Hello team, this is the weekly demo."),
+        "{}",
+        seen.record
+    );
+    drop(seen);
+    for output in &outputs {
+        let text = format!("{}{}", stdout(output), stderr(output));
+        for secret in [
+            mock_youtube::ACCESS_TOKEN,
+            mock_youtube::API_KEY,
+            refresh,
+            "upload_id=cli-session",
+            "Hello team, this is the weekly demo.",
+            "Click the link to watch it.",
+        ] {
+            assert!(
+                !text.contains(secret),
+                "cap upload output holds a secret ({} chars)",
+                secret.len()
+            );
+        }
+    }
+}

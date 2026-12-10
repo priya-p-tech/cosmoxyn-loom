@@ -55,6 +55,61 @@ impl Drop for TempStore {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct LogCapture {
+    bytes: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+pub(crate) struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LogCapture {
+    pub fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let capture = Self::default();
+        let bytes = capture.bytes.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || LogWriter(bytes.clone()))
+            .finish();
+        (capture, tracing::subscriber::set_default(subscriber))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(
+            &self
+                .bytes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .into_owned()
+    }
+
+    pub fn assert_never_logged(&self, secrets: &[String]) {
+        let text = self.text();
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            assert!(
+                !text.contains(secret.as_str()),
+                "the log holds a secret ({} chars)",
+                secret.len()
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +134,24 @@ mod tests {
         let signed_out = TempStore::signed_out();
         assert!(!crate::store::auth_snapshot().signed_in());
         drop(signed_out);
+    }
+
+    #[test]
+    fn log_capture_sees_events_on_this_thread_and_finds_a_logged_secret() {
+        let (capture, guard) = LogCapture::start();
+        tracing::warn!(code = "network", "YouTube connect failed");
+        tracing::debug!("token refresh-should-show");
+        drop(guard);
+        tracing::warn!("after the guard: refresh-after");
+        let text = capture.text();
+        assert!(text.contains("YouTube connect failed") && text.contains("code=\"network\""));
+        assert!(!text.contains("refresh-after"));
+        capture.assert_never_logged(&["refresh-after".into(), String::new()]);
+        let leak = std::panic::catch_unwind(|| {
+            capture.assert_never_logged(&["refresh-should-show".into()]);
+        })
+        .unwrap_err();
+        let message = leak.downcast_ref::<String>().unwrap();
+        assert!(!message.contains("refresh-should-show"), "{message}");
     }
 }

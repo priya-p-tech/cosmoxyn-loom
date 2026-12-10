@@ -864,3 +864,44 @@ fn a_cancelled_attempt_never_ends_the_next_one(cx: &mut gpui::TestAppContext) {
     });
     assert!(status::connection().is_some());
 }
+
+#[gpui::test]
+fn connect_and_disconnect_never_log_tokens_or_the_oauth_state(cx: &mut gpui::TestAppContext) {
+    let (logs, _guard) = crate::loom_mock::LogCapture::start();
+    let fixture = Fixture::new(Script::default(), None);
+    let (settings, cx) = fixture.open(cx);
+    let browser_url = start_connect(&settings, cx, None);
+    fixture.play_browser(&browser_url, &redirect_of(&browser_url));
+    run_for(cx, Duration::from_secs(10), |cx| {
+        phase(&settings, cx) == PagePhase::Idle
+    });
+    assert!(status::connection().is_some());
+
+    settings.update_in(cx, |settings, window, cx| {
+        settings.youtube_disconnect(window, cx)
+    });
+    cx.simulate_prompt_answer(tr::loom::youtube::disconnect());
+    run_for(cx, Duration::from_secs(10), |cx| {
+        phase(&settings, cx) == PagePhase::Idle && status::connection().is_none()
+    });
+    assert_eq!(fixture.revoked(), vec!["refresh-1".to_string()]);
+
+    let text = logs.text();
+    assert!(text.contains("YouTube connected"), "{text}");
+    assert!(text.contains("YouTube disconnected"), "{text}");
+    let state = fake::lock(&fixture.state);
+    let mut secrets = state.access_tokens.clone();
+    secrets.push("refresh-1".into());
+    for form in &state.token_requests {
+        secrets.extend(form.get("code_verifier").cloned());
+    }
+    secrets.extend(
+        reqwest::Url::parse(&browser_url)
+            .unwrap()
+            .query_pairs()
+            .filter(|(name, _)| name == "state" || name == "code_challenge")
+            .map(|(_, value)| value.into_owned()),
+    );
+    assert!(secrets.len() >= 4, "{}", secrets.len());
+    logs.assert_never_logged(&secrets);
+}

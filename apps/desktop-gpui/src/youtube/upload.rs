@@ -950,6 +950,57 @@ mod tests {
     }
 
     #[test]
+    fn a_share_run_never_logs_tokens_the_key_the_session_url_or_the_transcript() {
+        let (logs, _guard) = crate::loom_mock::LogCapture::start();
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            fake::lock(&rig.server_state).fail_with = Some(503);
+            let project = rig.project("logged", "Logged", TEST_SIZE);
+            let google = rig.google.url.clone();
+            let server = rig.server.url.clone();
+            let manager = Manager::new(
+                Arc::new(move |_| {
+                    let mut deps = deps_at(&google, &server);
+                    deps.transcript = Arc::new(|_| {
+                        Some(vec![loom_core::youtube::record::TranscriptSegment {
+                            start_sec: 0.0,
+                            end_sec: 2.0,
+                            text: "Quarterly numbers stay private".into(),
+                        }])
+                    });
+                    Ok(Arc::new(deps))
+                }),
+                Arc::new(Vec::new),
+                Duration::ZERO,
+                Duration::ZERO,
+            );
+            manager.reconcile_in(&dirs(&rig));
+            settle(&manager).await;
+            assert_eq!(read(&project).phase, Phase::SavingLink);
+            fake::lock(&rig.server_state).fail_with = None;
+            drain(&manager, &dirs(&rig)).await;
+            assert_eq!(read(&project).phase, Phase::Shared);
+            manager.shutdown().await;
+
+            let posted = fake::lock(&rig.server_state).posts.clone();
+            assert!(
+                posted
+                    .iter()
+                    .any(|post| post.to_string().contains("Quarterly numbers stay private")),
+                "{posted:?}"
+            );
+            let google = fake::lock(&rig.google_state);
+            let mut secrets = google.access_tokens.clone();
+            secrets.push("refresh-saved".into());
+            secrets.push(loom_core::youtube::job::testing::API_KEY.into());
+            secrets.push(format!("{}/upload/session/", rig.google.url));
+            secrets.push("Quarterly numbers stay private".into());
+            assert!(!google.access_tokens.is_empty());
+            logs.assert_never_logged(&secrets);
+        });
+    }
+
+    #[test]
     fn retry_links_now_skips_the_server_retry_interval() {
         rt().block_on(async {
             let rig = Rig::start(Script::default()).await;
