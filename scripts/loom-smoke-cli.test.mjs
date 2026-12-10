@@ -350,3 +350,107 @@ test("the Mac smoke test needs --cli, --arch and --version", () => {
 	assert.equal(badArch.status, 1);
 	assert.match(badArch.stderr, /--arch must be arm64 or x86_64/);
 });
+
+const pemBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7".repeat(
+	2,
+);
+const dashes = "-".repeat(5);
+
+test("shipped bytes never contain a MongoDB URI with credentials", () => {
+	const scheme = ["mongodb", "+srv://"].join("");
+	assert.deepEqual(
+		scanBytes(Buffer.from(`\0${scheme}loom:pw-123@cluster0.example.net/x\0`))
+			.forbidden,
+		["a MongoDB URI with credentials"],
+	);
+	assert.deepEqual(
+		scanBytes(Buffer.from(`\0mongodb://admin:hunter2@127.0.0.1:27017\0`))
+			.forbidden,
+		["a MongoDB URI with credentials"],
+	);
+	assert.deepEqual(
+		scanBytes(
+			Buffer.from(
+				`mongodb://127.0.0.1:27018 ${scheme}user:<password>@cluster0.example.net`,
+			),
+		).forbidden,
+		[],
+	);
+});
+
+test("shipped bytes never contain a PEM private key, but PEM parser labels are fine", () => {
+	assert.deepEqual(
+		scanBytes(
+			Buffer.from(
+				`${dashes}BEGIN RSA PRIVATE KEY${dashes}\n${pemBody}\n${dashes}END RSA PRIVATE KEY${dashes}`,
+			),
+		).forbidden,
+		["a private key"],
+	);
+	assert.deepEqual(
+		scanBytes(
+			Buffer.from(`${dashes}BEGIN PRIVATE KEY${dashes}\r\n${pemBody}\r\n`),
+		).forbidden,
+		["a private key"],
+	);
+	assert.deepEqual(
+		scanBytes(
+			Buffer.from(
+				`\0${dashes}BEGIN PRIVATE KEY${dashes}\0${dashes}BEGIN ${"\0"}PRIVATE KEY\0`,
+			),
+		).forbidden,
+		[],
+	);
+});
+
+test("the web client secret from the environment is found but never named by value", () => {
+	const web = `GOCSPX-${"w".repeat(28)}`;
+	const desktop = `GOCSPX-${"d".repeat(28)}`;
+	const bytes = Buffer.from(`\0${desktop}\0${web}\0`);
+	assert.deepEqual(scanBytes(bytes).forbidden, []);
+	const found = scanBytes(bytes, { GOOGLE_WEB_CLIENT_SECRET: web }).forbidden;
+	assert.deepEqual(found, ["the GOOGLE_WEB_CLIENT_SECRET value"]);
+	assert.ok(!found.join(" ").includes(web));
+	assert.deepEqual(
+		scanBytes(Buffer.from(`\0${desktop}\0`), {
+			GOOGLE_WEB_CLIENT_SECRET: web,
+		}).forbidden,
+		[],
+	);
+	assert.deepEqual(
+		scanBytes(Buffer.from("\0short\0"), { GOOGLE_WEB_CLIENT_SECRET: "short" })
+			.forbidden,
+		[],
+		"a too-short value is ignored instead of matching random bytes",
+	);
+});
+
+test(
+	"the CLI run fails on the web client secret from the environment without printing it",
+	{ skip: !posix },
+	() => {
+		const web = `GOCSPX-${"z".repeat(28)}`;
+		const result = spawnSync(
+			process.execPath,
+			[
+				script,
+				"--cli",
+				fakeCli("websecret", { extra: web }),
+				"--version",
+				"1.2.0",
+				"--arch",
+				hostArch,
+			],
+			{
+				encoding: "utf8",
+				env: { ...process.env, GOOGLE_WEB_CLIENT_SECRET: web },
+			},
+		);
+		assert.equal(result.status, 1);
+		assert.match(
+			result.stderr,
+			/cap-cli contains the GOOGLE_WEB_CLIENT_SECRET value/,
+		);
+		assert.ok(!result.stderr.includes(web) && !result.stdout.includes(web));
+	},
+);

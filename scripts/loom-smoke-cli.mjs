@@ -17,6 +17,18 @@ import {
 
 const FORBIDDEN_BYTES = ["LOOM_TEST_YOUTUBE_API_BASE", "cdn.crabnebula.app"];
 const CAP_SO = "https://cap.so";
+const SECRET_PATTERNS = [
+	{
+		label: "a MongoDB URI with credentials",
+		pattern: /mongodb(?:\+srv)?:\/\/[^\s:/@"'<>\0]+:[^\s/@"'<>\0]+@/,
+	},
+	{
+		label: "a private key",
+		pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----\r?\n[A-Za-z0-9+/=]{40}/,
+	},
+];
+const EXACT_SECRET_ENV = ["GOOGLE_WEB_CLIENT_SECRET"];
+const MIN_EXACT_SECRET_LENGTH = 12;
 
 export function checkVersionOutput(stdout, version) {
 	const line = stdout.trim();
@@ -49,9 +61,24 @@ function countOccurrences(buffer, needle) {
 	return count;
 }
 
-export function scanBytes(buffer) {
+export function scanBytes(buffer, env = {}) {
+	const text = buffer.toString("latin1");
+	const exact = EXACT_SECRET_ENV.filter((name) => {
+		const value = env[name]?.trim();
+		return (
+			value !== undefined &&
+			value.length >= MIN_EXACT_SECRET_LENGTH &&
+			buffer.includes(value)
+		);
+	}).map((name) => `the ${name} value`);
 	return {
-		forbidden: FORBIDDEN_BYTES.filter((needle) => buffer.includes(needle)),
+		forbidden: [
+			...FORBIDDEN_BYTES.filter((needle) => buffer.includes(needle)),
+			...SECRET_PATTERNS.filter(({ pattern }) => pattern.test(text)).map(
+				({ label }) => label,
+			),
+			...exact,
+		],
 		capSoCount: countOccurrences(buffer, CAP_SO),
 	};
 }
@@ -111,7 +138,10 @@ function scanDirectory(dir) {
 	const errors = [];
 	const counts = [];
 	for (const file of shippedBinaries(dir)) {
-		const { forbidden, capSoCount } = scanBytes(readFileSync(file));
+		const { forbidden, capSoCount } = scanBytes(
+			readFileSync(file),
+			process.env,
+		);
 		for (const needle of forbidden)
 			errors.push(`${path.basename(file)} contains ${needle}`);
 		counts.push({ name: path.basename(file), capSoCount });
