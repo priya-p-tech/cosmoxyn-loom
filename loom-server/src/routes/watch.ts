@@ -27,6 +27,11 @@ const PUBLIC_DIR = fileURLToPath(new URL("../../public/", import.meta.url));
 const SCRIPT_RE = /^[a-z-]+\.js$/;
 const START_RE = /^\d{1,5}$/;
 const STATIC_CACHE = "public, max-age=300";
+const ICON_FILES: ReadonlyArray<readonly [string, string]> = [
+	["favicon.svg", "image/svg+xml"],
+	["favicon.ico", "image/x-icon"],
+	["apple-touch-icon.png", "image/png"],
+];
 
 function parseStartAt(raw: unknown): number | null {
 	if (typeof raw !== "string" || !START_RE.test(raw)) return null;
@@ -56,6 +61,10 @@ async function loadStaticFiles(): Promise<Map<string, StaticFile>> {
 	const css = await readOptional(`${PUBLIC_DIR}site.css`);
 	if (css !== null) {
 		files.set("site.css", { content: css, type: "text/css; charset=utf-8" });
+	}
+	for (const [name, type] of ICON_FILES) {
+		const content = await readOptional(`${PUBLIC_DIR}${name}`);
+		if (content !== null) files.set(name, { content, type });
 	}
 	const scripts = await readdir(`${PUBLIC_DIR}js`).catch(() => []);
 	for (const name of scripts) {
@@ -181,6 +190,14 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 	);
 
 	app.get("/favicon.ico", async (_request, reply) =>
-		reply.code(204).header("cache-control", STATIC_CACHE).send(),
+		sendStatic(reply, staticFiles, "favicon.ico"),
+	);
+
+	app.get("/static/favicon.svg", async (_request, reply) =>
+		sendStatic(reply, staticFiles, "favicon.svg"),
+	);
+
+	app.get("/static/apple-touch-icon.png", async (_request, reply) =>
+		sendStatic(reply, staticFiles, "apple-touch-icon.png"),
 	);
 };

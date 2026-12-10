@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cosmoxyn Loom">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E1B4B"/>
+      <stop offset=".55" stop-color="#5B21B6"/>
+      <stop offset="1" stop-color="#C026D3"/>
+    </linearGradient>
+    <clipPath id="right"><rect x="40" y="0" width="24" height="64"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <circle cx="52" cy="11" r="2" fill="#fff" opacity=".9"/>
+  <circle cx="10" cy="54" r="1.3" fill="#fff" opacity=".55"/>
+  <circle cx="31" cy="7" r="1" fill="#fff" opacity=".45"/>
+  <path d="M3 46 C 15 46, 13 16, 32 16 C 51 16, 49 46, 61 46" stroke="#67E8F9" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M3 18 C 15 18, 13 48, 32 48 C 51 48, 49 18, 61 18" stroke="#F0ABFC" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path clip-path="url(#right)" d="M3 46 C 15 46, 13 16, 32 16 C 51 16, 49 46, 61 46" stroke="#67E8F9" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M27.6 22.4 L42.4 31 Q44.4 32.2 42.4 33.4 L27.6 42 Q25 43.5 25 40.5 V23.9 Q25 20.9 27.6 22.4 Z" fill="#fff"/>
+</svg>

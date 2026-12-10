@@ -151,6 +151,15 @@ describe("watch page", () => {
 			expect(response.body).toContain(
 				'<link rel="stylesheet" href="/static/site.css">',
 			);
+			expect(response.body).toContain(
+				'<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">',
+			);
+			expect(response.body).toContain(
+				'<link rel="icon" href="/favicon.ico" sizes="48x48">',
+			);
+			expect(response.body).toContain(
+				'<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">',
+			);
 			expect(response.body).not.toMatch(/<script>(?!<\/script>)/);
 			expect(response.body).not.toMatch(/\sstyle="/);
 			expect(response.body).not.toMatch(/\son[a-z]+="/);
@@ -458,12 +467,27 @@ describe("watch page", () => {
 			expect(response.statusCode).toBe(404);
 		});
 
-		it("serves robots.txt, an empty favicon and the /dashboard redirect", async () => {
+		it("serves robots.txt, the Cosmoxyn Loom icons and the /dashboard redirect", async () => {
 			const robots = await get("/robots.txt");
 			expect(robots.statusCode).toBe(200);
 			expect(robots.body).toBe("User-agent: *\nDisallow: /\n");
 			const favicon = await get("/favicon.ico");
-			expect(favicon.statusCode).toBe(204);
+			expect(favicon.statusCode).toBe(200);
+			expect(favicon.headers["content-type"]).toBe("image/x-icon");
+			expect(favicon.headers["cache-control"]).toBe("public, max-age=300");
+			expect(favicon.rawPayload.subarray(0, 4)).toEqual(
+				Buffer.from([0, 0, 1, 0]),
+			);
+			const svg = await get("/static/favicon.svg");
+			expect(svg.statusCode).toBe(200);
+			expect(svg.headers["content-type"]).toBe("image/svg+xml");
+			expect(svg.headers["x-content-type-options"]).toBe("nosniff");
+			expect(svg.body).toContain('aria-label="Cosmoxyn Loom"');
+			expect(svg.body).not.toMatch(/<script|\son[a-z]+=|href=/i);
+			const touch = await get("/static/apple-touch-icon.png");
+			expect(touch.statusCode).toBe(200);
+			expect(touch.headers["content-type"]).toBe("image/png");
+			expect(touch.rawPayload.subarray(1, 4).toString("latin1")).toBe("PNG");
 			const dashboard = await get("/dashboard");
 			expect(dashboard.statusCode).toBe(302);
 			expect(dashboard.headers.location).toBe("/");

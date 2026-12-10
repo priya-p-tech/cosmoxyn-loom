@@ -49,6 +49,15 @@ describe("static files", () => {
 				url: "/static/js/nope.js",
 			});
 			expect(missing.statusCode).toBe(404);
+			for (const url of [
+				"/favicon.ico",
+				"/static/favicon.svg",
+				"/static/apple-touch-icon.png",
+			]) {
+				const icon = await t.app.inject({ method: "GET", url });
+				expect(icon.statusCode).toBe(200);
+				expect(icon.rawPayload.length).toBeGreaterThan(0);
+			}
 		}
 		expect(publicReads).toEqual([]);
 	});
