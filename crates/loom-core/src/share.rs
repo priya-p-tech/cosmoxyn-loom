@@ -20,6 +20,7 @@ use crate::{
 };
 
 pub const MIN_DURATION_SECS: f64 = 1.0;
+const LIVE_RENDER_MS: i64 = 30 * 60 * 1000;
 
 const NOT_SIGNED_IN: &str = "Not signed in to Cosmoxyn Loom. Open the app and click Sign in.";
 const NOT_CONNECTED: &str =
@@ -346,6 +347,12 @@ async fn prepare(context: &ShareContext, request: &ShareRequest) -> Result<Plan,
             ))
         })?;
     let existing = state::read(project).ok().flatten();
+    if let Some(upload) = &existing
+        && upload.phase == Phase::Rendering
+        && state::now_millis().saturating_sub(upload.updated_at) < LIVE_RENDER_MS
+    {
+        return Err(ShareError::Busy);
+    }
     let next = match existing {
         Some(upload) if upload.file.as_ref() == Some(&identity) => {
             match resume(context, request, upload).await? {

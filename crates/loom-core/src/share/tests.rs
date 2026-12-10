@@ -310,6 +310,53 @@ fn a_project_the_app_is_uploading_is_busy() {
 }
 
 #[test]
+fn a_project_the_app_is_rendering_is_busy_until_the_render_goes_stale() {
+    rt().block_on(async {
+        let rig = Rig::start(Script::default()).await;
+        let project = new_project(&rig, "rendering", 400_000);
+        let rendering = LoomUpload::rendering(
+            Origin::Library,
+            "Quarterly demo ✨",
+            fake::FAKE_CHANNEL_ID,
+            fake::FAKE_CHANNEL_TITLE,
+            &rig.server.url,
+            "user-1",
+        );
+        state::write(&project, &rendering).unwrap();
+        let context = context(&rig, Some("refresh-saved"));
+
+        let error = upload_and_record(
+            &context,
+            &request(&rig, &project),
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, ShareError::Busy);
+        assert!(rig.google.requests().is_empty());
+
+        let mut stale = read(&project);
+        stale.updated_at = state::now_millis() - LIVE_RENDER_MS - 1;
+        std::fs::write(
+            project.join(state::STATE_FILE),
+            serde_json::to_vec(&stale).unwrap(),
+        )
+        .unwrap();
+        let outcome = upload_and_record(
+            &context,
+            &request(&rig, &project),
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.watch_id, "w1");
+        assert_eq!(read(&project).origin, Origin::Cli);
+    });
+}
+
+#[test]
 fn a_bare_video_shares_through_a_scratch_project_that_is_removed() {
     rt().block_on(async {
         let rig = Rig::start(Script::default()).await;

@@ -1363,6 +1363,7 @@ where
     result
 }
 
+#[cfg(test)]
 pub async fn upload_exported_video(
     project_path: PathBuf,
     organization_id: Option<String>,
