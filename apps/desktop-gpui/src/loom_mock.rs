@@ -76,8 +76,52 @@ impl std::io::Write for LogWriter {
     }
 }
 
+/// Process-wide default for test threads without a capture. tracing-core
+/// computes a callsite's cached interest from the current thread's default
+/// alone while exactly one scoped dispatcher is alive, so without this a
+/// callsite first hit on another test's thread was cached as `never` and a
+/// later capture missed it (about one full `cap-gpui` run in five).
+struct UncapturedThreads;
+
+impl tracing::Subscriber for UncapturedThreads {
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
+    fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+        Some(tracing::level_filters::LevelFilter::TRACE)
+    }
+
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        false
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, _: &tracing::Event<'_>) {}
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 impl LogCapture {
     pub fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        static UNCAPTURED: std::sync::Once = std::sync::Once::new();
+        UNCAPTURED.call_once(|| {
+            if tracing::subscriber::set_global_default(UncapturedThreads).is_ok() {
+                tracing::callsite::rebuild_interest_cache();
+            }
+        });
         let capture = Self::default();
         let bytes = capture.bytes.clone();
         let subscriber = tracing_subscriber::fmt()
