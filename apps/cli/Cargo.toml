@@ -18,6 +18,7 @@ relative-path = "1.9.3"
 cap-automation = { path = "../../crates/automation" }
 cap-camera = { path = "../../crates/camera" }
 cap-cli-install = { path = "../../crates/cli-install" }
+loom-core = { path = "../../crates/loom-core" }
 scap-targets = { path = "../../crates/scap-targets" }
 serde = { workspace = true }
 serde_json = "1.0.133"
@@ -69,6 +70,9 @@ scap-screencapturekit = { path = "../../crates/scap-screencapturekit" }
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+loom-test-endpoints = ["loom-core/test-endpoints"]
 
 [lints]
 workspace = true

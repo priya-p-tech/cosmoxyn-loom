@@ -58,9 +58,6 @@ mod align;
 mod refine;
 mod verbatim;
 
-pub(crate) use loom_core::transcript as share_text;
-pub(crate) use share_text::share_transcript_for_project;
-
 pub use refine::{
     RefinedCaptions, RefinementRequest, apply_refined_captions, clear_refinement_request,
     lower_thread_priority, refine_blocking, refinement_request, save_refinement_request,

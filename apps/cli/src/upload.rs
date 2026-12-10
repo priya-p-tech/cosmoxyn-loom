@@ -1,27 +1,38 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use cap_project::RecordingMeta;
 use clap::Args;
-use reqwest::{Client, Method};
-use serde::{Deserialize, Serialize};
+use loom_core::{
+    share::{
+        self, MIN_DURATION_SECS, ScratchProject, ShareContext, ShareError, ShareOutcome,
+        ShareRequest,
+    },
+    youtube::job::{Progress, Stop, StopReason},
+};
+use serde::Serialize;
 use serde_json::json;
-use tokio_util::io::ReaderStream;
 
-use crate::{OutputFormat, caps::AgentClient, credentials, export, resolve_format, write_json};
+use crate::{OutputFormat, credentials, export, resolve_format, write_json, write_json_line};
 
 #[derive(Args)]
 pub struct UploadArgs {
-    /// Path to a video file (.mp4) or a '.cap' project directory to upload
+    /// Path to a video file (.mp4) or a '.cap' project directory to share
     file: PathBuf,
-    /// Title for the uploaded video
+    /// Title for the video
     #[arg(long)]
     name: Option<String>,
-    /// Reuse an existing video id instead of creating a new one
-    #[arg(long)]
+    /// Not supported in Cosmoxyn Loom
+    #[arg(long, hide = true)]
     video_id: Option<String>,
     /// If the input is a '.cap' project with no exported video yet, export it first
     #[arg(long)]
     export: bool,
+    /// Report upload progress while it runs
+    #[arg(long)]
+    progress: bool,
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
 }
@@ -29,74 +40,46 @@ pub struct UploadArgs {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum UploadEvent<'a> {
-    Uploaded { id: &'a str, link: &'a str },
+    #[serde(rename_all = "camelCase")]
+    Uploaded {
+        id: &'a str,
+        link: &'a str,
+        youtube_video_id: &'a str,
+        record_status: &'static str,
+    },
+    #[serde(rename_all = "camelCase")]
+    Progress {
+        phase: serde_json::Value,
+        percent: u8,
+    },
 }
 
 struct VideoMeta {
     duration_in_secs: f64,
-    width: u32,
-    height: u32,
-    fps: f64,
-}
-
-fn prefer_agent_upload_sources(
-    agent: credentials::AgentCredentialSource,
-    legacy: Option<credentials::CredentialSource>,
-) -> bool {
-    match agent {
-        credentials::AgentCredentialSource::Env => true,
-        credentials::AgentCredentialSource::Keyring | credentials::AgentCredentialSource::File => {
-            legacy != Some(credentials::CredentialSource::Env)
-        }
-        credentials::AgentCredentialSource::LegacyEnv
-        | credentials::AgentCredentialSource::Desktop => false,
-    }
-}
-
-fn prefer_agent_upload() -> bool {
-    let Ok(agent) = credentials::resolve_agent() else {
-        return false;
-    };
-    prefer_agent_upload_sources(
-        agent.source,
-        credentials::resolve().ok().map(|legacy| legacy.source),
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-enum AgentUploadTarget {
-    Put {
-        url: String,
-        headers: std::collections::BTreeMap<String, String>,
-    },
-    DriveResumable {
-        url: String,
-        headers: std::collections::BTreeMap<String, String>,
-    },
-    S3Post {
-        url: String,
-        fields: std::collections::BTreeMap<String, String>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AgentUploadResponse {
-    id: String,
-    share_url: String,
-    raw_file_key: String,
-    upload: AgentUploadTarget,
-}
-
-fn rational_fps(rate: ffmpeg::Rational) -> Option<f64> {
-    (rate.denominator() != 0 && rate.numerator() > 0)
-        .then(|| f64::from(rate.numerator()) / f64::from(rate.denominator()))
 }
 
 fn is_mp4(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
+fn is_project(path: &Path) -> bool {
+    path.is_dir()
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cap"))
+}
+
+fn check_duration(duration_secs: f64) -> Result<(), String> {
+    if duration_secs.is_finite() && duration_secs >= MIN_DURATION_SECS {
+        Ok(())
+    } else {
+        Err(ShareError::TooShort.message())
+    }
+}
+
+fn video_id_error() -> String {
+    "--video-id is not supported in Cosmoxyn Loom".to_string()
 }
 
 impl UploadArgs {
@@ -114,79 +97,43 @@ impl UploadArgs {
     }
 
     async fn run_inner(self, format: OutputFormat) -> Result<(), String> {
+        if self.video_id.is_some() {
+            return Err(video_id_error());
+        }
         let file_path = self.resolve_upload_file().await?;
         let meta = probe_video_meta(&file_path)?;
-        let use_agent = prefer_agent_upload();
-        // The agent upload API always creates a new Cap, so honoring --video-id there would
-        // silently upload to the wrong place. Fail loudly instead of scattering new videos.
-        if use_agent && self.video_id.is_some() {
-            return Err(
-                "--video-id is not supported with a CLI API key (cap_cli_) or agent login; it \
-                 requires Cap Desktop login or a legacy desktop CAP_API_KEY."
-                    .to_string(),
-            );
-        }
-        let (video_id, link) = if use_agent {
-            upload_file_with_agent(&file_path, self.name.as_deref(), &meta, None)
-                .await
-                .map_err(|error| {
-                    format!(
-                        "{error} Run `cap auth login` or sign in to Cap Desktop, or set CAP_API_KEY/CAP_AGENT_TOKEN."
-                    )
-                })?
-        } else {
-            match credentials::resolve() {
-                Ok(creds) => {
-                    let server = creds.server.clone();
-                    let http = Client::new();
-                    let auth = format!("Bearer {}", creds.api_key);
-                    let video_id = create_video(
-                        &http,
-                        &server,
-                        &auth,
-                        &self.name,
-                        self.video_id,
-                        &meta,
-                        None,
-                    )
-                    .await?;
-                    let put_url = presign_put(&http, &server, &auth, &video_id, &meta).await?;
-                    upload_file(&http, &put_url, &file_path).await?;
-                    let link = format!("{server}/s/{video_id}");
-                    (video_id, link)
-                }
-                Err(legacy_error) => {
-                    if self.video_id.is_some() {
-                        return Err(format!(
-                            "{legacy_error} --video-id currently requires Cap Desktop login or a legacy desktop CAP_API_KEY"
-                        ));
-                    }
-                    upload_file_with_agent(&file_path, self.name.as_deref(), &meta, None)
-                        .await
-                        .map_err(|error| {
-                            format!(
-                                "{error} Run `cap auth login` or sign in to Cap Desktop, or set CAP_API_KEY/CAP_AGENT_TOKEN."
-                            )
-                        })?
-                }
-            }
-        };
+        check_duration(meta.duration_in_secs)?;
+        let project = is_project(&self.file).then(|| self.file.clone());
+        let reporter = self.progress.then(|| progress_reporter(format));
+        let outcome = share_video(
+            &file_path,
+            project.as_deref(),
+            self.name.clone(),
+            meta.duration_in_secs,
+            reporter.as_deref(),
+        )
+        .await?;
 
-        let is_project = self.file.is_dir()
-            || self
-                .file
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("cap"));
-        if is_project {
-            crate::automation::run_upload_completed(&self.file, &link, &video_id).await;
+        if let Some(project) = &project {
+            crate::automation::run_upload_completed(project, &outcome.watch_url, &outcome.watch_id)
+                .await;
         }
 
         match format {
-            OutputFormat::Json => write_json(&UploadEvent::Uploaded {
-                id: &video_id,
-                link: &link,
-            })?,
-            OutputFormat::Text => println!("{link}"),
+            OutputFormat::Json => {
+                let event = UploadEvent::Uploaded {
+                    id: &outcome.watch_id,
+                    link: &outcome.watch_url,
+                    youtube_video_id: &outcome.youtube_video_id,
+                    record_status: "saved",
+                };
+                if self.progress {
+                    write_json_line(&event)?
+                } else {
+                    write_json(&event)?
+                }
+            }
+            OutputFormat::Text => println!("{}", outcome.watch_url),
         }
 
         Ok(())
@@ -194,12 +141,8 @@ impl UploadArgs {
 
     async fn resolve_upload_file(&self) -> Result<PathBuf, String> {
         let input = &self.file;
-        let is_project = input.is_dir()
-            || input
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("cap"));
 
-        if is_project {
+        if is_project(input) {
             let meta = RecordingMeta::load_for_project(input)
                 .map_err(|e| format!("Failed to load project at {}: {e}", input.display()))?;
             let output = meta.output_path();
@@ -215,10 +158,6 @@ impl UploadArgs {
                 input.display()
             ))
         } else if input.exists() {
-            // The video is stored under (and played back from) a canonical `result.mp4` key, so the
-            // bytes must actually be MP4. A `.cap` project always resolves to an MP4 output above, but a
-            // directly-passed file could be a gif/mov from `cap export`; reject it rather than store it
-            // mislabeled.
             if !is_mp4(input) {
                 return Err(format!(
                     "cap upload only supports MP4 files; {} is not an .mp4. \
@@ -233,12 +172,124 @@ impl UploadArgs {
     }
 }
 
-/// Upload an existing MP4 video file and return its shareable link. Reuses the same credential
-/// resolution and signed-upload flow as `cap upload`, so automation-driven uploads behave identically.
+type Reporter = dyn Fn(Progress) + Send + Sync;
+
+fn progress_reporter(format: OutputFormat) -> Box<Reporter> {
+    let last = std::sync::Mutex::new(None::<(serde_json::Value, u8)>);
+    Box::new(move |progress: Progress| {
+        let phase = serde_json::to_value(progress.phase).unwrap_or_default();
+        let percent = progress.percent();
+        let mut last = last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_ref() == Some(&(phase.clone(), percent)) {
+            return;
+        }
+        *last = Some((phase.clone(), percent));
+        match format {
+            OutputFormat::Json => {
+                let _ = write_json_line(&UploadEvent::Progress { phase, percent });
+            }
+            OutputFormat::Text => {
+                eprintln!("{} {percent}%", phase.as_str().unwrap_or_default());
+            }
+        }
+    })
+}
+
+fn recorded_at(path: &Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let time = metadata.created().or_else(|_| metadata.modified()).ok()?;
+    Some(
+        chrono::DateTime::<chrono::Utc>::from(time)
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )
+}
+
+fn share_title(name: Option<String>, project: Option<&Path>, video: &Path) -> String {
+    name.map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            project
+                .and_then(|project| RecordingMeta::load_for_project(project).ok())
+                .map(|meta| meta.pretty_name)
+                .filter(|name| !name.trim().is_empty())
+        })
+        .or_else(|| {
+            video
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default()
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(path)
+        .map_err(|error| format!("Failed to read {}: {error}", path.display()))
+}
+
+async fn share_video(
+    video: &Path,
+    project: Option<&Path>,
+    name: Option<String>,
+    duration_secs: f64,
+    progress: Option<&Reporter>,
+) -> Result<ShareOutcome, String> {
+    check_duration(duration_secs)?;
+    let creds = credentials::resolve().map_err(|_| ShareError::NotSignedIn.message())?;
+    let title = share_title(name, project, video);
+    let scratch;
+    let (project_dir, output, recorded) = match project {
+        Some(project) => (
+            canonical(project)?,
+            canonical(video)?,
+            recorded_at(&project.join("recording-meta.json")),
+        ),
+        None => {
+            scratch = ScratchProject::for_video(video, &title).map_err(|error| error.message())?;
+            (
+                scratch.project().to_path_buf(),
+                scratch.output(),
+                recorded_at(video),
+            )
+        }
+    };
+    let request = ShareRequest {
+        project: project_dir,
+        output,
+        title,
+        duration_secs,
+        recorded_at: recorded,
+        server_url: creds.server,
+        api_key: creds.api_key,
+        owner_id: creds.user_id.unwrap_or_default(),
+    };
+    let context = ShareContext::live()
+        .await
+        .map_err(|error| error.message())?;
+    let stop = Arc::new(Stop::default());
+    let interrupt = {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                stop.request(StopReason::Shutdown);
+            }
+        })
+    };
+    let silent = |_: Progress| {};
+    let result = share::upload_and_record(&context, &request, &stop, progress.unwrap_or(&silent))
+        .await
+        .map_err(|error| error.message());
+    interrupt.abort();
+    result
+}
+
+/// Share an existing MP4 through YouTube and return its watch link. Uses the same YouTube and
+/// server code as `cap upload` and the app's Share button.
 pub async fn upload_video_path(
     file_path: &Path,
     name: Option<String>,
-    organization_id: Option<&str>,
+    _organization_id: Option<&str>,
 ) -> Result<String, String> {
     if !is_mp4(file_path) {
         return Err(format!(
@@ -248,126 +299,9 @@ pub async fn upload_video_path(
     }
 
     let meta = probe_video_meta(file_path)?;
-    if prefer_agent_upload() {
-        return upload_file_with_agent(file_path, name.as_deref(), &meta, organization_id)
-            .await
-            .map(|(_, link)| link);
-    }
-    match credentials::resolve() {
-        Ok(creds) => {
-            let server = creds.server.clone();
-            let http = Client::new();
-            let auth = format!("Bearer {}", creds.api_key);
-            let video_id =
-                create_video(&http, &server, &auth, &name, None, &meta, organization_id).await?;
-            let put_url = presign_put(&http, &server, &auth, &video_id, &meta).await?;
-            upload_file(&http, &put_url, file_path).await?;
-            Ok(format!("{server}/s/{video_id}"))
-        }
-        Err(_) => upload_file_with_agent(file_path, name.as_deref(), &meta, organization_id)
-            .await
-            .map(|(_, link)| link),
-    }
-}
-
-fn agent_upload_payload(
-    file_name: &str,
-    name: Option<&str>,
-    content_length: u64,
-    meta: &VideoMeta,
-    organization_id: Option<&str>,
-) -> serde_json::Value {
-    let mut payload = json!({
-        "fileName": file_name,
-        "contentType": "video/mp4",
-        "contentLength": content_length,
-        "durationSeconds": meta.duration_in_secs,
-        "width": meta.width,
-        "height": meta.height,
-        "fps": meta.fps,
-    });
-    if let Some(name) = name {
-        payload["title"] = json!(name);
-    }
-    if let Some(organization_id) = organization_id {
-        payload["organizationId"] = json!(organization_id);
-    }
-    payload
-}
-
-async fn upload_file_with_agent(
-    file_path: &Path,
-    name: Option<&str>,
-    meta: &VideoMeta,
-    organization_id: Option<&str>,
-) -> Result<(String, String), String> {
-    let content_length = tokio::fs::metadata(file_path)
+    share_video(file_path, None, name, meta.duration_in_secs, None)
         .await
-        .map_err(|error| format!("Failed to read {}: {error}", file_path.display()))?
-        .len();
-    let file_name = file_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("upload.mp4");
-    let client = AgentClient::from_credentials().map_err(|error| error.to_string())?;
-    let response = client
-        .mutate_json(
-            Method::POST,
-            "/uploads",
-            &agent_upload_payload(file_name, name, content_length, meta, organization_id),
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    let upload: AgentUploadResponse = serde_json::from_value(response)
-        .map_err(|error| format!("Unexpected agent upload response: {error}"))?;
-    upload_agent_target(&Client::new(), &upload.upload, file_path, content_length).await?;
-    client
-        .mutate_json(
-            Method::POST,
-            &format!("/uploads/{}/complete", upload.id),
-            &json!({
-                "rawFileKey": upload.raw_file_key,
-                "contentLength": content_length,
-            }),
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok((upload.id, upload.share_url))
-}
-
-async fn upload_agent_target(
-    http: &Client,
-    target: &AgentUploadTarget,
-    path: &Path,
-    content_length: u64,
-) -> Result<(), String> {
-    let (url, headers) = match target {
-        AgentUploadTarget::Put { url, headers }
-        | AgentUploadTarget::DriveResumable { url, headers } => (url, headers),
-        AgentUploadTarget::S3Post { url, fields } => {
-            let _ = (url, fields);
-            return Err("Cap returned an unsupported S3 POST upload target".to_string());
-        }
-    };
-    let file = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| format!("Failed to open {}: {error}", path.display()))?;
-    let mut request = http
-        .put(url)
-        .header(reqwest::header::CONTENT_LENGTH, content_length)
-        .body(reqwest::Body::wrap_stream(ReaderStream::new(file)));
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("Upload failed: {error}"))?;
-    if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("Storage upload failed ({})", response.status()))
-    }
+        .map(|outcome| outcome.watch_url)
 }
 
 fn probe_video_meta(path: &Path) -> Result<VideoMeta, String> {
@@ -379,19 +313,11 @@ fn probe_video_meta(path: &Path) -> Result<VideoMeta, String> {
         .streams()
         .best(ffmpeg::media::Type::Video)
         .ok_or_else(|| "No video stream found in file".to_string())?;
-    // The codec context's frame_rate is often unset for mp4, which made uploads send fps=null and
-    // the signed-URL endpoint reject them. The stream's r_frame_rate is the reliable source; fall
-    // back to the decoder, then a sane default so a probe gap never blocks an upload.
-    let stream_rate = stream.rate();
     let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
         .map_err(|e| format!("Unable to read video codec: {e}"))?
         .decoder()
         .video()
         .map_err(|e| format!("Unable to read video decoder: {e}"))?;
-
-    let fps = rational_fps(stream_rate)
-        .or_else(|| decoder.frame_rate().and_then(rational_fps))
-        .unwrap_or(30.0);
 
     let width = decoder.width();
     let height = decoder.height();
@@ -404,7 +330,7 @@ fn probe_video_meta(path: &Path) -> Result<VideoMeta, String> {
 
     // ffmpeg reports AV_NOPTS_VALUE (a large negative) for the container duration of a streamed or
     // fragmented MP4; fall back to the video stream's own duration and clamp, so a probe gap never
-    // sends a negative durationInSecs to the server (which stores it verbatim).
+    // sends a negative duration to the server.
     let container_duration = input.duration();
     let duration_in_secs = if container_duration > 0 {
         container_duration as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)
@@ -419,281 +345,78 @@ fn probe_video_meta(path: &Path) -> Result<VideoMeta, String> {
         }
     };
 
-    Ok(VideoMeta {
-        duration_in_secs,
-        width,
-        height,
-        fps,
-    })
-}
-
-async fn create_video(
-    http: &Client,
-    server: &str,
-    auth: &str,
-    name: &Option<String>,
-    video_id: Option<String>,
-    meta: &VideoMeta,
-    organization_id: Option<&str>,
-) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct CreateResponse {
-        id: String,
-    }
-
-    let mut params: Vec<(&str, String)> = vec![
-        ("recordingMode", "desktopMP4".to_string()),
-        ("durationInSecs", meta.duration_in_secs.to_string()),
-        ("width", meta.width.to_string()),
-        ("height", meta.height.to_string()),
-    ];
-    params.push(("fps", meta.fps.to_string()));
-    if let Some(name) = name {
-        params.push(("name", name.clone()));
-    }
-    if let Some(organization_id) = organization_id {
-        params.push(("orgId", organization_id.to_string()));
-    }
-    if let Some(id) = &video_id {
-        params.push(("videoId", id.clone()));
-    }
-
-    let response = http
-        .get(format!("{server}/api/desktop/video/create"))
-        .header("Authorization", auth)
-        .query(&params)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach Cap: {e}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Video creation failed ({status}): {body}"));
-    }
-
-    response
-        .json::<CreateResponse>()
-        .await
-        .map(|r| r.id)
-        .map_err(|e| format!("Unexpected video-create response: {e}"))
-}
-
-async fn presign_put(
-    http: &Client,
-    server: &str,
-    auth: &str,
-    video_id: &str,
-    meta: &VideoMeta,
-) -> Result<String, String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct SignedResponse {
-        presigned_put_data: PresignedPutData,
-    }
-    #[derive(Deserialize)]
-    struct PresignedPutData {
-        url: String,
-    }
-
-    let response = http
-        .post(format!("{server}/api/upload/signed"))
-        .header("Authorization", auth)
-        .json(&json!({
-            "videoId": video_id,
-            // The web player resolves a desktopMP4 video from the canonical `<id>/result.mp4` key, and
-            // the server only marks the upload complete when the key ends in `result.mp4` — so this is
-            // fixed, and `cap upload` guards its input to MP4 to keep the stored bytes consistent.
-            "subpath": "result.mp4",
-            "method": "put",
-            "durationInSecs": meta.duration_in_secs,
-            "width": meta.width,
-            "height": meta.height,
-            "fps": meta.fps,
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to request upload URL: {e}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Upload URL request failed ({status}): {body}"));
-    }
-
-    response
-        .json::<SignedResponse>()
-        .await
-        .map(|r| r.presigned_put_data.url)
-        .map_err(|e| format!("Unexpected upload-URL response: {e}"))
-}
-
-async fn upload_file(http: &Client, put_url: &str, path: &Path) -> Result<(), String> {
-    // Stream the file rather than buffering it into memory — recordings can be gigabytes, so a
-    // `tokio::fs::read` would OOM on exactly the long unattended recordings agents produce. S3 PUT
-    // needs an explicit Content-Length for a streamed body (it rejects chunked transfer encoding),
-    // mirroring the desktop's singlepart uploader.
-    let file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
-    let total_size = file
-        .metadata()
-        .await
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?
-        .len();
-    let body = reqwest::Body::wrap_stream(ReaderStream::new(file));
-
-    let response = http
-        .put(put_url)
-        .header(reqwest::header::CONTENT_LENGTH, total_size)
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| format!("Upload failed: {e}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Storage upload failed ({status}): {body}"));
-    }
-
-    Ok(())
+    Ok(VideoMeta { duration_in_secs })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{VideoMeta, agent_upload_payload, create_video, prefer_agent_upload_sources};
-    use crate::credentials::{AgentCredentialSource, CredentialSource};
+    use super::*;
 
     #[test]
-    fn agent_upload_payload_only_includes_a_requested_title() {
-        let meta = VideoMeta {
-            duration_in_secs: 1.0,
-            width: 640,
-            height: 360,
-            fps: 30.0,
-        };
-        for name in [None, Some("Demo"), Some("")] {
-            let payload = agent_upload_payload("demo.mp4", name, 1024, &meta, None);
-            match name {
-                Some(name) => assert_eq!(payload["title"], name),
-                None => assert!(payload.get("title").is_none()),
-            }
-        }
-    }
-
-    #[test]
-    fn agent_upload_payload_preserves_the_requested_organization() {
-        let meta = VideoMeta {
-            duration_in_secs: 1.0,
-            width: 640,
-            height: 360,
-            fps: 30.0,
-        };
-        for organization_id in [None, Some("target-org")] {
-            let payload = agent_upload_payload("demo.mp4", None, 1024, &meta, organization_id);
+    fn short_recording_is_refused() {
+        for duration in [0.5, 0.0, -1.0, f64::NAN] {
             assert_eq!(
-                payload
-                    .get("organizationId")
-                    .and_then(serde_json::Value::as_str),
-                organization_id
+                check_duration(duration).unwrap_err(),
+                "Recording is too short to share"
             );
         }
+        assert!(check_duration(1.0).is_ok());
+        assert!(check_duration(600.0).is_ok());
     }
 
-    #[tokio::test]
-    async fn desktop_video_creation_preserves_the_requested_organization() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[test]
+    fn video_id_flag_is_rejected() {
+        assert_eq!(
+            video_id_error(),
+            "--video-id is not supported in Cosmoxyn Loom"
+        );
+    }
 
-        let meta = VideoMeta {
-            duration_in_secs: 1.0,
-            width: 640,
-            height: 360,
-            fps: 30.0,
+    #[test]
+    fn the_title_prefers_the_flag_then_the_project_then_the_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("team-demo.mp4");
+        assert_eq!(share_title(Some(" Launch ".into()), None, &video), "Launch");
+        assert_eq!(share_title(Some(" ".into()), None, &video), "team-demo");
+        assert_eq!(share_title(None, Some(dir.path()), &video), "team-demo");
+    }
+
+    #[test]
+    fn recorded_at_is_an_rfc3339_utc_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        let stamp = recorded_at(&file).unwrap();
+        assert!(stamp.ends_with('Z'), "{stamp}");
+        assert!(chrono::DateTime::parse_from_rfc3339(&stamp).is_ok());
+        assert_eq!(recorded_at(&dir.path().join("missing")), None);
+    }
+
+    #[test]
+    fn progress_events_carry_the_phase_and_percent() {
+        let event = UploadEvent::Progress {
+            phase: serde_json::to_value(loom_core::youtube::state::Phase::Uploading).unwrap(),
+            percent: 42,
         };
-        for organization_id in [None, Some("target-org")] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut buffer = [0; 1024];
-                loop {
-                    let read = stream.read(&mut buffer).await.unwrap();
-                    assert!(read > 0);
-                    request.extend_from_slice(&buffer[..read]);
-                    if request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-                        break;
-                    }
-                }
-                let body = r#"{"id":"video_1"}"#;
-                stream.write_all(format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                ).as_bytes()).await.unwrap();
-                String::from_utf8(request).unwrap()
-            });
-
-            let id = create_video(
-                &reqwest::Client::new(),
-                &format!("http://{address}"),
-                "Bearer test-key",
-                &None,
-                None,
-                &meta,
-                organization_id,
-            )
-            .await
-            .unwrap();
-            assert_eq!(id, "video_1");
-            let request = server.await.unwrap();
-            let target = request
-                .lines()
-                .next()
-                .unwrap()
-                .split_whitespace()
-                .nth(1)
-                .unwrap();
-            let url = url::Url::parse(&format!("http://{address}{target}")).unwrap();
-            assert_eq!(
-                url.query_pairs()
-                    .find(|(key, _)| key == "orgId")
-                    .map(|(_, value)| value.into_owned())
-                    .as_deref(),
-                organization_id
-            );
-        }
-    }
-
-    #[test]
-    fn explicit_agent_environment_credential_has_highest_upload_priority() {
-        assert!(prefer_agent_upload_sources(
-            AgentCredentialSource::Env,
-            Some(CredentialSource::Env),
-        ));
-    }
-
-    #[test]
-    fn explicit_legacy_environment_credential_precedes_stored_agent_credential() {
-        assert!(!prefer_agent_upload_sources(
-            AgentCredentialSource::Keyring,
-            Some(CredentialSource::Env),
-        ));
-    }
-
-    #[test]
-    fn stored_agent_credential_precedes_desktop_credential() {
-        assert!(prefer_agent_upload_sources(
-            AgentCredentialSource::File,
-            Some(CredentialSource::Desktop),
-        ));
-    }
-
-    #[test]
-    fn legacy_agent_resolution_uses_legacy_upload() {
-        assert!(!prefer_agent_upload_sources(
-            AgentCredentialSource::Desktop,
-            Some(CredentialSource::Desktop),
-        ));
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({ "type": "progress", "phase": "uploading", "percent": 42 })
+        );
+        let uploaded = UploadEvent::Uploaded {
+            id: "w1",
+            link: "http://127.0.0.1:9/v/w1",
+            youtube_video_id: "abcdefghijk",
+            record_status: "saved",
+        };
+        assert_eq!(
+            serde_json::to_value(uploaded).unwrap(),
+            json!({
+                "type": "uploaded",
+                "id": "w1",
+                "link": "http://127.0.0.1:9/v/w1",
+                "youtubeVideoId": "abcdefghijk",
+                "recordStatus": "saved",
+            })
+        );
     }
 }

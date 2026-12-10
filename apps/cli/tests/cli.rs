@@ -742,7 +742,7 @@ fn recordings_list_empty_dir_is_empty_json() {
 #[test]
 fn recordings_list_follows_desktop_storage_unless_dir_is_explicit() {
     let root = tempfile::tempdir().unwrap();
-    let app_data = root.path().join("so.cap.desktop");
+    let app_data = root.path().join("com.cosmoxyn.loom");
     let default = app_data.join("recordings");
     let current = root.path().join("custom");
     let previous = root.path().join("previous");
@@ -1567,6 +1567,10 @@ fn auth_login_defaults_to_the_creator_profile() {
 }
 
 fn write_test_media(path: &Path) {
+    write_test_media_frames(path, 30);
+}
+
+fn write_test_media_frames(path: &Path, frames: i64) {
     use ffmpeg::format::Pixel;
     ffmpeg::init().unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1604,7 +1608,7 @@ fn write_test_media(path: &Path) {
                 Err(error) => panic!("test media encoding failed: {error}"),
             }
         };
-        for index in 0..30 {
+        for index in 0..frames {
             let mut frame = ffmpeg::frame::Video::new(Pixel::YUV420P, 32, 32);
             frame.data_mut(0).fill(32 + index as u8);
             frame.data_mut(1).fill(128);
@@ -1649,4 +1653,378 @@ fn caps_json_errors_include_the_standard_error_field() {
         assert_eq!(error["code"], "INVALID_REQUEST");
         assert_eq!(error["retryable"], false);
     }
+}
+
+fn isolated_upload(dir: &Path) -> Command {
+    let mut command = cap();
+    command
+        .env("CAP_GPUI_APP_DATA_DIR", dir.join("app-data"))
+        .env_remove("CAP_GPUI_TAURI_STORE")
+        .env_remove("LOOM_API_KEY")
+        .env_remove("CAP_API_KEY")
+        .env_remove("LOOM_SERVER_URL")
+        .env_remove("CAP_SERVER_URL")
+        .env_remove("LOOM_TEST_YOUTUBE_API_BASE")
+        .env_remove("LOOM_TEST_GOOGLE_TOKEN_URL")
+        .env_remove("LOOM_TEST_YOUTUBE_ACCESS_TOKEN")
+        .env_remove("LOOM_TEST_YOUTUBE_REFRESH_TOKEN");
+    command
+}
+
+#[test]
+fn upload_video_id_flag_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = isolated_upload(dir.path())
+        .args(["upload", "/tmp/any.mp4", "--video-id", "abc", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "--video-id is not supported in Cosmoxyn Loom"
+    );
+}
+
+#[test]
+fn upload_short_recording_is_refused_before_any_network_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("short.mp4");
+    write_test_media_frames(&video, 15);
+    let output = isolated_upload(dir.path())
+        .env("LOOM_SERVER_URL", "http://127.0.0.1:9")
+        .env("LOOM_API_KEY", "k-test")
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "Recording is too short to share"
+    );
+}
+
+#[test]
+fn upload_without_a_login_says_how_to_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "Not signed in to Cosmoxyn Loom. Open the app and click Sign in."
+    );
+}
+
+#[test]
+fn update_json_points_at_the_releases_page_and_downloads_nothing() {
+    let output = run(&["update", "--json"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["started"], false);
+    assert_eq!(json["completed"], false);
+    assert!(json["releasesUrl"].as_str().unwrap().contains("/releases"));
+    assert!(!stdout(&output).contains(concat!("cap", ".so")));
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+mod mock_youtube {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    use serde_json::{Value, json};
+
+    pub const VIDEO_ID: &str = "abcdEFGH_12";
+    pub const API_KEY: &str = "k-cli-test";
+    pub const ACCESS_TOKEN: &str = "ya29.cli-test";
+
+    #[derive(Default)]
+    pub struct Seen {
+        pub insert_query: Option<String>,
+        pub insert_body: Value,
+        pub uploaded: usize,
+        pub record: Value,
+        pub problems: Vec<String>,
+    }
+
+    pub struct Mock {
+        pub base: String,
+        pub seen: Arc<Mutex<Seen>>,
+    }
+
+    struct Request {
+        method: String,
+        target: String,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    }
+
+    impl Request {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        }
+    }
+
+    fn read_request(stream: &TcpStream) -> Option<Request> {
+        let mut reader = BufReader::new(stream.try_clone().ok()?);
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let mut parts = line.split_whitespace();
+        let method = parts.next()?.to_string();
+        let target = parts.next()?.to_string();
+        let mut headers = Vec::new();
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).ok()?;
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            let (key, value) = header.split_once(':')?;
+            headers.push((key.trim().to_string(), value.trim().to_string()));
+        }
+        let length = headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).ok()?;
+        Some(Request {
+            method,
+            target,
+            headers,
+            body,
+        })
+    }
+
+    fn reply(mut stream: TcpStream, status: u16, headers: &[(&str, String)], body: &str) {
+        let mut head = format!(
+            "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body.as_bytes());
+    }
+
+    fn handle(stream: TcpStream, base: &str, seen: &Mutex<Seen>) {
+        let Some(request) = read_request(&stream) else {
+            return;
+        };
+        let mut seen = seen.lock().unwrap();
+        let path = request
+            .target
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let bearer = request
+            .header("authorization")
+            .unwrap_or_default()
+            .to_string();
+        match (request.method.as_str(), path.as_str()) {
+            ("GET", "/youtube/v3/channels") => {
+                if bearer != format!("Bearer {ACCESS_TOKEN}") {
+                    seen.problems.push(format!("channels bearer {bearer}"));
+                }
+                let body =
+                    json!({ "items": [{ "id": "UCcli", "snippet": { "title": "CLI Channel" } }] });
+                reply(stream, 200, &[], &body.to_string());
+            }
+            ("POST", "/upload/youtube/v3/videos") => {
+                seen.insert_query = request
+                    .target
+                    .split_once('?')
+                    .map(|(_, query)| query.to_string());
+                seen.insert_body = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                let location = format!("{base}/upload/youtube/v3/videos?upload_id=cli-session");
+                reply(stream, 200, &[("Location", location)], "");
+            }
+            ("PUT", "/upload/youtube/v3/videos") => {
+                seen.uploaded += request.body.len();
+                let range = request
+                    .header("content-range")
+                    .unwrap_or_default()
+                    .to_string();
+                if !range.starts_with("bytes 0-") {
+                    seen.problems.push(format!("content-range {range}"));
+                }
+                reply(stream, 200, &[], &json!({ "id": VIDEO_ID }).to_string());
+            }
+            ("POST", "/api/videos") => {
+                if bearer != format!("Bearer {API_KEY}") {
+                    seen.problems.push(format!("server bearer {bearer}"));
+                }
+                let record: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                let valid = record["link"].as_str().is_some()
+                    && record["durationSec"].is_u64()
+                    && !(record.get("transcript").is_some()
+                        && record.get("transcriptSegments").is_some());
+                seen.record = record.clone();
+                if !valid {
+                    reply(
+                        stream,
+                        400,
+                        &[],
+                        &json!({ "error": "invalid_request" }).to_string(),
+                    );
+                    return;
+                }
+                let body = json!({
+                    "id": "wCliTest0000001A",
+                    "watchUrl": format!("{base}/v/wCliTest0000001A"),
+                    "youtubeVideoId": record["youtubeVideoId"],
+                    "title": record["title"],
+                    "durationSec": record["durationSec"],
+                    "owner": { "id": "u1", "name": "Ana", "email": "ana@cosmoxyn.com" },
+                    "isOwner": true,
+                    "hasTranscript": false,
+                    "commentCount": 0,
+                    "recordedAt": null,
+                    "createdAt": "2026-12-10T09:00:00.000Z",
+                    "updatedAt": "2026-12-10T09:00:00.000Z",
+                });
+                reply(stream, 201, &[], &body.to_string());
+            }
+            (method, path) => {
+                seen.problems.push(format!("unexpected {method} {path}"));
+                reply(stream, 404, &[], "{}");
+            }
+        }
+    }
+
+    pub fn start() -> Mock {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (thread_base, thread_seen) = (base.clone(), seen.clone());
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (base, seen) = (thread_base.clone(), thread_seen.clone());
+                thread::spawn(move || handle(stream, &base, &seen));
+            }
+        });
+        Mock { base, seen }
+    }
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_against_mock_youtube_prints_watch_link() {
+    let mock = mock_youtube::start();
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("demo.cap");
+    write_single_segment_meta(&project);
+    let video = project.join("output").join("result.mp4");
+    write_test_media_frames(&video, 60);
+    let size = std::fs::metadata(&video).unwrap().len() as usize;
+
+    let output = isolated_upload(dir.path())
+        .env("LOOM_TEST_YOUTUBE_API_BASE", &mock.base)
+        .env("LOOM_TEST_YOUTUBE_ACCESS_TOKEN", mock_youtube::ACCESS_TOKEN)
+        .env("LOOM_SERVER_URL", &mock.base)
+        .env("LOOM_API_KEY", mock_youtube::API_KEY)
+        .args(["upload"])
+        .arg(&project)
+        .arg("--json")
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}\nstdout: {}",
+        stderr(&output),
+        stdout(&output)
+    );
+    let json = parse_json(&output);
+    assert_eq!(json["type"], "uploaded");
+    assert_eq!(json["id"], "wCliTest0000001A");
+    let link = json["link"].as_str().unwrap();
+    assert_eq!(link, format!("{}/v/wCliTest0000001A", mock.base));
+    assert!(!link.contains("youtu"));
+    assert_eq!(json["youtubeVideoId"], mock_youtube::VIDEO_ID);
+    assert_eq!(json["recordStatus"], "saved");
+
+    let seen = mock.seen.lock().unwrap();
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    assert!(
+        seen.insert_query
+            .as_deref()
+            .unwrap_or_default()
+            .contains("uploadType=resumable")
+    );
+    assert_eq!(seen.insert_body["status"]["privacyStatus"], "unlisted");
+    assert_eq!(seen.uploaded, size);
+    assert_eq!(
+        seen.record["link"],
+        format!("https://youtu.be/{}", mock_youtube::VIDEO_ID)
+    );
+    assert_eq!(seen.record["title"], "Test Project");
+    assert_eq!(seen.record["durationSec"], 2);
+    assert_eq!(seen.record["channelId"], "UCcli");
+    assert!(seen.record.get("transcript").is_none());
+    drop(seen);
+
+    let state: Value =
+        serde_json::from_slice(&std::fs::read(project.join("loom-upload.json")).unwrap()).unwrap();
+    assert_eq!(state["origin"], "cli");
+    assert_eq!(state["phase"], "shared");
+    let meta: Value =
+        serde_json::from_slice(&std::fs::read(project.join("recording-meta.json")).unwrap())
+            .unwrap();
+    assert_eq!(meta["sharing"]["link"], link);
+
+    let again = isolated_upload(dir.path())
+        .env("LOOM_TEST_YOUTUBE_API_BASE", &mock.base)
+        .env("LOOM_TEST_YOUTUBE_ACCESS_TOKEN", mock_youtube::ACCESS_TOKEN)
+        .env("LOOM_SERVER_URL", &mock.base)
+        .env("LOOM_API_KEY", mock_youtube::API_KEY)
+        .args(["upload"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "stderr: {}", stderr(&again));
+    assert_eq!(stdout(&again).trim(), link);
+    assert_eq!(mock.seen.lock().unwrap().uploaded, size);
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn test_endpoints_must_be_loopback() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .env("LOOM_TEST_YOUTUBE_API_BASE", "https://www.example.com")
+        .env("LOOM_TEST_YOUTUBE_ACCESS_TOKEN", "t")
+        .env("LOOM_SERVER_URL", "http://127.0.0.1:9")
+        .env("LOOM_API_KEY", "k")
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "This build of Cosmoxyn Loom has no YouTube sign-in configured."
+    );
 }

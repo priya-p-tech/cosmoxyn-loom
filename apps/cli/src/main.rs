@@ -125,17 +125,14 @@ OUTPUT
   machine-readable capability + schema manifest.
 
 AUTH
-  `cap upload` authenticates automatically by reusing the login Cap Desktop already stored — no
-  key to copy when you are signed in there. Check with `cap auth status --json`. For headless/CI,
-  create a CLI API key in the Cap dashboard under Settings -> Account and set it as CAP_API_KEY.
+  `cap upload` reuses the login the Cosmoxyn Loom app stored and the YouTube channel connected in
+  Settings -> YouTube, uploads as Unlisted and prints the watch link. Check with
+  `cap auth status --json`. For headless use set LOOM_API_KEY.
 
 ENVIRONMENT
-  CAP_API_KEY         Overrides auth (CLI API key from the Cap dashboard, Settings -> Account);
-                      optional when signed into Cap Desktop.
-  CAP_SERVER_URL      Cap server base URL; defaults to Cap Desktop's server, else https://cap.so.
+  LOOM_API_KEY        Cosmoxyn Loom API key; optional when signed into the app (alias CAP_API_KEY).
+  LOOM_SERVER_URL     Cosmoxyn Loom server; defaults to the app's server (alias CAP_SERVER_URL).
   CAP_NO_MODIFY_PATH  Set to skip editing shell profiles during `cap desktop install-cli`.
-  CAP_DESKTOP_FORCE_INSTALL
-                      Force the web installer scripts to replace Cap Desktop before linking the CLI.
 
 TYPICAL AGENT WORKFLOW
   cap doctor --json                          # verify permissions & capture readiness
@@ -144,7 +141,7 @@ TYPICAL AGENT WORKFLOW
   cap record stop --id <recordingId> --json  # finalize the .cap recording
   cap project validate <path.cap> --json     # confirm the recording is complete
   cap export <path.cap> --output out.mp4 --json
-  cap upload out.mp4 --json                   # get a shareable link (needs CAP_API_KEY)";
+  cap upload out.mp4 --json                   # share via YouTube, get the /v/<id> watch link";
 
 #[derive(Parser)]
 #[command(
@@ -202,9 +199,9 @@ enum Commands {
     Screenshot(screenshot::Screenshot),
     /// List recordings discovered in the desktop library (or a custom directory)
     Recordings(RecordingsArgs),
-    /// Upload a recording or video file and get a shareable link
+    /// Share a recording or MP4 through YouTube and get the watch link
     Upload(upload::UploadArgs),
-    /// Update Cap Desktop and the bundled CLI
+    /// Open the Cosmoxyn Loom releases page to download an update
     Update(FormatArgs),
     /// Show how `cap upload` will authenticate (env key or Cap Desktop login)
     Auth(AuthArgs),

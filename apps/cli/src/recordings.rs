@@ -9,10 +9,6 @@ use serde::Serialize;
 
 use crate::{OutputFormat, write_json};
 
-// The desktop app's bundle identifier (`identifier` in apps/desktop-gpui/tauri.conf.json). Dev
-// builds of 0.6.0 and earlier used `so.cap.desktop.dev`, which the user can reach with `--dir`.
-const DESKTOP_BUNDLE_IDENTIFIER: &str = "so.cap.desktop";
-
 fn library_dirs(app_data: &Path) -> Vec<PathBuf> {
     let store = std::fs::read(app_data.join("store"))
         .ok()
@@ -122,9 +118,9 @@ pub fn list(dir: Option<PathBuf>, format: OutputFormat) -> Result<(), String> {
     let dirs = match &dir {
         Some(dir) => vec![dir.clone()],
         None => {
-            let app_data = dirs::data_dir()
-                .ok_or_else(|| "Could not determine the OS application-data directory".to_string())?
-                .join(DESKTOP_BUNDLE_IDENTIFIER);
+            let app_data = crate::credentials::desktop_app_data_dir().ok_or_else(|| {
+                "Could not determine the OS application-data directory".to_string()
+            })?;
             library_dirs(&app_data)
         }
     };

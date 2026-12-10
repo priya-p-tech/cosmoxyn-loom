@@ -1,154 +1,61 @@
-use std::process::Command;
-
-#[cfg(not(windows))]
-use std::process::Output;
-
 use serde::Serialize;
 
 use crate::{OutputFormat, write_json};
 
-#[cfg(target_os = "macos")]
-const MACOS_UPDATE_SCRIPT: &str = r#"set -eu
-tmp="$(mktemp "${TMPDIR:-/tmp}/cap-update.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
-curl -fsSL https://cap.so/install-cli.sh -o "$tmp"
-CAP_DESKTOP_FORCE_INSTALL=1 sh "$tmp"
-"#;
+const MESSAGE: &str = "Download the new installer from the releases page";
 
-#[cfg(windows)]
-const WINDOWS_UPDATE_SCRIPT: &str = r#"$ErrorActionPreference = "Stop"
-$parentPid = __CAP_PARENT_PID__
-try {
-	Wait-Process -Id $parentPid -Timeout 30 -ErrorAction SilentlyContinue
-} catch {}
-$env:CAP_DESKTOP_FORCE_INSTALL = "1"
-irm https://cap.so/install-cli.ps1 | iex
-"#;
-
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct UpdateReport {
     started: bool,
     completed: bool,
-    installer: &'static str,
+    releases_url: &'static str,
+    message: &'static str,
+}
+
+fn report() -> UpdateReport {
+    UpdateReport {
+        started: false,
+        completed: false,
+        releases_url: loom_core::config::releases_url(),
+        message: MESSAGE,
+    }
 }
 
 pub fn run(format: OutputFormat) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        start_windows_update()?;
-        match format {
-            OutputFormat::Json => write_json(&UpdateReport {
-                started: true,
-                completed: false,
-                installer: installer_url(),
-            }),
-            OutputFormat::Text => {
-                println!("Cap update started. It will continue after this command exits.");
-                Ok(())
+    let report = report();
+    match format {
+        OutputFormat::Json => write_json(&report),
+        OutputFormat::Text => {
+            println!("{MESSAGE}: {}", report.releases_url);
+            if let Err(error) = open::that(report.releases_url) {
+                eprintln!("Could not open the releases page: {error}");
             }
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let output = update_command()?
-            .output()
-            .map_err(|e| format!("Could not start Cap update installer: {e}"))?;
-
-        if !output.status.success() {
-            return Err(update_error(&output));
-        }
-
-        match format {
-            OutputFormat::Json => write_json(&UpdateReport {
-                started: true,
-                completed: true,
-                installer: installer_url(),
-            }),
-            OutputFormat::Text => {
-                print_output(&output);
-                Ok(())
-            }
+            Ok(())
         }
     }
 }
 
-#[cfg(target_os = "macos")]
-fn update_command() -> Result<Command, String> {
-    let mut command = Command::new("sh");
-    command.args(["-c", MACOS_UPDATE_SCRIPT]);
-    Ok(command)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(windows)]
-fn start_windows_update() -> Result<(), String> {
-    let script =
-        WINDOWS_UPDATE_SCRIPT.replace("__CAP_PARENT_PID__", &std::process::id().to_string());
-    let mut command = Command::new("powershell");
-    command.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        &script,
-    ]);
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not start Cap update installer: {e}"))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn update_command() -> Result<Command, String> {
-    Err("Cap Desktop updates are only supported on macOS and Windows".to_string())
-}
-
-#[cfg(target_os = "macos")]
-const fn installer_url() -> &'static str {
-    "https://cap.so/install-cli.sh"
-}
-
-#[cfg(windows)]
-const fn installer_url() -> &'static str {
-    "https://cap.so/install-cli.ps1"
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-const fn installer_url() -> &'static str {
-    ""
-}
-
-#[cfg(not(windows))]
-fn update_error(output: &Output) -> String {
-    let stderr = text(&output.stderr);
-    if !stderr.trim().is_empty() {
-        return stderr.trim().to_string();
+    #[test]
+    fn update_reports_releases_url_without_downloading() {
+        let json = serde_json::to_value(report()).unwrap();
+        assert_eq!(json["started"], false);
+        assert_eq!(json["completed"], false);
+        assert_eq!(json["releasesUrl"], loom_core::config::releases_url());
+        assert_eq!(json["message"], MESSAGE);
+        assert!(json.get("installer").is_none());
+        let text = json.to_string();
+        assert!(!text.contains(concat!("cap", ".so")));
+        assert!(!text.contains("install-cli"));
+        assert!(
+            json["releasesUrl"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://")
+        );
     }
-
-    let stdout = text(&output.stdout);
-    if !stdout.trim().is_empty() {
-        return stdout.trim().to_string();
-    }
-
-    format!("Cap update installer exited with {}", output.status)
-}
-
-#[cfg(not(windows))]
-fn print_output(output: &Output) {
-    let stdout = text(&output.stdout);
-    if !stdout.is_empty() {
-        print!("{stdout}");
-    }
-
-    let stderr = text(&output.stderr);
-    if !stderr.is_empty() {
-        eprint!("{stderr}");
-    }
-}
-
-#[cfg(not(windows))]
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }

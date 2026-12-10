@@ -1,11 +1,10 @@
 //! Resolves the credentials `cap upload` needs without making an agent hunt for an API key.
 //!
-//! Priority: explicit `CAP_API_KEY`/`CAP_SERVER_URL` env vars (for CI/headless), then the login the
-//! desktop app already stored. The CLI is the same product as Cap Desktop, so if the user is signed
-//! in there, `cap upload` just works — no key to copy, no env var to set. The desktop persists its
-//! auth as a plain JSON store file, so we read it directly.
+//! Priority: explicit `LOOM_API_KEY`/`LOOM_SERVER_URL` env vars (`CAP_API_KEY`/`CAP_SERVER_URL` are
+//! accepted as aliases, for CI/headless), then the login the Cosmoxyn Loom app already stored. The
+//! app persists its auth as a plain JSON store file, so we read it directly.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,19 +13,20 @@ use serde_json::Value;
 use crate::atomic;
 use crate::{OutputFormat, write_json};
 
-pub const DEFAULT_SERVER: &str = "https://cap.so";
-const AGENT_KEYRING_SERVICE: &str = "so.cap.cli";
+const AGENT_KEYRING_SERVICE: &str = "com.cosmoxyn.loom.cli";
 const AGENT_KEYRING_USER: &str = "agent-api";
 const AGENT_GRANTS_KEYRING_USER: &str = "agent-access-grants";
-// Prod first, then the dev bundle, so a released install wins on a machine that has both.
-const DESKTOP_BUNDLE_IDS: [&str; 2] = ["so.cap.desktop", "so.cap.desktop.dev"];
+
+pub fn default_server() -> &'static str {
+    loom_core::config::default_server_url()
+}
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum CredentialSource {
     /// CAP_API_KEY env var.
     Env,
-    /// The login stored by Cap Desktop.
+    /// The login stored by the Cosmoxyn Loom app.
     Desktop,
 }
 
@@ -37,17 +37,31 @@ pub struct Credentials {
     pub user_id: Option<String>,
 }
 
+pub fn desktop_app_data_dir() -> Option<PathBuf> {
+    match env_var("CAP_GPUI_APP_DATA_DIR").filter(|dir| !dir.trim().is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(dirs::data_dir()?.join(loom_core::config::APP_ID)),
+    }
+}
+
+pub fn desktop_store_path() -> Option<PathBuf> {
+    match env_var("CAP_GPUI_TAURI_STORE") {
+        Some(path) => Some(PathBuf::from(path)),
+        None => Some(desktop_app_data_dir()?.join("store")),
+    }
+}
+
+pub fn load_desktop_store_value() -> Option<Value> {
+    let bytes = std::fs::read(desktop_store_path()?).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 fn load_desktop_store() -> Option<Value> {
-    let data_dir = dirs::data_dir()?;
-    DESKTOP_BUNDLE_IDS.into_iter().find_map(|id| {
-        let bytes = std::fs::read(data_dir.join(id).join("store")).ok()?;
-        let store: Value = serde_json::from_slice(&bytes).ok()?;
-        // Only accept a store that actually carries an auth secret.
+    load_desktop_store_value().filter(|store| {
         store
             .get("auth")
             .and_then(|auth| auth.get("secret"))
             .is_some()
-            .then_some(store)
     })
 }
 
@@ -128,11 +142,15 @@ pub fn agent_env_var_name() -> Option<&'static str> {
     }
 }
 
+fn env_server() -> Option<String> {
+    env_var("LOOM_SERVER_URL").or_else(|| env_var("CAP_SERVER_URL"))
+}
+
 pub fn server_url() -> String {
     normalize_server(
-        env_var("CAP_SERVER_URL")
+        env_server()
             .or_else(|| load_desktop_store().as_ref().and_then(store_server))
-            .unwrap_or_else(|| DEFAULT_SERVER.to_string()),
+            .unwrap_or_else(|| default_server().to_string()),
     )
 }
 
@@ -441,7 +459,7 @@ pub fn resolve() -> Result<Credentials, String> {
     let store = load_desktop_store();
     let server = server_url();
 
-    if let Some(api_key) = env_var("CAP_API_KEY") {
+    if let Some(api_key) = env_var("LOOM_API_KEY").or_else(|| env_var("CAP_API_KEY")) {
         return Ok(Credentials {
             api_key,
             server,
@@ -466,12 +484,7 @@ pub fn resolve() -> Result<Credentials, String> {
         });
     }
 
-    Err(
-        "Not signed in. Run `cap auth login` (needs a browser), sign in to Cap Desktop (the CLI \
-         reuses its login), or create a CLI API key in the Cap dashboard under Settings -> Account \
-         and set it as CAP_API_KEY."
-            .to_string(),
-    )
+    Err(loom_core::share::ShareError::NotSignedIn.message())
 }
 
 #[derive(Serialize)]
@@ -694,9 +707,9 @@ pub async fn status(format: OutputFormat) -> Result<(), String> {
         },
         Err(hint) => {
             let server = normalize_server(
-                env_var("CAP_SERVER_URL")
+                env_server()
                     .or_else(|| load_desktop_store().as_ref().and_then(store_server))
-                    .unwrap_or_else(|| DEFAULT_SERVER.to_string()),
+                    .unwrap_or_else(|| default_server().to_string()),
             );
             AuthStatus {
                 authenticated: false,
@@ -721,7 +734,7 @@ pub async fn status(format: OutputFormat) -> Result<(), String> {
                     AuthStatusSource::Env => "environment credential",
                     AuthStatusSource::Keyring => "OS credential store",
                     AuthStatusSource::File => "permission-restricted file",
-                    AuthStatusSource::Desktop => "Cap Desktop login",
+                    AuthStatusSource::Desktop => "Cosmoxyn Loom app login",
                     AuthStatusSource::None => "none",
                 };
                 println!("authenticated: yes (via {source})");
@@ -770,6 +783,24 @@ mod tests {
             "https://cap.so#secret",
         ] {
             assert!(validate_agent_server(server.to_string()).is_err());
+        }
+    }
+
+    #[test]
+    fn default_server_is_never_cap_so() {
+        assert!(!default_server().contains(concat!("cap", ".so")));
+        assert_eq!(default_server(), loom_core::config::default_server_url());
+        assert!(!AGENT_KEYRING_SERVICE.contains(concat!("so", ".cap")));
+    }
+
+    #[test]
+    fn the_app_store_is_found_under_the_loom_app_id() {
+        let dir = desktop_app_data_dir().unwrap();
+        if std::env::var_os("CAP_GPUI_APP_DATA_DIR").is_none() {
+            assert!(dir.ends_with(loom_core::config::APP_ID));
+        }
+        if std::env::var_os("CAP_GPUI_TAURI_STORE").is_none() {
+            assert_eq!(desktop_store_path().unwrap(), dir.join("store"));
         }
     }
 

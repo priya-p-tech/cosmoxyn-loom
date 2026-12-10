@@ -2,6 +2,8 @@ use std::path::Path;
 
 use cap_project::ProjectConfiguration;
 
+use crate::youtube::record::TranscriptSegment;
+
 pub const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +82,21 @@ fn line(start_sec: f64, end_sec: f64, text: &str) -> Option<TranscriptLine> {
 
 pub fn share_transcript_for_project(project_path: &Path) -> Option<ShareTranscript> {
     share_transcript(&ProjectConfiguration::load(project_path).ok()?)
+}
+
+pub fn share_segments_for_project(project_path: &Path) -> Option<Vec<TranscriptSegment>> {
+    let transcript = share_transcript_for_project(project_path)?;
+    Some(
+        transcript
+            .lines
+            .into_iter()
+            .map(|line| TranscriptSegment {
+                start_sec: line.start_sec,
+                end_sec: line.end_sec,
+                text: line.text,
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -369,6 +386,36 @@ mod tests {
         assert_eq!(
             share_transcript_for_project(&dir.path().join("missing")),
             None
+        );
+    }
+
+    #[test]
+    fn share_segments_carry_the_saved_lines_for_the_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(share_segments_for_project(dir.path()), None);
+        project(
+            vec![
+                source("a", 0.5, 1.5, "first"),
+                source("b", 2.0, 3.0, "second"),
+            ],
+            None,
+        )
+        .write(dir.path())
+        .unwrap();
+        assert_eq!(
+            share_segments_for_project(dir.path()).unwrap(),
+            vec![
+                TranscriptSegment {
+                    start_sec: 0.5,
+                    end_sec: 1.5,
+                    text: "first".into(),
+                },
+                TranscriptSegment {
+                    start_sec: 2.0,
+                    end_sec: 3.0,
+                    text: "second".into(),
+                },
+            ]
         );
     }
 }

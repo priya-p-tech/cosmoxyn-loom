@@ -517,18 +517,7 @@ pub(crate) fn records_for(
 }
 
 fn live_transcript(project: &Path) -> Option<Vec<TranscriptSegment>> {
-    let transcript = crate::transcription::share_transcript_for_project(project)?;
-    Some(
-        transcript
-            .lines
-            .into_iter()
-            .map(|line| TranscriptSegment {
-                start_sec: line.start_sec,
-                end_sec: line.end_sec,
-                text: line.text,
-            })
-            .collect(),
-    )
+    loom_core::transcript::share_segments_for_project(project)
 }
 
 pub(crate) fn has_transcript(project: &Path) -> bool {

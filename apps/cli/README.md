@@ -6,10 +6,9 @@ machine-readable, and recordings have an explicit start/stop lifecycle.
 
 ## Install
 
-- **From Cap Desktop:** Settings → Command Line → Install CLI (links the bundled binary onto your PATH).
-- **Script:** `curl -fsSL https://cap.so/install-cli.sh | sh` (Windows PowerShell: `irm https://cap.so/install-cli.ps1 | iex`; Command Prompt: `curl.exe -fsSL https://cap.so/install-cli.cmd -o "%TEMP%\cap-install-cli.cmd" && "%TEMP%\cap-install-cli.cmd"`). If Cap Desktop is missing, the script downloads and installs it first.
-
-The desktop app and the CLI share the same binary, so the CLI is always in sync with the installed app.
+In Cosmoxyn Loom the CLI ships inside the app as `cap-cli` (`Cosmoxyn Loom.app/Contents/MacOS/cap-cli` on
+macOS, next to `CosmoxynLoom.exe` on Windows). Call it by that path; it is not linked onto your PATH, so it
+never collides with a Cap install. New versions come with the app installer from the GitHub Releases page.
 
 ## Agent integration
 
@@ -43,21 +42,22 @@ merge the documented local MCP entry for clients that support stdio MCP servers.
 
 ## Authentication
 
-`cap upload` authenticates automatically by **reusing the login Cap Desktop already stored** — if the
-user is signed into the desktop app, there is no key to fetch or set. Check with `cap auth status --json`
-(`{"authenticated":true,"source":"desktop","server":"…","userId":"…"}`); it never prints the secret.
+`cap upload` **reuses the login the Cosmoxyn Loom app already stored** and the YouTube channel connected in
+Settings → YouTube (the refresh token is read from the OS keychain item the app wrote; macOS asks once to
+allow `cap-cli`). Check with `cap auth status --json`; it never prints the secret.
 
-For headless/CI (or to override), set `CAP_API_KEY` to a Cap auth key from Settings. The target server
-is taken from `CAP_SERVER_URL`, else Cap Desktop's configured server, else `https://cap.so`.
+The video goes to YouTube as **Unlisted** with the same resumable upload code as the app's Share button, the
+Cosmoxyn Loom server saves the record, and the command prints the **watch link** `https://<server>/v/<id>`
+(never the YouTube URL). For headless use set `LOOM_API_KEY`. The server is taken from `LOOM_SERVER_URL`,
+else the app's configured server, else the server this build was made for.
 
 ## Environment variables
 
-| Variable                    | Used by                             | Notes                                                                                 |
-| --------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------- |
-| `CAP_API_KEY`               | `upload`                            | Overrides auth with a Cap auth key (Settings). Optional when signed into Cap Desktop. |
-| `CAP_SERVER_URL`            | `upload`                            | Cap server base URL. Defaults to Cap Desktop's server, else `https://cap.so`.         |
-| `CAP_NO_MODIFY_PATH`        | `desktop install-cli`               | Set to skip editing shell profiles / user PATH.                                       |
-| `CAP_DESKTOP_FORCE_INSTALL` | `install-cli.sh`, `install-cli.ps1` | Force the installer script to replace Cap Desktop before linking the CLI.             |
+| Variable             | Used by               | Notes                                                                          |
+| -------------------- | --------------------- | ------------------------------------------------------------------------------ |
+| `LOOM_API_KEY`       | `upload`              | Cosmoxyn Loom API key. Optional when signed into the app. Alias `CAP_API_KEY`. |
+| `LOOM_SERVER_URL`    | `upload`              | Server base URL. Defaults to the app's server. Alias `CAP_SERVER_URL`.         |
+| `CAP_NO_MODIFY_PATH` | `desktop install-cli` | Set to skip editing shell profiles / user PATH.                                |
 
 ## Typical agent workflow
 
@@ -69,7 +69,7 @@ cap record start --screen <id> --json --detach  # start in the background -> {"t
 cap record stop --id <recordingId> --json  # finalize -> {"type":"stopped","path","recordingMetaExists":true}
 cap project validate <path.cap> --json     # confirm the recording is complete before exporting
 cap export <path.cap> --output out.mp4 --json
-cap upload out.mp4 --json                   # -> {"type":"uploaded","id","link"} (auto-auth via Cap Desktop)
+cap upload out.mp4 --json                   # -> {"type":"uploaded","id","link":"…/v/<id>","youtubeVideoId","recordStatus"}
 ```
 
 `cap upload <path.cap> --export --json` will export a project to its default output and upload it in one
@@ -83,8 +83,10 @@ step.
 - `cap targets` (`screens`/`windows`/`cameras`/`mics`) — enumerate capture inputs.
 - `cap project inspect` / `validate` / `config get|set` — inspect and edit `.cap` projects.
 - `cap recordings list` — list `.cap` recordings across Desktop's current, default, and previously used storage folders. Use `--dir <path>` to list only that directory.
-- `cap upload` — upload a `.cap` project or video file and get a shareable link.
-- `cap update` — download and install the latest Cap Desktop bundle, then repair the `cap` shim.
+- `cap upload` — share a `.cap` project or MP4 through YouTube (Unlisted) and get the `/v/<id>` watch link.
+  `--progress` streams `{"type":"progress","phase","percent"}` events; a recording shorter than 1 s is refused;
+  `--video-id` is not supported.
+- `cap update` — print and open the Cosmoxyn Loom releases page; it downloads nothing.
 - `cap doctor` / `version` / `guide` — diagnostics, version info, and the agent capability manifest.
 - `cap automations list` — list the automation rules configured in Cap Desktop that the CLI honors.
 - `cap desktop status|install-cli|uninstall-cli` — manage the `cap` shim on PATH.

@@ -109,16 +109,28 @@ fn build() -> Guide {
         },
         env: vec![
             EnvVar {
+                name: "LOOM_API_KEY",
+                required: false,
+                used_by: "upload",
+                description: "Cosmoxyn Loom API key. Optional when signed into the Cosmoxyn Loom app, which the CLI reuses automatically.",
+            },
+            EnvVar {
+                name: "LOOM_SERVER_URL",
+                required: false,
+                used_by: "upload, auth",
+                description: "Cosmoxyn Loom server base URL. Defaults to the app's server, else the server this build was made for.",
+            },
+            EnvVar {
                 name: "CAP_API_KEY",
                 required: false,
                 used_by: "upload, auth, caps, mcp",
-                description: "Overrides auth (create a CLI API key in the Cap dashboard under Settings -> Account, or use a legacy desktop key). Optional when signed into Cap Desktop, which the CLI reuses automatically.",
+                description: "Alias of LOOM_API_KEY for upload; agent token for the cloud commands.",
             },
             EnvVar {
                 name: "CAP_SERVER_URL",
                 required: false,
                 used_by: "upload, auth login, caps, mcp",
-                description: "Cap server base URL. Defaults to https://cap.so.",
+                description: "Alias of LOOM_SERVER_URL.",
             },
             EnvVar {
                 name: "CAP_AGENT_TOKEN",
@@ -131,12 +143,6 @@ fn build() -> Guide {
                 required: false,
                 used_by: "desktop install-cli",
                 description: "Set to skip editing shell profiles / user PATH during install.",
-            },
-            EnvVar {
-                name: "CAP_DESKTOP_FORCE_INSTALL",
-                required: false,
-                used_by: "install-cli.sh, install-cli.ps1, update",
-                description: "Force the installer scripts to replace Cap Desktop before linking the CLI.",
             },
         ],
         exit_codes: vec![
@@ -224,13 +230,13 @@ fn build() -> Guide {
             ),
             cmd(
                 "upload",
-                "Upload a .cap project or video file; returns a shareable link. Authenticates via Cap Desktop's login or CAP_API_KEY.",
+                "Share a .cap project or MP4 through the YouTube channel connected in Cosmoxyn Loom; returns the /v/<id> watch link. Authenticates via the app's login or LOOM_API_KEY.",
                 OutputMode::SingleJson,
                 &[],
             ),
             cmd(
                 "update",
-                "Download and install the latest Cap Desktop bundle, then repair the `cap` shim.",
+                "Print (and open) the Cosmoxyn Loom releases page; downloads nothing.",
                 OutputMode::SingleJson,
                 &[],
             ),

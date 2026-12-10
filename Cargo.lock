@@ -1108,6 +1108,7 @@ dependencies = [
  "kameo",
  "keyring",
  "libc",
+ "loom-core",
  "open",
  "relative-path",
  "reqwest",
