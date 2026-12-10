@@ -14,6 +14,7 @@ export interface FakeTokenRequest {
 	clientSecret: string | null;
 	redirectUri: string | null;
 	grantType: string | null;
+	codeVerifier: string | null;
 }
 
 export interface FakeGoogleServer {
@@ -59,6 +60,7 @@ export async function startFakeGoogleServer(): Promise<FakeGoogleServer> {
 				clientSecret: form.get("client_secret"),
 				redirectUri: form.get("redirect_uri"),
 				grantType: form.get("grant_type"),
+				codeVerifier: form.get("code_verifier"),
 			});
 			const next = pending ?? Promise.resolve({ status: 400, body: {} });
 			pending = null;

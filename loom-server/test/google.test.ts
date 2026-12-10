@@ -63,9 +63,10 @@ describe("buildGoogleAuthUrl", () => {
 		const url = buildGoogleAuthUrl(loadConfig(testEnv()), {
 			state: "v1.a.b",
 			nonce: "n-1",
+			codeChallenge: "c-1",
 		});
 		expect(url).toBe(
-			"https://accounts.google.com/o/oauth2/v2/auth?client_id=test-client.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fauth%2Fgoogle%2Fcallback&response_type=code&scope=openid%20email%20profile&hd=cosmoxyn.com&state=v1.a.b&nonce=n-1&prompt=select_account&access_type=online",
+			"https://accounts.google.com/o/oauth2/v2/auth?client_id=test-client.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fauth%2Fgoogle%2Fcallback&response_type=code&scope=openid%20email%20profile&hd=cosmoxyn.com&state=v1.a.b&nonce=n-1&prompt=select_account&access_type=online&code_challenge=c-1&code_challenge_method=S256",
 		);
 	});
 });
@@ -73,7 +74,10 @@ describe("buildGoogleAuthUrl", () => {
 describe("HttpGoogleClient", () => {
 	it("exchanges a code and returns the verified identity", async () => {
 		fake.nextIdToken(claims());
-		const identity = await new HttpGoogleClient(config).exchangeCode("c-1");
+		const identity = await new HttpGoogleClient(config).exchangeCode(
+			"c-1",
+			"v-1",
+		);
 		expect(identity).toEqual({
 			sub: "1234567890",
 			email: "ana@cosmoxyn.com",
@@ -90,8 +94,15 @@ describe("HttpGoogleClient", () => {
 				clientSecret: "test-secret",
 				redirectUri: "http://localhost:8080/auth/google/callback",
 				grantType: "authorization_code",
+				codeVerifier: "v-1",
 			},
 		]);
+	});
+
+	it("sends no code_verifier when none is given", async () => {
+		fake.nextIdToken(claims());
+		await new HttpGoogleClient(config).exchangeCode("c-3");
+		expect(fake.requests[0]?.codeVerifier).toBeNull();
 	});
 
 	it("maps missing optional claims to null and a non-true email_verified to false", async () => {

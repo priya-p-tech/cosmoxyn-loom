@@ -12,7 +12,7 @@ export interface GoogleIdentity {
 }
 
 export interface GoogleClient {
-	exchangeCode(code: string): Promise<GoogleIdentity>;
+	exchangeCode(code: string, codeVerifier?: string): Promise<GoogleIdentity>;
 }
 
 export type GoogleFailure =
@@ -49,7 +49,11 @@ type GoogleConfig = Pick<
 
 export function buildGoogleAuthUrl(
 	config: GoogleConfig,
-	{ state, nonce }: { state: string; nonce: string },
+	{
+		state,
+		nonce,
+		codeChallenge,
+	}: { state: string; nonce: string; codeChallenge: string },
 ): string {
 	const query = new URLSearchParams({
 		client_id: config.googleWebClientId,
@@ -61,6 +65,8 @@ export function buildGoogleAuthUrl(
 		nonce,
 		prompt: "select_account",
 		access_type: "online",
+		code_challenge: codeChallenge,
+		code_challenge_method: "S256",
 	});
 	return `${config.googleAuthUrl}?${query.toString().replaceAll("+", "%20")}`;
 }
@@ -97,7 +103,18 @@ export class HttpGoogleClient implements GoogleClient {
 		this.jwks = createRemoteJWKSet(new URL(config.googleJwksUrl));
 	}
 
-	private async requestIdToken(code: string): Promise<string> {
+	private async requestIdToken(
+		code: string,
+		codeVerifier: string | undefined,
+	): Promise<string> {
+		const form = new URLSearchParams({
+			code,
+			client_id: this.config.googleWebClientId,
+			client_secret: this.config.googleWebClientSecret,
+			redirect_uri: this.config.redirectUri,
+			grant_type: "authorization_code",
+		});
+		if (codeVerifier !== undefined) form.set("code_verifier", codeVerifier);
 		let response: Response;
 		try {
 			response = await fetch(this.config.googleTokenUrl, {
@@ -106,13 +123,7 @@ export class HttpGoogleClient implements GoogleClient {
 					"content-type": "application/x-www-form-urlencoded",
 					accept: "application/json",
 				},
-				body: new URLSearchParams({
-					code,
-					client_id: this.config.googleWebClientId,
-					client_secret: this.config.googleWebClientSecret,
-					redirect_uri: this.config.redirectUri,
-					grant_type: "authorization_code",
-				}),
+				body: form,
 				signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
 			});
 		} catch (error) {
@@ -138,8 +149,11 @@ export class HttpGoogleClient implements GoogleClient {
 		return idToken;
 	}
 
-	async exchangeCode(code: string): Promise<GoogleIdentity> {
-		const idToken = await this.requestIdToken(code);
+	async exchangeCode(
+		code: string,
+		codeVerifier?: string,
+	): Promise<GoogleIdentity> {
+		const idToken = await this.requestIdToken(code, codeVerifier);
 		let payload: JWTPayload;
 		try {
 			({ payload } = await jwtVerify(idToken, this.jwks, {

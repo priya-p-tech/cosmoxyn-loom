@@ -29,6 +29,7 @@ interface PendingCode {
 	hd: string;
 	emailVerified: boolean;
 	name: string;
+	codeChallenge: string;
 }
 
 function token(prefix: string): string {
@@ -71,7 +72,14 @@ function redirect(response: ServerResponse, location: string) {
 }
 
 function chooserPage(query: URLSearchParams): string {
-	const hidden = ["client_id", "redirect_uri", "state", "nonce"]
+	const hidden = [
+		"client_id",
+		"redirect_uri",
+		"state",
+		"nonce",
+		"code_challenge",
+		"code_challenge_method",
+	]
 		.map(
 			(name) =>
 				`<input type="hidden" name="${name}" value="${escapeHtml(query.get(name) ?? "")}">`,
@@ -103,6 +111,12 @@ export async function startFakeGoogle(
 			if (url.searchParams.get("client_id") !== options.clientId) {
 				return send(response, 400, "text/plain", "unknown client");
 			}
+			if (
+				url.searchParams.has("code_challenge") &&
+				url.searchParams.get("code_challenge_method") !== "S256"
+			) {
+				return send(response, 400, "text/plain", "unsupported PKCE method");
+			}
 			return send(
 				response,
 				200,
@@ -133,6 +147,7 @@ export async function startFakeGoogle(
 				hd: form.get("hd") ?? "",
 				emailVerified: form.get("email_verified") === "1",
 				name: form.get("name") ?? "",
+				codeChallenge: form.get("code_challenge") ?? "",
 			});
 			return redirect(response, withParams(redirectUri, { code, state }));
 		}
@@ -146,7 +161,11 @@ export async function startFakeGoogle(
 				form.get("client_id") !== options.clientId ||
 				form.get("client_secret") !== options.clientSecret ||
 				form.get("redirect_uri") !== pending.redirectUri ||
-				form.get("grant_type") !== "authorization_code"
+				form.get("grant_type") !== "authorization_code" ||
+				(pending.codeChallenge !== "" &&
+					createHash("sha256")
+						.update(form.get("code_verifier") ?? "")
+						.digest("base64url") !== pending.codeChallenge)
 			) {
 				return send(
 					response,

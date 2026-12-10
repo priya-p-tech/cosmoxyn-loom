@@ -15,7 +15,7 @@ import {
 import type { Clock } from "../clock.js";
 import type { Config } from "../config.js";
 import { collections, type UserDoc } from "../db.js";
-import { randomToken } from "../security/crypto.js";
+import { pkceChallenge, randomToken } from "../security/crypto.js";
 import { AUTH_PAGE_CSP } from "../security/headers.js";
 import {
 	createState,
@@ -141,9 +141,11 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 	) {
 		const now = clock.now();
 		const nonce = randomToken(16);
+		const codeVerifier = randomToken(32);
 		await c.oauthStates.insertOne({
 			_id: nonce,
 			kind: fields.k,
+			codeVerifier,
 			createdAt: now,
 			expiresAt: new Date(now.getTime() + STATE_MAX_AGE_SEC * 1000),
 		});
@@ -159,7 +161,14 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 			maxAge: STATE_MAX_AGE_SEC,
 			secure: config.cookieSecure,
 		});
-		return sendRedirect(reply, buildGoogleAuthUrl(config, { state, nonce }));
+		return sendRedirect(
+			reply,
+			buildGoogleAuthUrl(config, {
+				state,
+				nonce,
+				codeChallenge: pkceChallenge(codeVerifier),
+			}),
+		);
 	}
 
 	async function upsertUser(
@@ -296,7 +305,7 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 
 		let identity: GoogleIdentity;
 		try {
-			identity = await google.exchangeCode(query.code);
+			identity = await google.exchangeCode(query.code, consumed.codeVerifier);
 		} catch (error) {
 			request.log.warn(
 				{

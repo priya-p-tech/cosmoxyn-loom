@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { collections } from "../src/db.js";
@@ -54,6 +55,79 @@ function expectNoStore(headers: Record<string, unknown>) {
 	expect(headers["cache-control"]).toBe("no-store");
 	expect(headers["referrer-policy"]).toBe("no-referrer");
 }
+
+function s256(verifier: string): string {
+	return createHash("sha256").update(verifier).digest("base64url");
+}
+
+describe("PKCE on the Google code exchange", () => {
+	it.each([
+		["desktop", () => startDesktopSignIn(t)],
+		["web", () => startWebSignIn(t)],
+	])(
+		"%s sign-in sends an S256 challenge and the matching verifier",
+		async (_kind, begin) => {
+			const first = await begin();
+			const second = await begin();
+			const challenge = first.location.searchParams.get("code_challenge");
+			expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+			expect(first.location.searchParams.get("code_challenge_method")).toBe(
+				"S256",
+			);
+			expect(second.location.searchParams.get("code_challenge")).not.toBe(
+				challenge,
+			);
+			const row = await collections(t.db).oauthStates.findOne({
+				_id: first.nonce,
+			});
+			const verifier = row?.codeVerifier;
+			expect(verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+			expect(first.response.headers.location).not.toContain(String(verifier));
+			expect(first.state).not.toContain(String(verifier));
+
+			t.google.verifiers.length = 0;
+			const result = await completeSignIn(t, first);
+			expect(result.response.statusCode).toBe(302);
+			expect(t.google.verifiers).toEqual([verifier]);
+			expect(s256(String(verifier))).toBe(challenge);
+		},
+	);
+
+	it("refuses the sign-in when Google rejects the verifier", async () => {
+		const start = await startWebSignIn(t);
+		const code = t.google.issue(
+			{ email: "ana@cosmoxyn.com", nonce: start.nonce },
+			s256("a-different-verifier"),
+		);
+		const response = await t.app.inject({
+			method: "GET",
+			url: callbackUrl({ code, state: start.state }),
+			headers: { cookie: start.cookie },
+		});
+		expect(response.statusCode).toBe(502);
+		expect(await counts()).toEqual({ users: 0, keys: 0, sessions: 0 });
+	});
+
+	it("still completes a sign-in started before PKCE (no stored verifier)", async () => {
+		const start = await startDesktopSignIn(t);
+		await collections(t.db).oauthStates.updateOne(
+			{ _id: start.nonce },
+			{ $unset: { codeVerifier: "" } },
+		);
+		const code = t.google.issue({
+			email: "ana@cosmoxyn.com",
+			nonce: start.nonce,
+		});
+		t.google.verifiers.length = 0;
+		const response = await t.app.inject({
+			method: "GET",
+			url: callbackUrl({ code, state: start.state }),
+			headers: { cookie: start.cookie },
+		});
+		expect(response.statusCode).toBe(302);
+		expect(t.google.verifiers).toEqual([undefined]);
+	});
+});
 
 describe("GET /api/desktop/session/request (SV-03)", () => {
 	it("redirects to Google with every required parameter and a valid state", async () => {

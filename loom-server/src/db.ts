@@ -35,6 +35,7 @@ export interface WebSessionDoc {
 export interface OAuthStateDoc {
 	_id: string;
 	kind: "desktop" | "web";
+	codeVerifier?: string;
 	createdAt: Date;
 	expiresAt: Date;
 }

@@ -97,7 +97,10 @@ export async function completeSignIn(
 	};
 	if (options.name !== undefined) claims.name = options.name;
 	if (options.sub !== undefined) claims.sub = options.sub;
-	const code = t.google.issue(claims);
+	const code = t.google.issue(
+		claims,
+		start.location.searchParams.get("code_challenge"),
+	);
 	const response = await t.app.inject({
 		method: "GET",
 		url: callbackUrl({ code, state: start.state }),
