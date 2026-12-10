@@ -1105,3 +1105,101 @@ fn session_connections_store_save_clear_and_mark() {
     assert!(store.clear());
     assert!(store.current().is_none());
 }
+
+fn key_checks(rig: &Rig) -> usize {
+    rig.server
+        .requests()
+        .iter()
+        .filter(|request| request.method == "GET" && request.path() == "/api/me")
+        .count()
+}
+
+#[test]
+fn a_revoked_key_is_refused_before_any_youtube_request() {
+    rt().block_on(async {
+        let rig = Rig::start(Script::default()).await;
+        let project = new_project(&rig, "revoked", 700_000);
+        let mut revoked = request(&rig, &project);
+        revoked.api_key = "k-revoked".into();
+        let error = upload_and_record(
+            &context(&rig, Some("refresh-saved")),
+            &revoked,
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, ShareError::NotSignedIn);
+        assert_eq!(key_checks(&rig), 1);
+        assert!(rig.google.requests().is_empty());
+        assert!(fake::lock(&rig.server_state).posts.is_empty());
+        assert!(!project.join(state::STATE_FILE).exists());
+
+        let outcome = upload_and_record(
+            &context(&rig, Some("refresh-saved")),
+            &request(&rig, &project),
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(key_checks(&rig), 2);
+        assert_eq!(fake::lock(&rig.google_state).completed().len(), 1);
+        assert_eq!(outcome.watch_id, "w1");
+    });
+}
+
+#[test]
+fn a_key_check_that_gets_no_clear_answer_still_uploads() {
+    rt().block_on(async {
+        let rig = Rig::start(Script::default()).await;
+        let project = new_project(&rig, "asleep", 700_000);
+        fake::lock(&rig.server_state).fail_with = Some(503);
+        let error = upload_and_record(
+            &context(&rig, Some("refresh-saved")),
+            &request(&rig, &project),
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ShareError::ServerPending(_)), "{error:?}");
+        assert_eq!(key_checks(&rig), 1);
+        assert_eq!(fake::lock(&rig.google_state).completed().len(), 1);
+    });
+}
+
+#[test]
+fn a_video_already_on_youtube_skips_the_key_check() {
+    rt().block_on(async {
+        let rig = Rig::start(Script::default()).await;
+        let project = new_project(&rig, "held", 700_000);
+        fake::lock(&rig.server_state).fail_with = Some(503);
+        upload_and_record(
+            &context(&rig, Some("refresh-saved")),
+            &request(&rig, &project),
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+        fake::lock(&rig.server_state).fail_with = None;
+        let checks = key_checks(&rig);
+
+        let mut revoked = request(&rig, &project);
+        revoked.api_key = "k-revoked".into();
+        let error = upload_and_record(
+            &context(&rig, Some("refresh-saved")),
+            &revoked,
+            &Stop::default(),
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&error, ShareError::ServerPending(stored) if stored.code == "signed_out"),
+            "{error:?}"
+        );
+        assert_eq!(key_checks(&rig), checks);
+    });
+}

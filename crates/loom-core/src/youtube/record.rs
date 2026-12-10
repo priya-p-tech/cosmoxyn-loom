@@ -202,6 +202,24 @@ impl RecordApi {
         self
     }
 
+    pub async fn check_key(&self, timeout: Duration) -> Result<(), RecordError> {
+        let response = self
+            .http
+            .get(format!("{}/api/me", self.base))
+            .timeout(timeout)
+            .bearer_auth(&self.key)
+            .send()
+            .await
+            .map_err(|error| RecordError::Unavailable(network_kind(&error).to_string()))?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            401 => Err(RecordError::SignedOut),
+            429 => Err(RecordError::RateLimited),
+            status @ 502..=504 => Err(RecordError::Unavailable(format!("HTTP {status}"))),
+            status => Err(RecordError::Server(status)),
+        }
+    }
+
     pub async fn create_video(&self, video: &NewVideo) -> Result<CreatedVideo, RecordError> {
         let response = self
             .http

@@ -162,3 +162,15 @@ test("POST /api/videos needs the key, validates and is idempotent per YouTube id
 	assert.equal((await again.json()).id, video.id);
 	assert.equal(mock.lastRecord().youtubeVideoId, "zzzzzzzzzz1");
 });
+
+test("GET /api/me answers the key check like the server, without a problem", async () => {
+	const problems = mock.state.problems.length;
+	const keyChecks = mock.state.keyChecks;
+	const me = (headers) => fetch(`${mock.base}/api/me`, { headers });
+	const ok = await me(serverAuth);
+	assert.equal(ok.status, 200);
+	assert.equal(typeof (await ok.json()).email, "string");
+	assert.equal((await me({ Authorization: "Bearer k-revoked" })).status, 401);
+	assert.equal(mock.state.keyChecks, keyChecks + 2);
+	assert.equal(mock.state.problems.length, problems);
+});

@@ -1785,6 +1785,7 @@ mod mock_youtube {
         pub status_queries: usize,
         pub record: Value,
         pub records: usize,
+        pub key_checks: usize,
         pub record_status: Option<u16>,
         pub hold_puts: bool,
         pub put_started: bool,
@@ -1918,6 +1919,20 @@ mod mock_youtube {
                     seen.problems.push(format!("content-range {range}"));
                 }
                 reply(stream, 200, &[], &json!({ "id": VIDEO_ID }).to_string());
+            }
+            ("GET", "/api/me") => {
+                seen.key_checks += 1;
+                if bearer == format!("Bearer {API_KEY}") {
+                    let body = json!({ "id": "u1", "name": "Ana", "email": "ana@cosmoxyn.com", "imageUrl": null });
+                    reply(stream, 200, &[], &body.to_string());
+                } else {
+                    reply(
+                        stream,
+                        401,
+                        &[],
+                        &json!({ "error": "unauthorized" }).to_string(),
+                    );
+                }
             }
             ("POST", "/api/videos") => {
                 if bearer != format!("Bearer {API_KEY}") {
@@ -2475,4 +2490,46 @@ fn upload_trace_logs_never_carry_tokens_the_key_the_session_url_or_the_transcrip
             );
         }
     }
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_with_a_revoked_key_stops_before_youtube() {
+    let mock = mock_youtube::start();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = dir.path().join("demo.cap");
+    write_single_segment_meta(&project);
+    write_test_media_frames(&project.join("output").join("result.mp4"), 60);
+
+    let output = mock_upload(dir.path(), &mock, tmp.path())
+        .env("LOOM_API_KEY", "k-revoked")
+        .args(["upload"])
+        .arg(&project)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "Not signed in to Cosmoxyn Loom. Open the app and click Sign in."
+    );
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(seen.key_checks, 1);
+    assert_eq!(seen.inserts, 0);
+    assert_eq!(seen.uploaded, 0);
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    drop(seen);
+    assert!(!project.join("loom-upload.json").exists());
+
+    let again = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "stderr: {}", stderr(&again));
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(seen.key_checks, 2);
+    assert_eq!(seen.inserts, 1);
+    assert_eq!(seen.records, 1);
 }

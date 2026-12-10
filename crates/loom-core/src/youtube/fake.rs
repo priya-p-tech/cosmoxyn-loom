@@ -441,6 +441,10 @@ fn loom_server(state: &mut FakeServerState, request: &Request) -> Reply {
     }
     match (request.method.as_str(), request.path()) {
         ("POST", "/api/videos") => create_video(state, request),
+        ("GET", "/api/me") => Reply::json(
+            200,
+            json!({ "id": "u1", "name": "Ana", "email": "ana@cosmoxyn.com", "imageUrl": null }),
+        ),
         _ => Reply::json(404, json!({ "error": "not_found" })),
     }
 }

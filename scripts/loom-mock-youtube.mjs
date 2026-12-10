@@ -128,6 +128,7 @@ export async function startMockYouTube({
 		sessions: new Map(),
 		puts: [],
 		records: [],
+		keyChecks: 0,
 		problems: [],
 	};
 	let base = "";
@@ -237,6 +238,18 @@ export async function startMockYouTube({
 					? { Range: `bytes=0-${session.received - 1}` }
 					: {};
 			return send(response, 308, "", headers);
+		}
+		if (route === "GET /api/me") {
+			state.keyChecks += 1;
+			if (!authorized(request, apiKey)) {
+				return send(response, 401, { error: "unauthorized" });
+			}
+			return send(response, 200, {
+				id: "mock-user",
+				name: "Mock User",
+				email: "mock@cosmoxyn.com",
+				imageUrl: null,
+			});
 		}
 		if (route === "POST /api/videos") {
 			if (!authorized(request, apiKey)) {

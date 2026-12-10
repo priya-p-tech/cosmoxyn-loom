@@ -21,6 +21,7 @@ use crate::{
 
 pub const MIN_DURATION_SECS: f64 = 1.0;
 const LIVE_RENDER_MS: i64 = 30 * 60 * 1000;
+const KEY_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 const NOT_SIGNED_IN: &str = "Not signed in to Cosmoxyn Loom. Open the app and click Sign in.";
 const NOT_CONNECTED: &str =
@@ -284,6 +285,14 @@ pub async fn upload_and_record(
     if request.api_key.trim().is_empty() || request.server_url.trim().is_empty() {
         return Err(ShareError::NotSignedIn);
     }
+    if !holds_youtube_video(&request.project)
+        && RecordApi::new(&request.server_url, &request.api_key)
+            .check_key(KEY_CHECK_TIMEOUT)
+            .await
+            == Err(RecordError::SignedOut)
+    {
+        return Err(ShareError::NotSignedIn);
+    }
     if let Plan::Done(outcome) = prepare(context, request).await? {
         return Ok(outcome);
     }
@@ -315,6 +324,12 @@ pub async fn upload_and_record(
         Err(JobError::Failed(error)) => Err(ShareError::Failed(error)),
         Err(JobError::ServerPending(error)) => Err(ShareError::ServerPending(error)),
     }
+}
+
+fn holds_youtube_video(project: &Path) -> bool {
+    state::read(project).ok().flatten().is_some_and(|upload| {
+        upload.youtube.video_id.is_some() || upload.server.watch_url.is_some()
+    })
 }
 
 fn outcome_from_state(project: &Path) -> Option<ShareOutcome> {
