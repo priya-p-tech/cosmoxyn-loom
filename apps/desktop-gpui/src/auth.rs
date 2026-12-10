@@ -72,6 +72,21 @@ const CALLBACK_LINGER: Duration = Duration::from_secs(30);
 
 const NOT_FOUND_HTML: &str = "<!DOCTYPE html><html><body>Not found</body></html>";
 
+const STATE_MISMATCH_HTML: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Sign-in not accepted — Cosmoxyn Loom</title>
+</head>
+<body>
+  <h1>This sign-in link is not for this app</h1>
+  <p>Start sign-in again from Cosmoxyn Loom.</p>
+</body>
+</html>
+"#;
+
+const SIGN_IN_STATE_BYTES: usize = 32;
+
 static DEEP_LINK: OnceLock<Mutex<Option<DeepLinkSlot>>> = OnceLock::new();
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -131,10 +146,38 @@ pub struct SignInSession {
     callback: Arc<CallbackControl>,
 }
 
-#[derive(Default)]
 struct CallbackControl {
     stop: AtomicBool,
     completed: AtomicBool,
+    expected_state: Mutex<Option<String>>,
+}
+
+impl CallbackControl {
+    fn new(state: String) -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            completed: AtomicBool::new(false),
+            expected_state: Mutex::new(Some(state)),
+        }
+    }
+
+    fn expected_state(&self) -> Option<String> {
+        self.expected_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn clear_state(&self) {
+        *self
+            .expected_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
+    }
+
+    fn accepts(&self, url: &str) -> bool {
+        callback_state_matches(url, self.expected_state().as_deref())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,11 +189,15 @@ pub enum SignInWaitError {
 /// and the browser URL that leads back to either. Dropping the session tears
 /// both down. Call it only once the server is awake and the browser is about
 /// to open: until then nothing legitimate can call back, and an armed
-/// callback would accept another account's key from any local page.
-pub fn begin_sign_in(server: &str) -> SignInSession {
+/// callback would accept another account's key from any local page. Both
+/// callbacks also need the attempt's random `state`, which the server echoes
+/// (D141), so a planted callback without it is refused.
+pub fn begin_sign_in(server: &str) -> std::io::Result<SignInSession> {
+    let state = loom_core::youtube::oauth::random_urlsafe(SIGN_IN_STATE_BYTES)
+        .map_err(|_| std::io::Error::other("no secure random source"))?;
     let local_only = should_use_local_server_session(server);
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-    let callback = Arc::new(CallbackControl::default());
+    let callback = Arc::new(CallbackControl::new(state.clone()));
 
     // Without a port the server redirects straight to the app link scheme's
     // deep link, so a failed bind degrades to the deep-link path instead of
@@ -173,16 +220,21 @@ pub fn begin_sign_in(server: &str) -> SignInSession {
         tx: deep_tx,
     });
 
-    SignInSession {
-        url: sign_in_request_url(server, local.as_ref().map(|local| local.port), local_only),
+    Ok(SignInSession {
+        url: sign_in_request_url(
+            server,
+            local.as_ref().map(|local| local.port),
+            local_only,
+            &state,
+        ),
         id,
         local: local.map(|local| local.complete),
         deep: deep_rx,
         callback,
-    }
+    })
 }
 
-fn sign_in_request_url(server: &str, port: Option<u16>, local_only: bool) -> String {
+fn sign_in_request_url(server: &str, port: Option<u16>, local_only: bool, state: &str) -> String {
     let mut url = format!("{server}/api/desktop/session/request?type=api_key");
     if let Some(port) = port {
         url.push_str(&format!("&port={port}"));
@@ -192,6 +244,7 @@ fn sign_in_request_url(server: &str, port: Option<u16>, local_only: bool) -> Str
     } else {
         "&platform=desktop"
     });
+    url.push_str(&format!("&state={state}"));
     url
 }
 
@@ -216,7 +269,12 @@ impl SignInSession {
                 match self.deep.recv_async().await {
                     Ok(url) => {
                         if let Some(params) = parse_auth_params(&url) {
-                            break params;
+                            if self.callback.accepts(&url) {
+                                break params;
+                            }
+                            tracing::warn!(
+                                "sign-in deep link ignored: its state is missing or does not match"
+                            );
                         }
                     }
                     Err(_) => std::future::pending::<()>().await,
@@ -239,6 +297,7 @@ impl SignInSession {
 
 impl Drop for SignInSession {
     fn drop(&mut self) {
+        self.callback.clear_state();
         if !self.callback.completed.load(Ordering::Acquire) {
             self.callback.stop.store(true, Ordering::Release);
         }
@@ -695,14 +754,14 @@ fn start_local_callback(control: Arc<CallbackControl>) -> std::io::Result<LocalC
     let (tx, rx) = flume::bounded(1);
     std::thread::Builder::new()
         .name("cap-sign-in-callback".into())
-        .spawn(move || serve_local_callback(listener, port, &control, &tx))?;
+        .spawn(move || serve_local_callback(listener, port, control, &tx))?;
     Ok(LocalCallback { port, complete: rx })
 }
 
 fn serve_local_callback(
     listener: TcpListener,
     port: u16,
-    control: &CallbackControl,
+    control: Arc<CallbackControl>,
     tx: &flume::Sender<AuthParams>,
 ) {
     let started = Instant::now();
@@ -731,10 +790,11 @@ fn serve_local_callback(
                 active.fetch_add(1, Ordering::AcqRel);
                 let tx = tx.clone();
                 let connection_active = active.clone();
+                let control = control.clone();
                 let spawned = std::thread::Builder::new()
                     .name("cap-sign-in-request".into())
                     .spawn(move || {
-                        handle_callback_connection(stream, port, &tx);
+                        handle_callback_connection(stream, port, &control, &tx);
                         connection_active.fetch_sub(1, Ordering::AcqRel);
                     });
                 if let Err(error) = spawned {
@@ -753,7 +813,12 @@ fn serve_local_callback(
     }
 }
 
-fn handle_callback_connection(mut stream: TcpStream, port: u16, tx: &flume::Sender<AuthParams>) {
+fn handle_callback_connection(
+    mut stream: TcpStream,
+    port: u16,
+    control: &CallbackControl,
+    tx: &flume::Sender<AuthParams>,
+) {
     // BSD sockets inherit O_NONBLOCK from the listener, so on macOS a stream
     // accepted from the non-blocking listener reads WouldBlock until the
     // browser's request bytes land. Treating that as a failed read dropped the
@@ -772,15 +837,18 @@ fn handle_callback_connection(mut stream: TcpStream, port: u16, tx: &flume::Send
     let Some(target) = read_request_target(&mut stream, deadline) else {
         return;
     };
-    let params = parse_auth_params(&format!("http://127.0.0.1:{port}{target}"));
-    let (status, body) = if params.is_some() {
-        ("200 OK", CALLBACK_HTML)
-    } else {
-        ("404 Not Found", NOT_FOUND_HTML)
+    let url = format!("http://127.0.0.1:{port}{target}");
+    let (status, body) = match parse_auth_params(&url) {
+        None => ("404 Not Found", NOT_FOUND_HTML),
+        Some(_) if !control.accepts(&url) => {
+            tracing::warn!("sign-in callback refused: its state is missing or does not match");
+            ("400 Bad Request", STATE_MISMATCH_HTML)
+        }
+        Some(params) => {
+            let _ = tx.try_send(params);
+            ("200 OK", CALLBACK_HTML)
+        }
     };
-    if let Some(params) = params {
-        let _ = tx.try_send(params);
-    }
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -865,6 +933,18 @@ pub fn parse_auth_params(url: &str) -> Option<AuthParams> {
     None
 }
 
+fn callback_state_matches(url: &str, expected: Option<&str>) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    query_map(&parsed).get("state").is_some_and(|state| {
+        loom_core::youtube::oauth::constant_time_eq(state.as_bytes(), expected.as_bytes())
+    })
+}
+
 fn query_map(url: &reqwest::Url) -> HashMap<String, String> {
     url.query_pairs()
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
@@ -880,6 +960,8 @@ mod sign_in_contract_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEST_STATE: &str = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_ABCDE";
 
     #[test]
     fn parses_api_key_callback() {
@@ -926,7 +1008,7 @@ mod tests {
 
     #[test]
     fn loopback_callback_survives_a_slow_browser_and_keeps_serving() {
-        let control = Arc::new(CallbackControl::default());
+        let control = Arc::new(CallbackControl::new(TEST_STATE.into()));
         let local = start_local_callback(control.clone()).unwrap();
 
         let unrelated = request(
@@ -940,7 +1022,9 @@ mod tests {
         let callback = request(
             local.port,
             Duration::from_millis(300),
-            "GET /?type=api_key&api_key=key-1&user_id=user-1 HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\n\r\n",
+            &format!(
+                "GET /?type=api_key&api_key=key-1&user_id=user-1&state={TEST_STATE} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\n\r\n"
+            ),
         );
         assert!(callback.starts_with("HTTP/1.1 200"), "{callback}");
         assert!(callback.contains("signed in"));
@@ -956,7 +1040,9 @@ mod tests {
         let fallback = request(
             local.port,
             Duration::ZERO,
-            "GET /?type=api_key&api_key=key-1&user_id=user-1 HTTP/1.1\r\n\r\n",
+            &format!(
+                "GET /?type=api_key&api_key=key-1&user_id=user-1&state={TEST_STATE} HTTP/1.1\r\n\r\n"
+            ),
         );
         assert!(fallback.starts_with("HTTP/1.1 200"), "{fallback}");
         control.stop.store(true, Ordering::Release);
@@ -986,14 +1072,18 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_url_omits_a_missing_port() {
+    fn sign_in_url_omits_a_missing_port_and_ends_with_the_state() {
         assert_eq!(
-            sign_in_request_url("https://loom.example.test", Some(4280), false),
-            "https://loom.example.test/api/desktop/session/request?type=api_key&port=4280&platform=desktop"
+            sign_in_request_url("https://loom.example.test", Some(4280), false, TEST_STATE),
+            format!(
+                "https://loom.example.test/api/desktop/session/request?type=api_key&port=4280&platform=desktop&state={TEST_STATE}"
+            )
         );
         assert_eq!(
-            sign_in_request_url("http://localhost:3000", None, true),
-            "http://localhost:3000/api/desktop/session/request?type=api_key&platform=web"
+            sign_in_request_url("http://localhost:3000", None, true, TEST_STATE),
+            format!(
+                "http://localhost:3000/api/desktop/session/request?type=api_key&platform=web&state={TEST_STATE}"
+            )
         );
     }
 
@@ -1008,7 +1098,7 @@ mod tests {
             id: u64::MAX - 1,
             local: None,
             deep: old_rx,
-            callback: Arc::new(CallbackControl::default()),
+            callback: Arc::new(CallbackControl::new(TEST_STATE.into())),
         };
         drop(old_tx);
         let (new_tx, new_rx) = flume::bounded(1);
@@ -1313,7 +1403,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         *deep_link_slot().lock().unwrap() = None;
-        let session = begin_sign_in("http://127.0.0.1:9");
+        let session = begin_sign_in("http://127.0.0.1:9").unwrap();
         assert!(deep_link_armed());
         let port = reqwest::Url::parse(&session.url)
             .unwrap()
@@ -1336,7 +1426,7 @@ mod tests {
         let _guard = DEEP_LINK_TEST_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let session = begin_sign_in("https://woken.example.test");
+        let session = begin_sign_in("https://woken.example.test").unwrap();
         assert!(
             session.url.starts_with(
                 "https://woken.example.test/api/desktop/session/request?type=api_key&port="
@@ -1388,7 +1478,7 @@ mod tests {
 
     #[test]
     fn the_loopback_callback_answers_404_without_credentials_and_stays_open() {
-        let control = Arc::new(CallbackControl::default());
+        let control = Arc::new(CallbackControl::new(TEST_STATE.into()));
         let local = start_local_callback(control.clone()).unwrap();
         for target in ["/", "/?api_key=k", "/?user_id=u", "/?state=x"] {
             let response = request(
@@ -1439,6 +1529,213 @@ mod tests {
     #[test]
     fn ignores_unrelated_urls() {
         assert!(parse_auth_params("http://127.0.0.1:1/health").is_none());
+    }
+
+    fn state_of(url: &str) -> String {
+        reqwest::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .map(|(_, state)| state.into_owned())
+            .expect("state")
+    }
+
+    fn port_of(url: &str) -> u16 {
+        reqwest::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "port")
+            .and_then(|(_, port)| port.parse().ok())
+            .expect("loopback port")
+    }
+
+    fn get(port: u16, target: &str) -> String {
+        request(
+            port,
+            Duration::ZERO,
+            &format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        )
+    }
+
+    #[test]
+    fn each_sign_in_attempt_sends_its_own_256_bit_state() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let first = begin_sign_in("http://127.0.0.1:9").unwrap();
+        let first_state = state_of(&first.url);
+        drop(first);
+        let second = begin_sign_in("http://127.0.0.1:9").unwrap();
+        let second_state = state_of(&second.url);
+        drop(second);
+        for state in [&first_state, &second_state] {
+            assert_eq!(state.len(), 43, "{state}");
+            assert!(
+                state
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+                "{state}"
+            );
+        }
+        assert_ne!(first_state, second_state);
+    }
+
+    #[test]
+    fn callback_state_is_compared_exactly() {
+        let state = Some(TEST_STATE);
+        let url = |query: &str| format!("http://127.0.0.1:1/?api_key=k&user_id=u{query}");
+        assert!(callback_state_matches(
+            &url(&format!("&state={TEST_STATE}")),
+            state
+        ));
+        assert!(!callback_state_matches(&url(""), state));
+        assert!(!callback_state_matches(&url("&state="), state));
+        assert!(!callback_state_matches(
+            &url(&format!("&state={}", &TEST_STATE[1..])),
+            state
+        ));
+        assert!(!callback_state_matches(
+            &url(&format!("&state={TEST_STATE}x")),
+            state
+        ));
+        let mut flipped = TEST_STATE.to_string();
+        flipped.replace_range(0..1, "B");
+        assert!(!callback_state_matches(
+            &url(&format!("&state={flipped}")),
+            state
+        ));
+        assert!(!callback_state_matches(
+            &url(&format!("&state={TEST_STATE}")),
+            None
+        ));
+        assert!(!callback_state_matches("not a url", state));
+    }
+
+    #[test]
+    fn the_loopback_refuses_a_missing_or_wrong_state_and_keeps_waiting() {
+        let control = Arc::new(CallbackControl::new(TEST_STATE.into()));
+        let local = start_local_callback(control.clone()).unwrap();
+        let (logs, _logs_guard) = crate::loom_mock::LogCapture::start();
+        for target in [
+            "/?type=api_key&api_key=planted-key&user_id=planted-user".to_string(),
+            "/?type=api_key&api_key=planted-key&user_id=planted-user&state=".to_string(),
+            "/?type=api_key&api_key=planted-key&user_id=planted-user&state=wrong-state-value-000000000000000000000000".to_string(),
+            format!("/?type=api_key&api_key=planted-key&user_id=planted-user&state={TEST_STATE}x"),
+        ] {
+            let response = get(local.port, &target);
+            assert!(response.starts_with("HTTP/1.1 400"), "{target}: {response}");
+            assert!(response.contains("Cache-Control: no-store"), "{response}");
+            assert!(!response.contains("signed in"), "{response}");
+        }
+        assert!(local.complete.try_recv().is_err());
+
+        let accepted = get(
+            local.port,
+            &format!("/?type=api_key&api_key=key-1&user_id=user-1&state={TEST_STATE}"),
+        );
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        assert_eq!(
+            local.complete.recv_timeout(Duration::from_secs(5)).unwrap(),
+            AuthParams::ApiKey {
+                api_key: "key-1".into(),
+                user_id: "user-1".into(),
+            }
+        );
+        control.stop.store(true, Ordering::Release);
+        logs.assert_never_logged(&[
+            "planted-key".into(),
+            "planted-user".into(),
+            "wrong-state-value".into(),
+            TEST_STATE.into(),
+        ]);
+    }
+
+    #[test]
+    fn a_session_accepts_only_its_own_state_on_the_loopback() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session = begin_sign_in("http://127.0.0.1:9").unwrap();
+        let port = port_of(&session.url);
+        let state = state_of(&session.url);
+        let refused = get(port, "/?type=api_key&api_key=planted&user_id=u");
+        assert!(refused.starts_with("HTTP/1.1 400"), "{refused}");
+        let accepted = get(
+            port,
+            &format!("/?type=api_key&api_key=own&user_id=u&state={state}"),
+        );
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        let params = wait_for(&session, Duration::from_secs(5));
+        assert_eq!(
+            params,
+            Ok(AuthParams::ApiKey {
+                api_key: "own".into(),
+                user_id: "u".into(),
+            })
+        );
+        session.mark_completed();
+        drop(session);
+        let after = get(
+            port,
+            &format!("/?type=api_key&api_key=own&user_id=u&state={state}"),
+        );
+        assert!(after.starts_with("HTTP/1.1 400"), "{after}");
+    }
+
+    #[test]
+    fn a_session_ignores_a_deep_link_with_a_missing_or_wrong_state() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session = begin_sign_in("http://127.0.0.1:9").unwrap();
+        let state = state_of(&session.url);
+        let (logs, _logs_guard) = crate::loom_mock::LogCapture::start();
+        submit_deep_link("cosmoxyn-loom://signin?api_key=planted-key&user_id=planted-user");
+        submit_deep_link(
+            "cosmoxyn-loom://signin?api_key=planted-key&user_id=planted-user&state=wrong-state-value",
+        );
+        let waited = wait_for(&session, Duration::from_millis(300));
+        assert_eq!(waited, Err(SignInWaitError::TimedOut));
+        let text = logs.text();
+        assert!(text.contains("sign-in deep link ignored"), "{text}");
+        logs.assert_never_logged(&[
+            "planted-key".into(),
+            "planted-user".into(),
+            "wrong-state-value".into(),
+            state.clone(),
+        ]);
+
+        submit_deep_link(&format!(
+            "cosmoxyn-loom://signin?api_key=own&user_id=u&state={state}"
+        ));
+        let waited = wait_for(&session, Duration::from_secs(5));
+        assert_eq!(
+            waited,
+            Ok(AuthParams::ApiKey {
+                api_key: "own".into(),
+                user_id: "u".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn ending_an_attempt_clears_its_state() {
+        let _guard = DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session = begin_sign_in("http://127.0.0.1:9").unwrap();
+        let control = session.callback.clone();
+        assert!(control.expected_state().is_some());
+        drop(session);
+        assert_eq!(control.expected_state(), None);
+    }
+
+    fn wait_for(session: &SignInSession, timeout: Duration) -> Result<AuthParams, SignInWaitError> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { session.wait(tokio::time::sleep(timeout)).await })
     }
 
     #[test]

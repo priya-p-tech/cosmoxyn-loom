@@ -351,7 +351,7 @@ fn classify_callback(target: &str, expected_state: &str) -> CallbackRequest {
     }
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

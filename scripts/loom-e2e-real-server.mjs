@@ -28,7 +28,8 @@ export const E2E_EMAIL = "e2e.desktop@cosmoxyn.com";
 const USAGE = `Usage: node scripts/loom-e2e-real-server.mjs [--no-build] [--json] [--out FILE]
 
 Starts loom-server (NODE_ENV=test, ALLOW_FAKE_GOOGLE=1) on MONGODB_TEST_URI with a fake Google, then:
-  RS-01 the desktop app's sign-in (begin_sign_in + loopback listener) mints a key that works on /api/me
+  RS-01 the desktop app's sign-in (begin_sign_in + loopback listener) mints a key that works on /api/me;
+        the server echoes the app's per-attempt state and a planted callback without it gets 400 (D141)
   RS-02 cap upload (feature loom-test-endpoints) records the video on the real server; only YouTube is mocked
   RS-03 the watch page shows the record to the signed-in browser
   RS-04 loom-core TeamApi lists, gets, reads comments and deletes the video; the page and API then answer 404
@@ -405,7 +406,7 @@ export async function runRealServerE2E(options) {
 		record(
 			"RS-01",
 			"PASS",
-			"desktop begin_sign_in + loopback listener minted a key; /api/me 200",
+			"desktop begin_sign_in + loopback listener minted a key; state echoed, planted callback 400; /api/me 200",
 		);
 
 		const build = await run("cargo", [

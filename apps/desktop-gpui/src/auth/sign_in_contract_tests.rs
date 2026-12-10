@@ -118,6 +118,9 @@ async fn serve_loom(mut stream: TcpStream, seen: Arc<Mutex<Vec<Seen>>>) {
                         .append_pair("type", "api_key")
                         .append_pair("api_key", API_KEY)
                         .append_pair("user_id", USER_ID);
+                    if let Some(state) = query.get("state") {
+                        location.query_pairs_mut().append_pair("state", state);
+                    }
                     respond(
                         &mut stream,
                         "302 Found",
@@ -202,16 +205,21 @@ fn dt05_sign_in_contract_end_to_end() {
         let _store = TestStore::new(&mock);
 
         assert_eq!(server_url(), mock);
-        let session = begin_sign_in(&server_url());
+        let session = begin_sign_in(&server_url()).unwrap();
         let port = reqwest::Url::parse(&session.url)
             .unwrap()
             .query_pairs()
             .find(|(key, _)| key == "port")
             .and_then(|(_, port)| port.parse::<u16>().ok())
             .expect("loopback port");
+        let state = query_map(&reqwest::Url::parse(&session.url).unwrap())
+            .remove("state")
+            .expect("state");
         assert_eq!(
             session.url,
-            format!("{mock}/api/desktop/session/request?type=api_key&port={port}&platform=web")
+            format!(
+                "{mock}/api/desktop/session/request?type=api_key&port={port}&platform=web&state={state}"
+            )
         );
 
         let woke = tokio::time::timeout(
@@ -240,7 +248,7 @@ fn dt05_sign_in_contract_end_to_end() {
         assert_eq!(request.len(), 1);
         assert_eq!(
             request[0].target,
-            format!("/api/desktop/session/request?type=api_key&port={port}&platform=web")
+            format!("/api/desktop/session/request?type=api_key&port={port}&platform=web&state={state}")
         );
 
         let params = session
@@ -602,10 +610,30 @@ fn real_server_sign_in_mints_a_key_that_works_on_api_me() {
         wake_server(&server_url(), WakeBudget::default())
             .await
             .unwrap();
-        let session = begin_sign_in(&server_url());
+        let session = begin_sign_in(&server_url()).unwrap();
+        let state = query_map(&reqwest::Url::parse(&session.url).unwrap())
+            .remove("state")
+            .expect("the sign-in URL carries a state");
+        let port = query_map(&reqwest::Url::parse(&session.url).unwrap())
+            .remove("port")
+            .expect("loopback port");
+        let browser = reqwest::Client::builder().no_proxy().build().unwrap();
+        let planted = browser
+            .get(format!(
+                "http://127.0.0.1:{port}/?type=api_key&api_key=planted&user_id=planted"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(planted.status(), reqwest::StatusCode::BAD_REQUEST);
         let (landing, cookie) = play_browser(&session.url).await;
         assert_eq!(landing.host_str(), Some("127.0.0.1"));
         assert_ne!(landing.port(), reqwest::Url::parse(&server).unwrap().port());
+        assert_eq!(
+            query_map(&landing).get("state"),
+            Some(&state),
+            "the server echoes the app's state on the loopback"
+        );
         let params = session
             .wait(tokio::time::sleep(Duration::from_secs(30)))
             .await

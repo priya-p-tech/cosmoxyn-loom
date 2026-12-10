@@ -741,6 +741,47 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn a_sign_in_link_without_this_attempts_state_never_signs_in() {
+        let _guard = crate::auth::DEEP_LINK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session = crate::auth::begin_sign_in("http://127.0.0.1:9").unwrap();
+        let state = Url::parse(&session.url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .map(|(_, state)| state.into_owned())
+            .expect("state");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let wait =
+            |timeout| runtime.block_on(async { session.wait(tokio::time::sleep(timeout)).await });
+        submit_deep_link("cosmoxyn-loom://signin?api_key=planted&user_id=u");
+        submit_deep_link("cosmoxyn-loom://signin?api_key=planted&user_id=u&state=not-this-attempt");
+        submit_deep_link(&format!(
+            "cosmoxyn-loom://signin?api_key=planted&user_id=u&state={}",
+            &state[..42]
+        ));
+        assert_eq!(
+            wait(std::time::Duration::from_millis(300)),
+            Err(crate::auth::SignInWaitError::TimedOut)
+        );
+        submit_deep_link(&format!(
+            "cosmoxyn-loom://signin?api_key=own&user_id=u&state={state}"
+        ));
+        assert_eq!(
+            wait(std::time::Duration::from_secs(5)),
+            Ok(crate::auth::AuthParams::ApiKey {
+                api_key: "own".into(),
+                user_id: "u".into(),
+            })
+        );
+    }
+
     #[test]
     fn private_reopen_is_not_a_public_deep_link_action() {
         for value in ["\"reopen\"", "{\"reopen\":{}}"] {

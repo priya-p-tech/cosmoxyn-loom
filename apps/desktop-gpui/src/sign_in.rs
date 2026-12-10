@@ -108,30 +108,34 @@ impl SignIn {
                 async move { auth::wake_server(&server, wake).await }
             })
             .await;
-            let outcome = if matches!(woke, Ok(Ok(()))) {
-                let session = auth::begin_sign_in(&server);
-                let timeout = cx.background_executor().timer(auth::SIGN_IN_TIMEOUT);
-                let url = session.url.clone();
-                if this
-                    .update(cx, |this, cx| this.open_browser(id, url, cx))
-                    .is_err()
-                {
-                    return;
+            let session = match woke {
+                Ok(Ok(())) => auth::begin_sign_in(&server).map_err(|error| error.to_string()),
+                _ => Err(tr::auth::server_unreachable().to_string()),
+            };
+            let outcome = match session {
+                Ok(session) => {
+                    let timeout = cx.background_executor().timer(auth::SIGN_IN_TIMEOUT);
+                    let url = session.url.clone();
+                    if this
+                        .update(cx, |this, cx| this.open_browser(id, url, cx))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let outcome = match session.wait(timeout).await {
+                        Ok(params) => match auth::process_auth_data(params) {
+                            Ok(()) => {
+                                session.mark_completed();
+                                SignInOutcome::SignedIn
+                            }
+                            Err(error) => SignInOutcome::Failed(error),
+                        },
+                        Err(auth::SignInWaitError::TimedOut) => SignInOutcome::TimedOut,
+                    };
+                    drop(session);
+                    outcome
                 }
-                let outcome = match session.wait(timeout).await {
-                    Ok(params) => match auth::process_auth_data(params) {
-                        Ok(()) => {
-                            session.mark_completed();
-                            SignInOutcome::SignedIn
-                        }
-                        Err(error) => SignInOutcome::Failed(error),
-                    },
-                    Err(auth::SignInWaitError::TimedOut) => SignInOutcome::TimedOut,
-                };
-                drop(session);
-                outcome
-            } else {
-                SignInOutcome::Failed(tr::auth::server_unreachable().to_string())
+                Err(message) => SignInOutcome::Failed(message),
             };
 
             let Ok(Some(origin)) = this.update(cx, |this, cx| this.finish(id, outcome.clone(), cx))
@@ -676,12 +680,26 @@ mod tests {
         assert!(run_until(cx, Duration::from_secs(5), |cx| cx
             .opened_url()
             .is_some()));
-        auth::submit_deep_link("cap-desktop://signin?api_key=wrong&user_id=u");
+        let state = reqwest::Url::parse(&cx.opened_url().unwrap())
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .map(|(_, state)| state.into_owned())
+            .expect("the sign-in URL carries a state");
+        auth::submit_deep_link(&format!(
+            "cap-desktop://signin?api_key=wrong&user_id=u&state={state}"
+        ));
+        auth::submit_deep_link("cosmoxyn-loom://signin?api_key=wrong&user_id=u");
+        auth::submit_deep_link(
+            "cosmoxyn-loom://signin?api_key=wrong&user_id=u&state=another-attempts-state",
+        );
         run_until(cx, Duration::from_millis(100), |_| false);
         assert!(sign_in.read_with(cx, |sign_in, _| sign_in.is_pending()));
         assert!(!crate::store::auth_snapshot().signed_in());
 
-        auth::submit_deep_link("cosmoxyn-loom://signin?api_key=loom_key&user_id=user-1");
+        auth::submit_deep_link(&format!(
+            "cosmoxyn-loom://signin?api_key=loom_key&user_id=user-1&state={state}"
+        ));
         assert!(run_until(cx, Duration::from_secs(10), |_| events
             .borrow()
             .contains(&SignInEvent::AccountRefreshed)));
