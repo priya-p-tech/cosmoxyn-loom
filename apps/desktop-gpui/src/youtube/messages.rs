@@ -59,6 +59,9 @@ pub(crate) fn failure_message(error: &StoredError) -> String {
         "reconnect_required" => tr::loom::youtube::error::reconnect().to_string(),
         "keychain_denied" => tr::loom::youtube::error::keychain_denied().to_string(),
         "keychain_unavailable" => tr::loom::youtube::error::keychain_unavailable(message),
+        "state_mismatch" => tr::loom::youtube::error::state_mismatch().to_string(),
+        "access_denied" | "cancelled" => tr::loom::youtube::error::access_denied().to_string(),
+        "timed_out" => tr::loom::youtube::error::timed_out().to_string(),
         "no_channel" => tr::loom::youtube::error::no_channel().to_string(),
         "youtube_off" => tr::loom::youtube::error::youtube_off().to_string(),
         "quota_exceeded" => tr::loom::youtube::error::quota().to_string(),
@@ -70,6 +73,9 @@ pub(crate) fn failure_message(error: &StoredError) -> String {
             tr::loom::share::error::render_failed().to_string()
         }
         "file_missing" | "no_state" => tr::loom::share::error::file_missing().to_string(),
+        "file_changed" => tr::loom::share::error::file_changed().to_string(),
+        "channel_changed" => tr::loom::share::error::channel_changed().to_string(),
+        "failed" => tr::loom::share::error::stopped().to_string(),
         "disk_space" => tr::loom::share::error::disk_space().to_string(),
         "signed_out" => tr::editor::export::sign_in_required().to_string(),
         "server_unavailable" | "rate_limited" | "server" => {
@@ -235,6 +241,44 @@ mod tests {
         ] {
             let text = message(code, "x");
             assert!(!text.trim().is_empty() && !text.contains("Cap "), "{code}");
+        }
+    }
+
+    #[test]
+    fn stopped_and_changed_shares_have_their_own_strings() {
+        let message = |code: &str| failure_message(&StoredError::new(code, "English detail"));
+        assert_eq!(message("failed"), tr::loom::share::error::stopped());
+        assert_eq!(
+            message("file_changed"),
+            tr::loom::share::error::file_changed()
+        );
+        assert_eq!(
+            message("channel_changed"),
+            tr::loom::share::error::channel_changed()
+        );
+        assert_eq!(
+            message("state_mismatch"),
+            tr::loom::youtube::error::state_mismatch()
+        );
+        assert_eq!(
+            message("access_denied"),
+            tr::loom::youtube::error::access_denied()
+        );
+        assert_eq!(
+            message("cancelled"),
+            tr::loom::youtube::error::access_denied()
+        );
+        assert_eq!(message("timed_out"), tr::loom::youtube::error::timed_out());
+        for code in [
+            "failed",
+            "file_changed",
+            "channel_changed",
+            "state_mismatch",
+            "access_denied",
+            "cancelled",
+            "timed_out",
+        ] {
+            assert!(!message(code).contains("English detail"), "{code}");
         }
     }
 

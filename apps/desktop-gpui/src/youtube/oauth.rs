@@ -145,6 +145,7 @@ pub(crate) struct ConnectAttempt {
     pub browser_url: String,
     pub redirect_uri: String,
     pub timeout: Duration,
+    #[cfg(test)]
     state: String,
     pkce: Pkce,
     rx: flume::Receiver<Callback>,
@@ -201,6 +202,7 @@ pub(crate) fn begin_connect(
         browser_url,
         redirect_uri,
         timeout: CONNECT_TIMEOUT,
+        #[cfg(test)]
         state,
         pkce,
         rx,

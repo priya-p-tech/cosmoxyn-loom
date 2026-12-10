@@ -32,6 +32,7 @@ impl Endpoints {
         }
     }
 
+    #[cfg(any(test, feature = "loom-test-endpoints"))]
     pub(crate) fn with_base(base: &str) -> Self {
         let base = base.trim_end_matches('/');
         Self {

@@ -3278,11 +3278,10 @@ verification_failed = { text = "Recording verification failed: {status}", contex
 [message.cli]
 binary_missing = { text = "Bundled CLI binary not found at {path}", context = "{path} is a file path." }
 
-# === Cosmoxyn Loom (desktop-b). Keys under [loom.*]; other locales fall back to English. ===
 [loom.nav]
 youtube = { text = "YouTube", max_px = 171, size = 13 }
 team_videos = { text = "Team videos", max_px = 171, size = 13 }
-# --- W9/W10: [loom.youtube] [loom.youtube.error] [loom.youtube.callback] ---
+
 [loom.youtube]
 title = "YouTube"
 description = "Videos you share upload to this channel as Unlisted."
@@ -3322,7 +3321,6 @@ title = "YouTube connected"
 body = "You can close this tab and return to Cosmoxyn Loom."
 state_mismatch = "This sign-in link is not valid."
 
-# --- W11: [loom.share] [loom.share.phase] ---
 [loom.share]
 reshare_confirm = "Upload a new copy? The current link keeps the current video."
 reshare_accept = "Upload a new copy"
@@ -3343,8 +3341,13 @@ file_missing = "The rendered video is missing. Share it again."
 disk_space = "There is not enough disk space to render the video."
 server_unavailable = "Can't reach the server. The link is saved when it's back."
 server_refused = { text = "The server refused the video: {message}", context = "The message is the server's own reason, in English." }
+stopped = "This share stopped before it finished. Try again."
+file_changed = "The video changed while it was uploading. Share it again."
+channel_changed = "The YouTube channel changed after this share started. Try again to upload to the connected channel."
+busy = "This recording is already being shared."
+already_shared = "This recording is already shared or uploading."
+no_share = "This recording has no share in progress."
 
-# --- W11b: [loom.recordings.status] [loom.recordings.action] ---
 [loom.recordings.status]
 not_shared = "Not shared"
 rendering = "Rendering"
@@ -3366,7 +3369,6 @@ cancel = "Cancel upload"
 connect_youtube = "Connect YouTube"
 sign_in = "Sign in to finish sharing"
 
-# --- W14: [loom.team_videos] [loom.team_api.error] ---
 [loom.team_videos]
 title = "Team videos"
 description = "Everything your team has shared."

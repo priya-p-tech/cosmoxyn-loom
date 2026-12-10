@@ -22,6 +22,7 @@ use super::{
     state::{self, LoomUpload, Origin, Phase, ServerPart, StoredError},
     status,
 };
+use crate::i18n::tr;
 
 pub(crate) const SHARE_FPS: u32 = 30;
 pub(crate) const SHARE_SIZE: (u32, u32) = (1920, 1080);
@@ -71,7 +72,7 @@ fn key(project: &Path) -> PathBuf {
 }
 
 fn read_existing(project: &Path) -> Result<LoomUpload, String> {
-    state::read(project)?.ok_or_else(|| "This recording has no share in progress".to_string())
+    state::read(project)?.ok_or_else(|| tr::loom::share::error::no_share().to_string())
 }
 
 impl Manager {
@@ -108,10 +109,12 @@ impl Manager {
             .and_then(|sender| sender.borrow().clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn subscribe(&self, project: &Path) -> watch::Receiver<Option<Progress>> {
         self.sender(project).subscribe()
     }
 
+    #[cfg(test)]
     pub(crate) fn is_running(&self, project: &Path) -> bool {
         lock(&self.running).contains_key(&key(project))
     }
@@ -273,19 +276,19 @@ impl Manager {
         cancel: Arc<AtomicBool>,
     ) -> Result<(), String> {
         if upload.server.owner_id.trim().is_empty() || upload.server.server_url.trim().is_empty() {
-            return Err("Sign in to share".to_string());
+            return Err(tr::editor::export::sign_in_required().to_string());
         }
         let project_key = key(project);
         {
             let mut renders = lock(&self.renders);
             if renders.contains_key(&project_key) || lock(&self.running).contains_key(&project_key)
             {
-                return Err("This recording is already being shared".to_string());
+                return Err(tr::loom::share::error::busy().to_string());
             }
             if let Ok(Some(existing)) = state::read(project)
                 && !can_render_again(&existing)
             {
-                return Err("This recording is already shared or uploading".to_string());
+                return Err(tr::loom::share::error::already_shared().to_string());
             }
             renders.insert(project_key.clone(), cancel);
         }
@@ -536,10 +539,6 @@ pub(crate) fn snapshot(project: &Path) -> Option<Progress> {
     manager().snapshot(project)
 }
 
-pub(crate) fn subscribe(project: &Path) -> watch::Receiver<Option<Progress>> {
-    manager().subscribe(project)
-}
-
 pub(crate) fn begin_render(
     project: &Path,
     origin: Origin,
@@ -547,7 +546,7 @@ pub(crate) fn begin_render(
 ) -> Result<(), String> {
     let connection = status::connection()
         .filter(|connection| !connection.needs_reconnect)
-        .ok_or_else(|| "YouTube is not connected".to_string())?;
+        .ok_or_else(|| tr::loom::youtube::error::not_connected().to_string())?;
     let title = RecordingMeta::load_for_project(project)
         .map(|meta| meta.pretty_name)
         .unwrap_or_default();
@@ -556,7 +555,7 @@ pub(crate) fn begin_render(
         .get("user_id")
         .and_then(serde_json::Value::as_str)
         .filter(|owner| !owner.trim().is_empty() && snapshot.signed_in())
-        .ok_or_else(|| "Sign in to share".to_string())?
+        .ok_or_else(|| tr::editor::export::sign_in_required().to_string())?
         .to_string();
     let upload = LoomUpload::rendering(
         origin,
@@ -1253,10 +1252,11 @@ mod tests {
                 .begin_render(&project, &rendering_for(&rig), first.clone())
                 .unwrap();
             let written = read(&project);
-            assert!(
+            assert_eq!(
                 manager
                     .begin_render(&project, &rendering_for(&rig), second.clone())
-                    .is_err()
+                    .unwrap_err(),
+                tr::loom::share::error::busy()
             );
             assert_eq!(read(&project).queued_at, written.queued_at);
             manager.cancel(&project).unwrap();
@@ -1282,10 +1282,11 @@ mod tests {
                 kept.phase = phase;
                 kept.youtube.video_id = Some("vid1".into());
                 state::write(&project, &kept).unwrap();
-                assert!(
+                assert_eq!(
                     manager
                         .begin_render(&project, &rendering_for(&rig), Arc::default())
-                        .is_err(),
+                        .unwrap_err(),
+                    tr::loom::share::error::already_shared(),
                     "{phase:?}"
                 );
                 assert_eq!(read(&project).youtube.video_id.as_deref(), Some("vid1"));
@@ -1312,10 +1313,11 @@ mod tests {
                 moving.phase = phase;
                 moving.youtube.session_url = Some(format!("{}/upload/session/9", rig.google.url));
                 state::write(&project, &moving).unwrap();
-                assert!(
+                assert_eq!(
                     manager
                         .begin_render(&project, &rendering_for(&rig), Arc::default())
-                        .is_err(),
+                        .unwrap_err(),
+                    tr::loom::share::error::already_shared(),
                     "{phase:?}"
                 );
                 assert_eq!(read(&project).phase, phase);
@@ -1350,20 +1352,41 @@ mod tests {
             let project = bare_project(&rig, "nobody");
             let mut unowned = rendering_for(&rig);
             unowned.server.owner_id = String::new();
-            assert!(
+            assert_eq!(
                 manager
                     .begin_render(&project, &unowned, Arc::default())
-                    .is_err()
+                    .unwrap_err(),
+                tr::editor::export::sign_in_required()
             );
             let mut serverless = rendering_for(&rig);
             serverless.server.server_url = " ".into();
-            assert!(
+            assert_eq!(
                 manager
                     .begin_render(&project, &serverless, Arc::default())
-                    .is_err()
+                    .unwrap_err(),
+                tr::editor::export::sign_in_required()
             );
             assert_eq!(state::read(&project), Ok(None));
             assert!(!manager.is_active(&project));
+        });
+    }
+
+    #[test]
+    fn a_project_without_a_share_says_so_when_retried_cancelled_or_failed() {
+        rt().block_on(async {
+            let rig = Rig::start(Script::default()).await;
+            let manager = manager_for(&rig);
+            let project = bare_project(&rig, "unshared");
+            let expected = tr::loom::share::error::no_share();
+            assert_eq!(manager.retry(&project, None).unwrap_err(), expected);
+            assert_eq!(manager.cancel(&project).unwrap_err(), expected);
+            assert_eq!(
+                manager
+                    .render_failed(&project, StoredError::new("render_failed", "x"))
+                    .unwrap_err(),
+                expected
+            );
+            assert_eq!(state::read(&project), Ok(None));
         });
     }
 
@@ -1375,7 +1398,10 @@ mod tests {
         ));
         let dir = tempfile::tempdir().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
-        assert!(begin_render(dir.path(), Origin::Library, cancel).is_err());
+        assert_eq!(
+            begin_render(dir.path(), Origin::Library, cancel).unwrap_err(),
+            tr::editor::export::sign_in_required()
+        );
         assert_eq!(state::read(dir.path()), Ok(None));
         assert!(!is_active(dir.path()));
     }
@@ -1401,11 +1427,17 @@ mod tests {
     fn a_share_needs_a_live_youtube_connection() {
         let _store = crate::loom_mock::TempStore::signed_in("http://127.0.0.1:9", "k-1", "user-7");
         let dir = tempfile::tempdir().unwrap();
-        assert!(begin_render(dir.path(), Origin::Library, Arc::default()).is_err());
+        assert_eq!(
+            begin_render(dir.path(), Origin::Library, Arc::default()).unwrap_err(),
+            tr::loom::youtube::error::not_connected()
+        );
         let mut stale = crate::youtube::core_types::testing::connection();
         stale.needs_reconnect = true;
         assert!(status::save_connection(&stale));
-        assert!(begin_render(dir.path(), Origin::Library, Arc::default()).is_err());
+        assert_eq!(
+            begin_render(dir.path(), Origin::Library, Arc::default()).unwrap_err(),
+            tr::loom::youtube::error::not_connected()
+        );
         assert_eq!(state::read(dir.path()), Ok(None));
     }
 
