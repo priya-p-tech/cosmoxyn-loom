@@ -7,6 +7,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statfsSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -125,7 +126,8 @@ const HELP = `Usage: node scripts/loom-e2e-desktop.mjs [options]
   --json              print the report as JSON
   --out <file>        also write the JSON report to this file
 
-Cases that need Screen Recording permission report MANUAL when the terminal does not have it.`;
+Cases that need Screen Recording permission report MANUAL when the terminal does not have it;
+DSK-04 and DSK-05 then export a synthetic Studio project (ffmpeg testsrc2 + sine) instead.`;
 
 export function parseOptions(
 	argv,
@@ -379,6 +381,116 @@ function requireTestCli(context) {
 	return null;
 }
 
+const DSK05_FREE_MIB = 400;
+const MIB = 1024 * 1024;
+
+export function fillerMiB(freeBytes, targetMiB) {
+	return Math.max(0, Math.floor(freeBytes / MIB) - targetMiB);
+}
+
+async function fillUntilFree(mount, targetMiB) {
+	const stats = statfsSync(mount);
+	const count = fillerMiB(stats.bavail * stats.bsize, targetMiB);
+	if (count > 0) {
+		const written = await run("dd", [
+			"if=/dev/zero",
+			`of=${path.join(mount, "filler")}`,
+			"bs=1048576",
+			`count=${count}`,
+		]);
+		if (written.status !== 0)
+			return { error: `dd failed: ${written.stderr.trim()}` };
+	}
+	const after = statfsSync(mount);
+	const free = Math.floor((after.bavail * after.bsize) / MIB);
+	return free < 500
+		? { free }
+		: { error: `the disk image still has ${free} MiB free` };
+}
+
+export function studioMeta(name) {
+	return {
+		pretty_name: name,
+		segments: [
+			{
+				display: { path: "display.mp4", fps: 30, start_time: 0.0 },
+				mic: { path: "mic.m4a", start_time: 0.0 },
+			},
+		],
+	};
+}
+
+export function synthArgs(seconds, display, mic) {
+	return {
+		display: [
+			"-nostdin",
+			"-v",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			`testsrc2=duration=${seconds}:size=1280x720:rate=30`,
+			"-c:v",
+			"libx264",
+			"-preset",
+			"ultrafast",
+			"-pix_fmt",
+			"yuv420p",
+			"-g",
+			"60",
+			"-y",
+			display,
+		],
+		mic: [
+			"-nostdin",
+			"-v",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			`sine=frequency=440:sample_rate=48000:duration=${seconds}`,
+			"-ac",
+			"2",
+			"-c:a",
+			"aac",
+			"-y",
+			mic,
+		],
+	};
+}
+
+export async function synthStudioProject(project, seconds) {
+	mkdirSync(project, { recursive: true });
+	const args = synthArgs(
+		seconds,
+		path.join(project, "display.mp4"),
+		path.join(project, "mic.m4a"),
+	);
+	for (const part of ["display", "mic"]) {
+		const made = await run("ffmpeg", args[part], {
+			timeoutMs: Math.max(120, seconds) * 1000,
+		});
+		if (made.status !== 0)
+			return {
+				error: `ffmpeg ${part} failed: ${(made.stderr || String(made.error ?? "")).trim().slice(0, 300)}`,
+			};
+	}
+	writeFileSync(
+		path.join(project, "recording-meta.json"),
+		JSON.stringify(studioMeta(path.basename(project, ".cap")), null, 2),
+	);
+	copyFileSync(
+		path.join(FIXTURES, "none.cap", "project-config.json"),
+		path.join(project, "project-config.json"),
+	);
+	return { project };
+}
+
+async function recordOrSynthesize(context, name, seconds) {
+	if (context.captureReady) return recordFor(context, name, seconds);
+	return synthStudioProject(path.join(context.scratch, `${name}.cap`), seconds);
+}
+
 function manual(reason) {
 	return { status: "MANUAL", detail: reason };
 }
@@ -594,13 +706,12 @@ const CASES = {
 	},
 
 	async "DSK-04"(context) {
-		if (!context.captureReady) return manual(NEEDS_PERMISSION);
 		if (!context.options.long)
 			return {
 				status: "SKIP",
 				detail: "one-hour recording: rerun with --long",
 			};
-		const recording = await recordFor(context, "dsk04", 3600);
+		const recording = await recordOrSynthesize(context, "dsk04", 3600);
 		if (recording.error) return { status: "FAIL", detail: recording.error };
 		const output = path.join(context.scratch, "dsk04.mp4");
 		const exported = await exportProject(context, recording.project, output);
@@ -608,19 +719,22 @@ const CASES = {
 			return { status: "FAIL", detail: "export did not complete" };
 		const duration = await inspectDuration(context, recording.project);
 		const ok = typeof duration === "number" && Math.abs(duration - 3600) <= 5;
-		return { status: ok ? "PASS" : "FAIL", detail: `duration ${duration}` };
+		const source = context.captureReady ? "recorded" : "synthetic";
+		return {
+			status: ok ? "PASS" : "FAIL",
+			detail: `${source} project, duration ${duration}`,
+		};
 	},
 
 	async "DSK-05"(context) {
 		if (context.options.platform !== "darwin")
 			return { status: "SKIP", detail: "macOS only" };
-		if (!context.captureReady) return manual(NEEDS_PERMISSION);
 		if (!context.options.disk)
 			return {
 				status: "SKIP",
 				detail: "fills a 700 MB disk image: rerun with --disk",
 			};
-		const recording = await recordFor(context, "dsk05", 10);
+		const recording = await recordOrSynthesize(context, "dsk05", 10);
 		if (recording.error) return { status: "FAIL", detail: recording.error };
 		const image = path.join(context.scratch, "d.dmg");
 		const mount = path.join(context.scratch, "LoomDisk");
@@ -647,14 +761,18 @@ const CASES = {
 		if (attached.status !== 0)
 			return { status: "FAIL", detail: attached.stderr.trim() };
 		try {
-			await run("mkfile", ["-n", "250m", path.join(mount, "filler")]);
+			const filled = await fillUntilFree(mount, DSK05_FREE_MIB);
+			if (filled.error) return { status: "FAIL", detail: filled.error };
 			const output = path.join(mount, "dsk05.mp4");
 			const exported = await exportProject(context, recording.project, output);
-			const error =
-				exported.events.find((event) => event.type === "Error")?.error ?? "";
+			const failure = exported.events.find((event) => event.type === "Error");
+			const error = failure?.error ?? "";
 			const leftover = existsSync(output);
-			if (/space|disk/i.test(error) && !leftover)
-				return { status: "PASS", detail: error };
+			if (failure?.code === "disk_space" && !leftover)
+				return {
+					status: "PASS",
+					detail: `${context.captureReady ? "recorded" : "synthetic"} project: ${error}`,
+				};
 			return {
 				status: "KNOWN-GAP",
 				detail: `export has no free-space check: error="${error}", mp4 left=${leftover}`,

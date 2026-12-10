@@ -11,6 +11,7 @@ import {
 	defaultCliPath,
 	defaultTestCliPath,
 	FIXTURES,
+	fillerMiB,
 	hasTestEndpoints,
 	lastJson,
 	libraryEnv,
@@ -20,7 +21,10 @@ import {
 	runCases,
 	rustStatuses,
 	selectedCases,
+	studioMeta,
 	summarize,
+	synthArgs,
+	synthStudioProject,
 	TEST_ENDPOINTS_MARKER,
 } from "./loom-e2e-desktop.mjs";
 
@@ -273,5 +277,77 @@ test(
 			},
 			JSON.stringify(report.cases, null, 2),
 		);
+	},
+);
+
+test("DSK-05 fills the disk image to 400 MiB free with real blocks", () => {
+	assert.equal(fillerMiB(650 * 1024 * 1024, 400), 250);
+	assert.equal(fillerMiB(300 * 1024 * 1024, 400), 0);
+});
+
+test("synthetic Studio projects use one display and one mic segment", () => {
+	assert.deepEqual(studioMeta("dsk05").segments, [
+		{
+			display: { path: "display.mp4", fps: 30, start_time: 0 },
+			mic: { path: "mic.m4a", start_time: 0 },
+		},
+	]);
+	const args = synthArgs(3600, "/p/display.mp4", "/p/mic.m4a");
+	assert.ok(
+		args.display.includes("testsrc2=duration=3600:size=1280x720:rate=30"),
+	);
+	assert.equal(args.display.at(-1), "/p/display.mp4");
+	assert.ok(
+		args.mic.includes("sine=frequency=440:sample_rate=48000:duration=3600"),
+	);
+	assert.equal(args.mic.at(-1), "/p/mic.m4a");
+});
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+test(
+	"a synthetic Studio project has playable media of the asked length",
+	{ skip: !hasFfmpeg && "ffmpeg not installed" },
+	async () => {
+		const project = path.join(scratch, "synth.cap");
+		const made = await synthStudioProject(project, 2);
+		assert.equal(made.error, undefined, made.error);
+		const meta = JSON.parse(
+			readFileSync(path.join(project, "recording-meta.json"), "utf8"),
+		);
+		assert.equal(meta.pretty_name, "synth");
+		const probe = spawnSync(
+			"ffprobe",
+			[
+				"-v",
+				"error",
+				"-show_entries",
+				"format=duration",
+				"-of",
+				"csv=p=0",
+				path.join(project, "display.mp4"),
+			],
+			{ encoding: "utf8" },
+		);
+		assert.ok(Math.abs(Number(probe.stdout.trim()) - 2) < 0.2, probe.stdout);
+	},
+);
+
+test(
+	"DSK-05 runs without Screen Recording and passes with a disk_space error and no file left",
+	{
+		skip:
+			(process.platform !== "darwin" && "macOS only") ||
+			(!hasFfmpeg && "ffmpeg not installed") ||
+			(!hasTestEndpoints(testCli) &&
+				"target/debug/cap is not a loom-test-endpoints build"),
+	},
+	async () => {
+		const report = await runCases({
+			...parseOptions(["--only", "DSK-05", "--disk"]),
+			cli: testCli,
+		});
+		const [entry] = report.cases;
+		assert.equal(entry.status, "PASS", JSON.stringify(entry));
+		assert.match(entry.detail, /disk space/);
 	},
 );
