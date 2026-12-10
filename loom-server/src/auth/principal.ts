@@ -35,6 +35,7 @@ export interface PrincipalDeps {
 	db: Db;
 	config: Pick<Config, "cookieSecure">;
 	clock: Clock;
+	skipLookup?: (request: FastifyRequest) => boolean;
 }
 
 export function skipsAuth(url: string): boolean {
@@ -101,6 +102,7 @@ export function registerPrincipal(app: FastifyInstance, deps: PrincipalDeps) {
 	app.addHook("onRequest", async (request) => {
 		request.principal = ANONYMOUS;
 		if (skipsAuth(request.url)) return;
+		if (deps.skipLookup?.(request)) return;
 		const header = request.headers.authorization;
 		request.principal =
 			header !== undefined

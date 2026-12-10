@@ -1,7 +1,15 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MongoMemoryServer } from "mongodb-memory-server";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { createMongo, type MongoStartup, startMongo } from "../src/db.js";
@@ -25,6 +33,31 @@ describe("SV-01 GET /healthz", () => {
 		expect(response.body).toBe('{"ok":true}');
 		expect(response.headers["content-type"]).toMatch(/^application\/json/);
 		expect(response.headers["cache-control"]).toBe("no-store");
+	});
+
+	it("pings MongoDB at most once per cache window, however many callers", async () => {
+		const own = await createTestApp();
+		const command = vi.spyOn(own.db, "command");
+		try {
+			const responses = await Promise.all(
+				Array.from({ length: 20 }, () =>
+					own.app.inject({ method: "GET", url: "/healthz" }),
+				),
+			);
+			for (let i = 0; i < 30; i++) {
+				responses.push(
+					await own.app.inject({ method: "GET", url: "/healthz" }),
+				);
+			}
+			for (const response of responses) {
+				expect(response.statusCode).toBe(200);
+				expect(response.body).toBe('{"ok":true}');
+			}
+			expect(command).toHaveBeenCalledTimes(1);
+		} finally {
+			command.mockRestore();
+			await own.close();
+		}
 	});
 
 	it("answers HEAD", async () => {

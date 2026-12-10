@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { Db } from "mongodb";
@@ -38,18 +38,50 @@ function sendHtml(reply: FastifyReply, status: number, html: string) {
 	return reply.code(status).type("text/html; charset=utf-8").send(html);
 }
 
-async function sendStatic(reply: FastifyReply, relative: string, type: string) {
-	let content: Buffer;
+interface StaticFile {
+	content: Buffer;
+	type: string;
+}
+
+async function readOptional(path: string): Promise<Buffer | null> {
 	try {
-		content = await readFile(`${PUBLIC_DIR}${relative}`);
+		return await readFile(path);
 	} catch {
-		throw new ApiError(404, "not_found");
+		return null;
 	}
+}
+
+async function loadStaticFiles(): Promise<Map<string, StaticFile>> {
+	const files = new Map<string, StaticFile>();
+	const css = await readOptional(`${PUBLIC_DIR}site.css`);
+	if (css !== null) {
+		files.set("site.css", { content: css, type: "text/css; charset=utf-8" });
+	}
+	const scripts = await readdir(`${PUBLIC_DIR}js`).catch(() => []);
+	for (const name of scripts) {
+		if (!SCRIPT_RE.test(name)) continue;
+		const content = await readOptional(`${PUBLIC_DIR}js/${name}`);
+		if (content === null) continue;
+		files.set(`js/${name}`, {
+			content,
+			type: "text/javascript; charset=utf-8",
+		});
+	}
+	return files;
+}
+
+function sendStatic(
+	reply: FastifyReply,
+	files: Map<string, StaticFile>,
+	relative: string,
+) {
+	const file = files.get(relative);
+	if (file === undefined) throw new ApiError(404, "not_found");
 	return reply
 		.code(200)
 		.header("cache-control", STATIC_CACHE)
-		.type(type)
-		.send(content);
+		.type(file.type)
+		.send(file.content);
 }
 
 export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
@@ -58,6 +90,7 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 ) => {
 	const c = collections(db);
 	const expectedOrigin = new URL(config.publicBaseUrl).origin;
+	const staticFiles = await loadStaticFiles();
 
 	app.addContentTypeParser(
 		"application/x-www-form-urlencoded",
@@ -128,7 +161,7 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 	});
 
 	app.get("/static/site.css", async (_request, reply) =>
-		sendStatic(reply, "site.css", "text/css; charset=utf-8"),
+		sendStatic(reply, staticFiles, "site.css"),
 	);
 
 	app.get<{ Params: { file: string } }>(
@@ -136,7 +169,7 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 		async (request, reply) => {
 			const { file } = request.params;
 			if (!SCRIPT_RE.test(file)) throw new ApiError(404, "not_found");
-			return sendStatic(reply, `js/${file}`, "text/javascript; charset=utf-8");
+			return sendStatic(reply, staticFiles, `js/${file}`);
 		},
 	);
 

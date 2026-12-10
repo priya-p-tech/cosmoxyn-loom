@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Collection } from "mongodb";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { cookieName } from "../src/auth/sessions.js";
 import { collections } from "../src/db.js";
 import { createRateLimiter } from "../src/rate-limit.js";
 import { createTestApp, type TestApp } from "./helpers/app.js";
@@ -17,6 +19,24 @@ describe("createRateLimiter", () => {
 			expect(blocked).toEqual({ allowed: false, retryAfterSec: 40 });
 			expect(limiter.hit("b").allowed).toBe(true);
 			clock.advance(39_500);
+			expect(limiter.hit("a").allowed).toBe(true);
+		} finally {
+			limiter.stop();
+		}
+	});
+
+	it("reports whether a key is already at its limit without counting", () => {
+		const clock = new TestClock(0);
+		const limiter = createRateLimiter({ max: 2, windowMs: 1000, clock });
+		try {
+			expect(limiter.isLimited("a")).toBe(false);
+			limiter.hit("a");
+			expect(limiter.isLimited("a")).toBe(false);
+			limiter.hit("a");
+			expect(limiter.isLimited("a")).toBe(true);
+			expect(limiter.isLimited("b")).toBe(false);
+			clock.advance(1000);
+			expect(limiter.isLimited("a")).toBe(false);
 			expect(limiter.hit("a").allowed).toBe(true);
 		} finally {
 			limiter.stop();
@@ -131,6 +151,56 @@ describe("rate limit on the API (SV-21)", () => {
 				expect(health.statusCode).toBe(200);
 			}
 		} finally {
+			await own.close();
+		}
+	});
+
+	it("stops looking up keys and cookies once an IP is over its limit", async () => {
+		const own = await createTestApp();
+		const findOne = vi.spyOn(Collection.prototype, "findOne");
+		try {
+			const ip = "10.9.0.1";
+			const wellFormed = (i: number) =>
+				`${String(i).padStart(4, "0")}${"x".repeat(39)}`;
+			for (let i = 0; i < 120; i++) {
+				const response = await own.app.inject({
+					method: "GET",
+					url: "/api/me",
+					remoteAddress: ip,
+					headers: bearer(`loom_${wellFormed(i)}`),
+				});
+				expect(response.statusCode).toBe(401);
+			}
+			expect(findOne.mock.calls.length).toBeGreaterThanOrEqual(120);
+			findOne.mockClear();
+			for (let i = 0; i < 40; i++) {
+				const byKey = await own.app.inject({
+					method: "GET",
+					url: "/api/me",
+					remoteAddress: ip,
+					headers: bearer(`loom_${wellFormed(1000 + i)}`),
+				});
+				expect(byKey.statusCode).toBe(429);
+				const byCookie = await own.app.inject({
+					method: "GET",
+					url: "/api/me",
+					remoteAddress: ip,
+					cookies: { [cookieName(own.config)]: wellFormed(2000 + i) },
+				});
+				expect(byCookie.statusCode).toBe(429);
+			}
+			expect(findOne).not.toHaveBeenCalled();
+
+			const person = await signInWithKey(own, "nat@cosmoxyn.com");
+			const elsewhere = await own.app.inject({
+				method: "GET",
+				url: "/api/me",
+				remoteAddress: "10.9.0.2",
+				headers: bearer(person.apiKey),
+			});
+			expect(elsewhere.statusCode).toBe(200);
+		} finally {
+			findOne.mockRestore();
 			await own.close();
 		}
 	});

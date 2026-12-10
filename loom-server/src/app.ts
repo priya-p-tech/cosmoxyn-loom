@@ -31,11 +31,15 @@ export interface AppDeps {
 	google?: GoogleClient;
 }
 
+function ipKey(request: FastifyRequest): string {
+	return `ip:${request.ip}`;
+}
+
 function rateLimitKey(request: FastifyRequest): string {
 	const principal = request.principal;
 	if (principal.kind === "apiKey") return `key:${principal.keyId}`;
 	if (principal.kind === "session") return `session:${principal.sessionId}`;
-	return `ip:${request.ip}`;
+	return ipKey(request);
 }
 
 export function trustProxyOption(trustProxy: Config["trustProxy"]) {
@@ -91,7 +95,12 @@ export function buildApp({
 	});
 	app.addHook("onClose", async () => limiter.stop());
 	app.after(() => {
-		registerPrincipal(app, { db: mongo.db, config, clock });
+		registerPrincipal(app, {
+			db: mongo.db,
+			config,
+			clock,
+			skipLookup: (request) => limiter.isLimited(ipKey(request)),
+		});
 		app.addHook("onRequest", async (request, reply) => {
 			if (skipsAuth(request.url)) return;
 			const result = limiter.hit(rateLimitKey(request));

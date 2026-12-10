@@ -9,6 +9,7 @@ export type RateLimitResult =
 
 export interface RateLimiter {
 	hit(key: string): RateLimitResult;
+	isLimited(key: string): boolean;
 	sweep(): void;
 	size(): number;
 	stop(): void;
@@ -56,6 +57,11 @@ export function createRateLimiter({
 				allowed: false,
 				retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
 			};
+		},
+		isLimited(key) {
+			const bucket = buckets.get(key);
+			if (bucket === undefined) return false;
+			return clock.now().getTime() < bucket.resetAt && bucket.count >= max;
 		},
 		sweep,
 		size: () => buckets.size,
