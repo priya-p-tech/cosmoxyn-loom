@@ -761,3 +761,61 @@ fn every_list_request_asks_for_one_page_of_fifty() {
         assert_eq!(request.header("accept"), Some("application/json"));
     });
 }
+
+#[test]
+#[ignore = "needs a running loom-server: node scripts/loom-e2e-real-server.mjs"]
+fn real_server_lists_gets_comments_and_deletes() {
+    let server = std::env::var("LOOM_E2E_REAL_SERVER").expect("LOOM_E2E_REAL_SERVER");
+    let identity: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("LOOM_E2E_IDENTITY").expect("LOOM_E2E_IDENTITY")).unwrap(),
+    )
+    .unwrap();
+    let id = std::env::var("LOOM_E2E_VIDEO_ID").expect("LOOM_E2E_VIDEO_ID");
+    let api = TeamApi::new(
+        &server,
+        identity["apiKey"].as_str().unwrap(),
+        WakePolicy::LIVE,
+    );
+    rt().block_on(async {
+        let page = api.list_videos(&ListQuery::default()).await.unwrap();
+        let listed = page.items.iter().find(|video| video.id == id).unwrap();
+        assert!(listed.is_owner);
+        assert_eq!(listed.watch_url, format!("{server}/v/{id}"));
+
+        let mine = api
+            .list_videos(&ListQuery {
+                q: Some(listed.title.clone()),
+                owner_me: true,
+                cursor: None,
+            })
+            .await
+            .unwrap();
+        assert!(mine.items.iter().any(|video| video.id == id));
+        let none = api
+            .list_videos(&ListQuery {
+                q: Some("no video has this title zq".into()),
+                owner_me: false,
+                cursor: None,
+            })
+            .await
+            .unwrap();
+        assert!(none.items.is_empty());
+
+        let video = api.get_video(&id).await.unwrap();
+        assert_eq!(video.title, listed.title);
+        assert!(video.duration_sec >= 1);
+        assert!(api.list_comments(&id).await.unwrap().is_empty());
+
+        api.delete_video(&id).await.unwrap();
+        assert_eq!(api.get_video(&id).await, Err(TeamApiError::NotFound));
+        assert_eq!(api.delete_video(&id).await, Err(TeamApiError::NotFound));
+        let after = api.list_videos(&ListQuery::default()).await.unwrap();
+        assert!(after.items.iter().all(|video| video.id != id));
+
+        let stranger = TeamApi::new(&server, "loom_not_a_key", WakePolicy::LIVE);
+        assert_eq!(
+            stranger.list_videos(&ListQuery::default()).await,
+            Err(TeamApiError::SignedOut)
+        );
+    });
+}

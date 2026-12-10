@@ -710,3 +710,27 @@ test(".env.loom reaches only the build steps, never a later step", () => {
 	const lines = readFileSync(seen, "utf8").trim().split("\n");
 	assert.deepEqual(lines, ["+1.95.0 from-env-loom", "test unset"]);
 });
+
+test("real-server needs a MongoDB URI and passes --out to the script", () => {
+	const root = makeRepo({
+		".gitignore": "ci-out/\nseen-args.txt\n",
+		"loom-server/package.json": serverPackage({}),
+		"loom-server/node_modules/.keep": "",
+		"scripts/loom-e2e-real-server.mjs":
+			'import { writeFileSync } from "node:fs";\nwriteFileSync("seen-args.txt", process.argv.slice(2).join(" "));\n',
+	});
+	const skipped = run(root, ["--mongo", "memory", "--only", "real-server"], {
+		MONGODB_TEST_URI: undefined,
+	});
+	assert.equal(skipped.results["real-server"], "SKIP", skipped.stdout);
+	assert.ok(!existsSync(path.join(root, "seen-args.txt")));
+
+	const ran = run(root, ["--only", "real-server"], {
+		MONGODB_TEST_URI: "mongodb://127.0.0.1:1/?directConnection=true",
+	});
+	assert.equal(ran.results["real-server"], "PASS", ran.stdout);
+	assert.match(
+		readFileSync(path.join(root, "seen-args.txt"), "utf8"),
+		/^--out .*real-server\.json$/,
+	);
+});

@@ -8,7 +8,7 @@ cd "$repo_root" || exit 2
 
 DEFAULT_STEPS=(env secret-scan actionlint biome release-scripts server-lint server-typecheck server-test e2e-web native-deps rust-fmt cap-regression-root cli-tests gpui-check gpui-test)
 QUICK_STEPS=(env secret-scan actionlint biome release-scripts server-lint server-typecheck server-test gpui-check)
-OPT_IN_STEPS=(gpui-fmt clippy bundle desktop-e2e links)
+OPT_IN_STEPS=(gpui-fmt clippy bundle desktop-e2e real-server links)
 
 CAP_RELEASE_SCRIPT_TESTS=(
 	scripts/prepare-gpui-dependency.test.mjs
@@ -554,6 +554,15 @@ step_bundle() (
 step_desktop_e2e() {
 	[[ -f scripts/loom-e2e-desktop.mjs ]] || skip "scripts/loom-e2e-desktop.mjs not written yet (W19)" || return
 	node scripts/loom-e2e-desktop.mjs --build --rust --json --out "$out_dir/desktop-e2e.json"
+}
+
+step_real_server() {
+	[[ -f scripts/loom-e2e-real-server.mjs ]] || skip "scripts/loom-e2e-real-server.mjs not written yet" || return
+	need_server || return
+	server_deps || return 1
+	start_mongo || return 1
+	[[ -n "${MONGODB_TEST_URI:-}" ]] || skip "needs MongoDB in Docker: rerun with --mongo docker" || return
+	node scripts/loom-e2e-real-server.mjs --out "$out_dir/real-server.json"
 }
 
 IFS=',' read -r -a skipped_steps <<<"${skip_list#,}"

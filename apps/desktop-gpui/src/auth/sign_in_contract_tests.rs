@@ -536,3 +536,108 @@ fn dt05_upload_client_keeps_its_45_second_timeout() {
         );
     });
 }
+
+async fn play_browser(url: &str) -> (reqwest::Url, String) {
+    let browser = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let mut jar: std::collections::BTreeMap<String, String> = Default::default();
+    let mut next = reqwest::Url::parse(url).unwrap();
+    for _ in 0..10 {
+        let cookie = jar
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let mut request = browser.get(next.clone());
+        if !cookie.is_empty() {
+            request = request.header(reqwest::header::COOKIE, cookie);
+        }
+        let response = request.send().await.unwrap();
+        for value in response.headers().get_all(reqwest::header::SET_COOKIE) {
+            let pair = value
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap_or_default();
+            if let Some((name, value)) = pair.split_once('=') {
+                if value.is_empty() {
+                    jar.remove(name.trim());
+                } else {
+                    jar.insert(name.trim().to_string(), value.to_string());
+                }
+            }
+        }
+        let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
+            assert_eq!(response.status(), reqwest::StatusCode::OK, "{next}");
+            let cookie = jar
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return (next, cookie);
+        };
+        next = next.join(location.to_str().unwrap()).unwrap();
+    }
+    panic!("the sign-in redirect chain did not end");
+}
+
+#[test]
+#[ignore = "needs a running loom-server: node scripts/loom-e2e-real-server.mjs"]
+fn real_server_sign_in_mints_a_key_that_works_on_api_me() {
+    let server = std::env::var("LOOM_E2E_REAL_SERVER").expect("LOOM_E2E_REAL_SERVER");
+    let email = std::env::var("LOOM_E2E_EMAIL").expect("LOOM_E2E_EMAIL");
+    let out = std::env::var("LOOM_E2E_IDENTITY_OUT").expect("LOOM_E2E_IDENTITY_OUT");
+    let _deep_link = DEEP_LINK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let _shared_client = SHARED_API_CLIENT_TEST_LOCK.blocking_lock();
+    reset_shared_api_client();
+    runtime().block_on(async {
+        let _store = TestStore::new(&server);
+        assert_eq!(server_url(), server);
+        wake_server(&server_url(), WakeBudget::default())
+            .await
+            .unwrap();
+        let session = begin_sign_in(&server_url());
+        let (landing, cookie) = play_browser(&session.url).await;
+        assert_eq!(landing.host_str(), Some("127.0.0.1"));
+        assert_ne!(landing.port(), reqwest::Url::parse(&server).unwrap().port());
+        let params = session
+            .wait(tokio::time::sleep(Duration::from_secs(30)))
+            .await
+            .unwrap();
+        process_auth_data(params).unwrap();
+        session.mark_completed();
+        drop(session);
+
+        let snapshot = store::auth_snapshot();
+        let api_key = snapshot
+            .token
+            .clone()
+            .expect("the store holds the minted key");
+        assert!(api_key.len() >= 32, "{} chars", api_key.len());
+        let response = authed_request(reqwest::Method::GET, "/api/me", None)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        let me: Value = response.json().await.unwrap();
+        assert_eq!(me["email"], email.as_str());
+        let user_id = store::store_section("auth")["user_id"].clone();
+        assert!(user_id.as_str().is_some_and(|id| !id.is_empty()));
+        assert!(!cookie.is_empty(), "the browser holds a web session cookie");
+        std::fs::write(
+            &out,
+            serde_json::to_vec(&json!({
+                "apiKey": api_key,
+                "userId": user_id,
+                "cookie": cookie,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    });
+}
