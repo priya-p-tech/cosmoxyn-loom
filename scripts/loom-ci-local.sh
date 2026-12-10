@@ -550,7 +550,7 @@ step_bundle() {
 
 step_desktop_e2e() {
 	[[ -f scripts/loom-e2e-desktop.mjs ]] || skip "scripts/loom-e2e-desktop.mjs not written yet (W19)" || return
-	node scripts/loom-e2e-desktop.mjs --json --out "$out_dir/desktop-e2e.json"
+	node scripts/loom-e2e-desktop.mjs --build --rust --json --out "$out_dir/desktop-e2e.json"
 }
 
 IFS=',' read -r -a skipped_steps <<<"${skip_list#,}"

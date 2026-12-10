@@ -418,4 +418,26 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn dsk06_fixture_projects_give_the_expected_transcripts() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fixtures/loom-transcripts");
+        let english = share_segments_for_project(&root.join("english.cap")).unwrap();
+        assert_eq!(english.len(), 2);
+        assert_eq!(english[0].text, "Hello team, this is the weekly demo.");
+        assert_eq!(english[1].start_sec, 1.0);
+        let hindi = share_segments_for_project(&root.join("hindi.cap")).unwrap();
+        assert_eq!(hindi.len(), 2);
+        assert!(hindi[0].text.starts_with("नमस्ते"));
+        assert_eq!(share_segments_for_project(&root.join("silence.cap")), None);
+        assert_eq!(share_segments_for_project(&root.join("none.cap")), None);
+        for case in ["english", "hindi", "silence", "none"] {
+            let meta =
+                cap_project::RecordingMeta::load_for_project(&root.join(format!("{case}.cap")))
+                    .unwrap();
+            assert_eq!(meta.pretty_name, format!("DSK-06 {case}"));
+            assert!(meta.output_path().ends_with("output/result.mp4"));
+        }
+    }
 }

@@ -1,0 +1,9 @@
+{
+	"pretty_name": "DSK-06 english",
+	"sharing": null,
+	"segments": [
+		{
+			"display": { "path": "content/segments/segment-0/display.mp4", "fps": 30 }
+		}
+	]
+}
