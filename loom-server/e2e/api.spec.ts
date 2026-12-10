@@ -8,6 +8,7 @@ import {
 	personWithKey,
 	test,
 } from "./fixtures/harness.js";
+import { E2E_GOOGLE_PORT, E2E_PORT } from "./fixtures/run.js";
 import {
 	closeSeed,
 	db,
@@ -462,13 +463,13 @@ test("API-16: a signed-out key stops working", async ({ request }) => {
 test("API-18: /healthz follows MongoDB going down and coming back", async () => {
 	test.setTimeout(120_000);
 	const mongo = await MongoMemoryServer.create();
-	const port = 18092;
+	const port = E2E_PORT + 12;
 	const server = spawnServer(
 		baseServerEnv({
 			port,
 			mongoUri: mongo.getUri(),
 			db: "loom_e2e_health",
-			googleUrl: "http://127.0.0.1:18081",
+			googleUrl: `http://127.0.0.1:${E2E_GOOGLE_PORT}`,
 			stateSecret: Buffer.alloc(32, 7).toString("base64"),
 		}),
 	);

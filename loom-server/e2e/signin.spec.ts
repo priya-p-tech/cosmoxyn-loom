@@ -6,6 +6,7 @@ import { createState } from "../src/security/state.js";
 import { fetchIssuedSecrets, signInAt } from "./fixtures/fakeGoogle.js";
 import { bearer, expect, test } from "./fixtures/harness.js";
 import { type Catcher, startCatcher } from "./fixtures/loopbackCatcher.js";
+import { E2E_PORT } from "./fixtures/run.js";
 import { closeSeed, db, resetDb, seedUser } from "./fixtures/seed.js";
 import {
 	baseServerEnv,
@@ -163,6 +164,23 @@ test("SI-07: Cancel at Google shows Sign-in cancelled with Try again", async ({
 		.getByRole("link", { name: "Try again" })
 		.getAttribute("href");
 	expect(href).toContain(`port=${loop.port}`);
+});
+
+test("SI-PKCE: Google is asked for an S256 challenge and the exchange proves it", async ({
+	page,
+}) => {
+	const loop = await catcher();
+	await page.goto(startUrl(loop.port));
+	const authorize = new URL(page.url());
+	expect(authorize.searchParams.get("code_challenge")).toMatch(
+		/^[A-Za-z0-9_-]{43}$/,
+	);
+	expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+	await signInAt(page, { email: "pkce@cosmoxyn.com" });
+	const hit = await loop.waitForHit();
+	expect(hit.get("api_key")).toMatch(/^loom_/);
+	receivedKeys.push(hit.get("api_key") ?? "");
+	expect(await keysFor("pkce@cosmoxyn.com")).toBe(1);
 });
 
 test("SI-08: a replayed callback is refused and makes no second key", async ({
@@ -345,7 +363,7 @@ test("SI-13: upper-case and lower-case email are one user", async ({
 
 test("SI-14: production refuses the fake Google settings", async ({ e2e }) => {
 	const base = baseServerEnv({
-		port: 18090,
+		port: E2E_PORT + 10,
 		mongoUri: e2e.mongoUri,
 		db: "loom_e2e_si14",
 		googleUrl: e2e.googleUrl,
@@ -380,7 +398,7 @@ test("SI-15: a cold start delays the first request but sign-in finishes", async 
 	e2e,
 }) => {
 	test.setTimeout(150_000);
-	const port = 18091;
+	const port = E2E_PORT + 11;
 	const server = spawnServer({
 		...baseServerEnv({
 			port,

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { startFakeGoogle } from "./fixtures/fakeGoogle.js";
+import { E2E_GOOGLE_PORT, E2E_PORT, RUN_PATHS } from "./fixtures/run.js";
 import {
 	baseServerEnv,
 	E2E_CLIENT_ID,
@@ -12,11 +13,6 @@ import {
 	spawnServer,
 	waitForHealthy,
 } from "./fixtures/server.js";
-
-export const E2E_PORT = Number(process.env.LOOM_E2E_PORT ?? "18080");
-export const E2E_GOOGLE_PORT = Number(
-	process.env.LOOM_E2E_GOOGLE_PORT ?? "18081",
-);
 
 export default async function globalSetup() {
 	if (process.env.LOOM_LINKS === "1") return;
@@ -33,7 +29,7 @@ export default async function globalSetup() {
 		clientSecret: E2E_CLIENT_SECRET,
 	});
 	const stateSecret = randomBytes(32).toString("base64");
-	const db = "loom_e2e";
+	const db = RUN_PATHS.db;
 	const server = spawnServer(
 		baseServerEnv({
 			port: E2E_PORT,
@@ -70,6 +66,7 @@ export default async function globalSetup() {
 		googleUrl: google.url,
 		stateSecret,
 		serverPid: server.pid,
+		runnerPid: process.pid,
 	};
 	writeFileSync(STATE_FILE, JSON.stringify(state, null, "\t"));
 	process.env.LOOM_E2E_STATE = STATE_FILE;

@@ -1,4 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
+import {
+	acquireRunLock,
+	E2E_PORT,
+	RUN_PATHS,
+	releaseRunLock,
+} from "./e2e/fixtures/run.js";
+
+// Playwright clears outputDir and runs globalTeardown even when globalSetup
+// fails, so a second run in this folder used to wipe the first run's results
+// and SIGTERM its server. Take the lock in the runner before any of that.
+if (process.env.TEST_WORKER_INDEX === undefined) {
+	acquireRunLock(RUN_PATHS.lockFile);
+	process.once("exit", () => releaseRunLock(RUN_PATHS.lockFile));
+}
 
 export default defineConfig({
 	testDir: "e2e",
@@ -14,11 +28,11 @@ export default defineConfig({
 	globalTeardown: "./e2e/global-teardown.ts",
 	reporter: [
 		["list"],
-		["html", { outputFolder: "playwright-report", open: "never" }],
+		["html", { outputFolder: RUN_PATHS.reportDir, open: "never" }],
 	],
-	outputDir: "test-results",
+	outputDir: RUN_PATHS.outputDir,
 	use: {
-		baseURL: `http://127.0.0.1:${process.env.LOOM_E2E_PORT ?? "18080"}`,
+		baseURL: `http://127.0.0.1:${E2E_PORT}`,
 		trace: "retain-on-failure",
 		screenshot: "only-on-failure",
 	},

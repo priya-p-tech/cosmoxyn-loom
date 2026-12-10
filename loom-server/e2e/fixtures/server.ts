@@ -3,14 +3,11 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { RUN_PATHS } from "./run.js";
 
 export const PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
-export const STATE_FILE = fileURLToPath(
-	new URL("../.state.json", import.meta.url),
-);
-export const SERVER_LOG = fileURLToPath(
-	new URL("../.server.log", import.meta.url),
-);
+export const STATE_FILE = RUN_PATHS.stateFile;
+export const SERVER_LOG = RUN_PATHS.serverLog;
 
 export const E2E_CLIENT_ID = "e2e-client.apps.googleusercontent.com";
 export const E2E_CLIENT_SECRET = "e2e-client-secret";
@@ -22,6 +19,7 @@ export interface E2EState {
 	googleUrl: string;
 	stateSecret: string;
 	serverPid: number;
+	runnerPid: number;
 }
 
 export interface BaseEnvOptions {
