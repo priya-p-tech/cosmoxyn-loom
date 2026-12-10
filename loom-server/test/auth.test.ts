@@ -292,6 +292,44 @@ describe("authentication on the API", () => {
 		expect(response.statusCode).toBe(204);
 	});
 
+	it("revokes on signout with a JSON content type and no body at all", async () => {
+		const other = await signInWithKey(t, "jsonempty@cosmoxyn.com");
+		const response = await t.app.inject({
+			method: "POST",
+			url: "/api/auth/signout",
+			headers: { ...bearer(other.apiKey), "content-type": "application/json" },
+			payload: "",
+		});
+		expect(response.statusCode).toBe(204);
+		expect(response.body).toBe("");
+		const after = await get("/api/me", bearer(other.apiKey));
+		expect(after.statusCode).toBe(401);
+	});
+
+	it("still refuses malformed JSON on signout", async () => {
+		const other = await signInWithKey(t, "jsonbad@cosmoxyn.com");
+		const response = await t.app.inject({
+			method: "POST",
+			url: "/api/auth/signout",
+			headers: { ...bearer(other.apiKey), "content-type": "application/json" },
+			payload: "{",
+		});
+		expect(response.statusCode).toBe(400);
+		expect(response.json()).toEqual({ error: "invalid_json" });
+	});
+
+	it("keeps refusing an empty JSON body on routes that read the body", async () => {
+		const other = await signInWithKey(t, "jsonvideo@cosmoxyn.com");
+		const response = await t.app.inject({
+			method: "POST",
+			url: "/api/videos",
+			headers: { ...bearer(other.apiKey), "content-type": "application/json" },
+			payload: "",
+		});
+		expect(response.statusCode).toBe(400);
+		expect(response.json()).toEqual({ error: "invalid_json" });
+	});
+
 	it("redirects /dashboard to / (GAPS G08)", async () => {
 		const response = await get("/dashboard");
 		expect(response.statusCode).toBe(302);

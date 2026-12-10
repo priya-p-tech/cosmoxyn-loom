@@ -39,13 +39,29 @@ export const desktopRoutes: FastifyPluginAsync<DesktopDeps> = async (
 		toUserJson(authenticated(request).user),
 	);
 
-	app.post("/api/auth/signout", keyOnly, async (request, reply) => {
-		const { keyId } = apiKeyPrincipal(request);
-		await collections(db).apiKeys.updateOne(
-			{ _id: keyId, revokedAt: null },
-			{ $set: { revokedAt: clock.now() } },
+	app.register(async (signout) => {
+		// Signout ignores its body, but Fastify rejects an empty JSON body before
+		// the handler runs, so a client that always sends
+		// `content-type: application/json` kept a valid key.
+		const parseJson = signout.getDefaultJsonParser("error", "error");
+		signout.removeContentTypeParser("application/json");
+		signout.addContentTypeParser(
+			"application/json",
+			{ parseAs: "string" },
+			(request, body, done) => {
+				const text = body.toString();
+				if (text === "") return done(null, undefined);
+				parseJson(request, text, done);
+			},
 		);
-		return reply.code(204).send();
+		signout.post("/api/auth/signout", keyOnly, async (request, reply) => {
+			const { keyId } = apiKeyPrincipal(request);
+			await collections(db).apiKeys.updateOne(
+				{ _id: keyId, revokedAt: null },
+				{ $set: { revokedAt: clock.now() } },
+			);
+			return reply.code(204).send();
+		});
 	});
 
 	app.get("/dashboard", async (_request, reply) =>
