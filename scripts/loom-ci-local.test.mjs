@@ -685,3 +685,28 @@ test("links fails when the browser install fails", () => {
 	});
 	assert.equal(result.results.links, "FAIL");
 });
+
+test(".env.loom reaches only the build steps, never a later step", () => {
+	const root = makeRepo({
+		".gitignore": ".env.loom\nci-out/\nfake-bin/\nseen.txt\n",
+	});
+	writeExecutable(
+		path.join(root, "scripts/prepare-gpui-dependency.sh"),
+		"#!/bin/sh\nexit 0\n",
+	);
+	writeFileSync(
+		path.join(root, ".env.loom"),
+		"LOOM_GOOGLE_DESKTOP_CLIENT_SECRET=from-env-loom\n",
+	);
+	const seen = path.join(root, "seen.txt");
+	const result = run(root, ["--only", "gpui-check,cli-tests"], {
+		LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: undefined,
+		...fakeBin(root, {
+			cargo: `#!/bin/sh\necho "$1 \${LOOM_GOOGLE_DESKTOP_CLIENT_SECRET:-unset}" >> "${seen}"\nexit 0\n`,
+		}),
+	});
+	assert.equal(result.results["gpui-check"], "PASS", result.stdout);
+	assert.equal(result.results["cli-tests"], "PASS", result.stdout);
+	const lines = readFileSync(seen, "utf8").trim().split("\n");
+	assert.deepEqual(lines, ["+1.95.0 from-env-loom", "test unset"]);
+});

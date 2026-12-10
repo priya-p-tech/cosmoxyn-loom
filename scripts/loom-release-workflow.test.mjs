@@ -196,3 +196,29 @@ test("the CI validate job skips the origin tag lookup only because it checked ou
 	assert.match(validate, /loom-release-validate\.mjs .*--skip-remote-check/);
 	assert.equal(workflow.match(/--skip-remote-check/g).length, 1);
 });
+
+test("the desktop client secret is step-scoped to the config check and the two build steps", () => {
+	for (const job of ["build-macos", "build-windows"]) {
+		const body = jobBody(job);
+		const jobEnv = body.slice(0, body.indexOf("\n    steps:\n"));
+		assert.doesNotMatch(jobEnv, /secrets\./, `${job} job env`);
+		const steps = body.split(/\n {6}- /).slice(1);
+		const withSecret = steps.filter((step) =>
+			step.includes("secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET"),
+		);
+		assert.equal(withSecret.length, 3, job);
+		assert.match(withSecret[0], /name: Check build configuration/);
+		assert.match(withSecret[1], /build-desktop-binaries\.sh/);
+		assert.match(withSecret[2], /bundle-gpui\.mjs/);
+		for (const step of withSecret)
+			assert.match(
+				step,
+				/\n {8}env:\n(?: {10}.*\n)* {10}LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: \$\{\{ secrets\.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET \}\}\n/,
+				job,
+			);
+		for (const step of steps.filter((step) =>
+			/bun install|scripts\/setup\.js|uses: /.test(step),
+		))
+			assert.doesNotMatch(step, /LOOM_GOOGLE_DESKTOP_CLIENT_SECRET/, step);
+	}
+});

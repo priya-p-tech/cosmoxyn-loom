@@ -81,7 +81,6 @@ jobs:
       LOOM_VERSION: ${{ needs.validate.outputs.version }}
       LOOM_SERVER_URL: ${{ vars.LOOM_SERVER_URL }}
       LOOM_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.LOOM_GOOGLE_DESKTOP_CLIENT_ID }}
-      LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
       MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
       BUNDLE_DIR: apps/desktop-gpui/target/${{ matrix.target }}/release/bundle
     steps:
@@ -93,6 +92,7 @@ jobs:
 
       - name: Check build configuration and signing secrets
         env:
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
           MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
           MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
         run: |
@@ -187,10 +187,12 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_DEBUG: "0"
           CARGO_PROFILE_RELEASE_STRIP: symbols
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: ./scripts/build-desktop-binaries.sh "$TARGET"
 
       - name: Build and bundle the app
         env:
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
           CI: "false"
           RUST_TARGET_TRIPLE: ${{ matrix.target }}
           APPLE_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
@@ -246,7 +248,6 @@ jobs:
       LOOM_VERSION: ${{ needs.validate.outputs.version }}
       LOOM_SERVER_URL: ${{ vars.LOOM_SERVER_URL }}
       LOOM_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.LOOM_GOOGLE_DESKTOP_CLIENT_ID }}
-      LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
       BUNDLE_DIR: apps/desktop-gpui/target/x86_64-pc-windows-msvc/release/bundle
     steps:
       - name: Allow long paths
@@ -259,6 +260,8 @@ jobs:
           persist-credentials: false
 
       - name: Check build configuration
+        env:
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
           missing=0
           for name in LOOM_SERVER_URL LOOM_GOOGLE_DESKTOP_CLIENT_ID LOOM_GOOGLE_DESKTOP_CLIENT_SECRET; do
@@ -317,10 +320,12 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_DEBUG: "0"
           CARGO_PROFILE_RELEASE_STRIP: symbols
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: ./scripts/build-desktop-binaries.sh "$TARGET"
 
       - name: Build and bundle the installer (unsigned NSIS)
         env:
+          LOOM_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET }}
           RUST_TARGET_TRIPLE: x86_64-pc-windows-msvc
         run: node scripts/bundle-gpui.mjs "$TARGET" --bundles nsis
 

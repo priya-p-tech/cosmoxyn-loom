@@ -486,15 +486,15 @@ step_gpui_fmt() {
 	echo "Rust files added since $upstream_base: rustfmt clean"
 }
 
-step_gpui_check() {
+step_gpui_check() (
 	local -a args=(--manifest-path apps/desktop-gpui/Cargo.toml --locked --all-targets)
 	[[ -n "$gpui_target" ]] && args+=(--target "$gpui_target")
 	load_build_env
 	prepare_gpui || return 1
 	cargo "+$gpui_toolchain" check "${args[@]}" && echo "cargo +$gpui_toolchain check passed"
-}
+)
 
-step_gpui_test() {
+step_gpui_test() (
 	local frameworks framework_source
 	local -a cargo_extra_args=(--manifest-path apps/desktop-gpui/Cargo.toml --locked)
 	[[ -n "$gpui_target" ]] && cargo_extra_args+=(--target "$gpui_target")
@@ -507,7 +507,7 @@ step_gpui_test() {
 	[[ -e "$frameworks/Spacedrive.framework" ]] || ln -sfn "$framework_source" "$frameworks/Spacedrive.framework"
 	export DYLD_FALLBACK_LIBRARY_PATH="$repo_root/target/native-deps/Spacedrive.framework/Libraries${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
 	cargo_tests "$gpui_toolchain" "${GPUI_TESTS[@]}"
-}
+)
 
 step_clippy() {
 	cargo clippy --workspace --all-features --locked -- -D warnings
@@ -525,7 +525,7 @@ desktop_version() {
 	node --input-type=module -e 'import { desktopManifestVersion } from "./scripts/loom-release-lib.mjs"; console.log(desktopManifestVersion(process.cwd()));'
 }
 
-step_bundle() {
+step_bundle() (
 	[[ "$(uname -s)" == Darwin ]] || skip "macOS only" || return
 	load_build_env
 	local triple="${gpui_target:-$(host_triple)}"
@@ -549,7 +549,7 @@ step_bundle() {
 	else
 		"${apps[0]}/Contents/MacOS/cap-cli" --version && "${apps[0]}/Contents/MacOS/cap-cli" targets --json >/dev/null
 	fi
-}
+)
 
 step_desktop_e2e() {
 	[[ -f scripts/loom-e2e-desktop.mjs ]] || skip "scripts/loom-e2e-desktop.mjs not written yet (W19)" || return
