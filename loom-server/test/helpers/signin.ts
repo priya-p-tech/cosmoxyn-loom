@@ -18,6 +18,7 @@ export interface SignInOptions {
 	name?: string | null;
 	port?: number | null;
 	platform?: "desktop" | "web";
+	state?: string;
 	userAgent?: string;
 }
 
@@ -31,11 +32,16 @@ export interface SignInResult {
 
 export async function startDesktopSignIn(
 	t: TestApp,
-	options: { port?: number | null; platform?: "desktop" | "web" } = {},
+	options: {
+		port?: number | null;
+		platform?: "desktop" | "web";
+		state?: string;
+	} = {},
 ): Promise<StartedSignIn> {
 	const query = new URLSearchParams({ type: "api_key" });
 	if (options.port !== null) query.set("port", String(options.port ?? 4280));
 	query.set("platform", options.platform ?? "desktop");
+	if (options.state !== undefined) query.set("state", options.state);
 	const response = await t.app.inject({
 		method: "GET",
 		url: `/api/desktop/session/request?${query}`,
@@ -133,6 +139,7 @@ export async function signIn(
 	const start = await startDesktopSignIn(t, {
 		port: options.port === undefined ? 4280 : options.port,
 		platform: options.platform ?? "desktop",
+		...(options.state === undefined ? {} : { state: options.state }),
 	});
 	return completeSignIn(t, start, options);
 }

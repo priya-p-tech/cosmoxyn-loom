@@ -79,6 +79,14 @@ describe("OAuth state", () => {
 		});
 	});
 
+	it("round-trips a desktop payload with the app's per-attempt state", () => {
+		const withState = payload({ s: "A-_9".repeat(11) });
+		expect(verifyState(secret, createState(secret, withState), now)).toEqual({
+			ok: true,
+			payload: withState,
+		});
+	});
+
 	it("rejects one flipped character anywhere", () => {
 		const raw = createState(secret, payload());
 		for (const index of [3, 10, raw.length - 2]) {
@@ -137,6 +145,10 @@ describe("OAuth state", () => {
 			b64({ ...payload(), k: "admin" }),
 			b64({ ...payload(), p: 70000 }),
 			b64({ ...payload(), n: 5 }),
+			b64({ ...payload(), s: "short" }),
+			b64({ ...payload(), s: "a".repeat(129) }),
+			b64({ ...payload(), s: `${"a".repeat(20)}&api_key=x` }),
+			b64({ ...payload(), s: null }),
 			b64([1, 2]),
 			Buffer.from("not json").toString("base64url"),
 		]) {

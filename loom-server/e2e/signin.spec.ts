@@ -16,6 +16,7 @@ import {
 } from "./fixtures/server.js";
 
 const receivedKeys: string[] = [];
+const desktopStates: string[] = [];
 const catchers: Catcher[] = [];
 
 async function catcher(): Promise<Catcher> {
@@ -24,11 +25,22 @@ async function catcher(): Promise<Catcher> {
 	return started;
 }
 
-function startUrl(port: string | number | null, platform = "desktop") {
+function startUrl(
+	port: string | number | null,
+	platform = "desktop",
+	state?: string,
+) {
 	const query = new URLSearchParams({ type: "api_key" });
 	if (port !== null) query.set("port", String(port));
 	query.set("platform", platform);
+	if (state !== undefined) query.set("state", state);
 	return `/api/desktop/session/request?${query}`;
+}
+
+function newDesktopState(): string {
+	const state = randomToken(32);
+	desktopStates.push(state);
+	return state;
 }
 
 async function keysFor(email: string): Promise<number> {
@@ -295,6 +307,48 @@ test("SI-16 (D27): a callback opened in another browser is refused", async ({
 	receivedKeys.push(hit.get("api_key") ?? "");
 });
 
+test("SI-17 (D141): the app's state comes back on the loopback and the app link", async ({
+	page,
+}) => {
+	const loop = await catcher();
+	const loopbackState = newDesktopState();
+	await page.goto(startUrl(loop.port, "desktop", loopbackState));
+	await signInAt(page, { email: "state@cosmoxyn.com" });
+	const hit = await loop.waitForHit();
+	expect(hit.get("api_key")).toMatch(/^loom_/);
+	expect(hit.get("state")).toBe(loopbackState);
+	receivedKeys.push(hit.get("api_key") ?? "");
+
+	const linkState = newDesktopState();
+	await page.goto(startUrl(null, "desktop", linkState));
+	const callback = page.waitForResponse((response) =>
+		response.url().includes("/auth/google/callback"),
+	);
+	await signInAt(page, { email: "state@cosmoxyn.com" });
+	const location = (await callback).headers().location ?? "";
+	expect(location.startsWith("cosmoxyn-loom://signin?api_key=")).toBe(true);
+	const params = new URL(location).searchParams;
+	expect(params.get("state")).toBe(linkState);
+	receivedKeys.push(params.get("api_key") ?? "");
+	expect(await keysFor("state@cosmoxyn.com")).toBe(2);
+});
+
+for (const state of ["short", "a".repeat(129), `${"a".repeat(20)}.b`]) {
+	test(`SI-17 (D141): state=${state.slice(0, 24)} gives a 400 page and no redirect`, async ({
+		page,
+		e2e,
+	}) => {
+		const response = await page.goto(startUrl(4280, "desktop", state));
+		expect(response?.status()).toBe(400);
+		expect(page.url().startsWith(e2e.baseUrl)).toBe(true);
+		await expect(
+			page.getByText(
+				"This sign-in link is broken. Start sign-in again from the app.",
+			),
+		).toBeVisible();
+	});
+}
+
 test("SI-10: two tabs at once get two distinct keys", async ({ context }) => {
 	const [loopA, loopB] = [await catcher(), await catcher()];
 	const [pageA, pageB] = [await context.newPage(), await context.newPage()];
@@ -437,7 +491,8 @@ test("SI-LOG: the server log holds no codes, tokens or keys", async ({
 	expect(receivedKeys.length).toBeGreaterThan(5);
 	const log = readFileSync(SERVER_LOG, "utf8");
 	expect(log.length).toBeGreaterThan(0);
-	for (const secret of [...secrets, ...receivedKeys]) {
+	expect(desktopStates.length).toBeGreaterThan(1);
+	for (const secret of [...secrets, ...receivedKeys, ...desktopStates]) {
 		expect(secret).not.toBe("");
 		expect(log.includes(secret), "a secret reached the server log").toBe(false);
 	}

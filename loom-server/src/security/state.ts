@@ -4,6 +4,7 @@ import { deriveKey, hmac, safeEqual } from "./crypto.js";
 export const STATE_MAX_AGE_SEC = 600;
 const STATE_MAX_SKEW_SEC = 60;
 const VERSION = "v1";
+export const DESKTOP_STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 const PayloadSchema = z.strictObject({
 	n: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
@@ -11,6 +12,7 @@ const PayloadSchema = z.strictObject({
 	p: z.number().int().min(1024).max(65535).nullable(),
 	d: z.enum(["desktop", "web"]),
 	x: z.string().max(200).nullable(),
+	s: z.string().regex(DESKTOP_STATE_RE).optional(),
 	iat: z.number().int().nonnegative(),
 });
 

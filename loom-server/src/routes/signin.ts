@@ -19,6 +19,7 @@ import { pkceChallenge, randomToken } from "../security/crypto.js";
 import { AUTH_PAGE_CSP } from "../security/headers.js";
 import {
 	createState,
+	DESKTOP_STATE_RE,
 	STATE_MAX_AGE_SEC,
 	type StatePayload,
 	verifyState,
@@ -98,6 +99,11 @@ function parsePort(raw: string | undefined): number | null | undefined {
 	return port >= MIN_PORT && port <= MAX_PORT ? port : undefined;
 }
 
+function parseDesktopState(raw: string | undefined): string | null | undefined {
+	if (raw === undefined) return null;
+	return DESKTOP_STATE_RE.test(raw) ? raw : undefined;
+}
+
 function parsePlatform(raw: string | undefined): Platform | undefined {
 	if (raw === undefined) return "desktop";
 	return raw === "desktop" || raw === "web" ? raw : undefined;
@@ -112,7 +118,8 @@ function retryHref(payload: StatePayload): string {
 		return `/auth/web/start?next=${encodeURIComponent(payload.x ?? "/")}`;
 	}
 	const port = payload.p === null ? "" : `&port=${payload.p}`;
-	return `/api/desktop/session/request?type=api_key${port}&platform=${payload.d}`;
+	const state = payload.s === undefined ? "" : `&state=${payload.s}`;
+	return `/api/desktop/session/request?type=api_key${port}&platform=${payload.d}${state}`;
 }
 
 function isDuplicateKey(error: unknown): boolean {
@@ -232,20 +239,33 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 	}
 
 	app.get("/api/desktop/session/request", async (request, reply) => {
-		const query = readQuery(request, ["type", "port", "platform"] as const);
+		const query = readQuery(request, [
+			"type",
+			"port",
+			"platform",
+			"state",
+		] as const);
 		if (query === null) {
 			return sendAuthPage(reply, 400, badLinkPage(BROKEN_LINK_MESSAGE));
 		}
 		const port = parsePort(query.port);
 		const platform = parsePlatform(query.platform);
+		const desktopState = parseDesktopState(query.state);
 		if (
 			(query.type !== undefined && query.type !== "api_key") ||
 			port === undefined ||
-			platform === undefined
+			platform === undefined ||
+			desktopState === undefined
 		) {
 			return sendAuthPage(reply, 400, badLinkPage(BROKEN_LINK_MESSAGE));
 		}
-		return startSignIn(reply, { k: "desktop", p: port, d: platform, x: null });
+		return startSignIn(reply, {
+			k: "desktop",
+			p: port,
+			d: platform,
+			x: null,
+			...(desktopState === null ? {} : { s: desktopState }),
+		});
 	});
 
 	app.get("/auth/web/start", async (request, reply) => {
@@ -354,7 +374,8 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 			return sendRedirect(reply, validNext(payload.x ?? undefined));
 		}
 		const apiKey = await mintKey(user._id, payload.d, now);
-		const params = `api_key=${apiKey}&user_id=${user._id.toHexString()}`;
+		const state = payload.s === undefined ? "" : `&state=${payload.s}`;
+		const params = `api_key=${apiKey}&user_id=${user._id.toHexString()}${state}`;
 		const location =
 			payload.p === null
 				? `${config.appLinkScheme}://signin?${params}`

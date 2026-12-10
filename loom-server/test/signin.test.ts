@@ -235,6 +235,120 @@ describe("GET /api/desktop/session/request (SV-03)", () => {
 	});
 });
 
+describe("desktop per-attempt state (D141)", () => {
+	const DESKTOP_STATE = "Zm9vYmFyLWRlc2t0b3Atc3RhdGUtMzItYnl0ZXMtX18";
+
+	it("carries the state inside the signed OAuth state", async () => {
+		const start = await startDesktopSignIn(t, { state: DESKTOP_STATE });
+		const verified = verifyState(
+			t.config.stateSigningSecret,
+			start.state,
+			t.clock.now(),
+		);
+		expect(verified.ok && verified.payload).toMatchObject({
+			k: "desktop",
+			p: 4280,
+			s: DESKTOP_STATE,
+		});
+	});
+
+	it("appends the state to the loopback redirect", async () => {
+		const result = await signIn(t, { port: 4280, state: DESKTOP_STATE });
+		expect(result.response.statusCode).toBe(302);
+		expect(result.location).toMatch(
+			new RegExp(
+				`^http://127\\.0\\.0\\.1:4280/\\?type=api_key&api_key=loom_[A-Za-z0-9_-]{43}&user_id=[0-9a-f]{24}&state=${DESKTOP_STATE}$`,
+			),
+		);
+	});
+
+	it("appends the state to the app-link redirect", async () => {
+		const result = await signIn(t, { port: null, state: DESKTOP_STATE });
+		expect(result.response.statusCode).toBe(302);
+		expect(result.location).toMatch(
+			new RegExp(
+				`^cosmoxyn-loom://signin\\?api_key=loom_[A-Za-z0-9_-]{43}&user_id=[0-9a-f]{24}&state=${DESKTOP_STATE}$`,
+			),
+		);
+	});
+
+	it("keeps the old redirects when the app sends no state", async () => {
+		const start = await startDesktopSignIn(t);
+		const verified = verifyState(
+			t.config.stateSigningSecret,
+			start.state,
+			t.clock.now(),
+		);
+		expect(verified.ok && "s" in verified.payload).toBe(false);
+		const loopback = await completeSignIn(t, start);
+		expect(loopback.location).not.toContain("state=");
+		const deepLink = await signIn(t, { port: null });
+		expect(deepLink.location).not.toContain("state=");
+	});
+
+	it.each([
+		["16 characters", "a".repeat(16)],
+		["128 characters", "A-_9".repeat(32)],
+	])("accepts a state of %s", async (_name, state) => {
+		const result = await signIn(t, { state });
+		expect(result.response.statusCode).toBe(302);
+		expect(new URL(result.location ?? "").searchParams.get("state")).toBe(
+			state,
+		);
+	});
+
+	it.each([
+		["empty", "state="],
+		["15 characters", `state=${"a".repeat(15)}`],
+		["129 characters", `state=${"a".repeat(129)}`],
+		["a dot", `state=${"a".repeat(20)}.b`],
+		["a plus", `state=${"a".repeat(20)}%2Bb`],
+		["a slash", `state=${"a".repeat(20)}%2Fb`],
+		["a space", `state=${"a".repeat(20)}%20b`],
+		["an ampersand", `state=${"a".repeat(20)}%26api_key%3Dx`],
+		["a non-ASCII letter", `state=${"a".repeat(20)}%C3%A9`],
+		["a repeated key", `state=${"a".repeat(20)}&state=${"b".repeat(20)}`],
+	])("refuses a state with %s with the 400 page", async (_name, query) => {
+		const response = await t.app.inject({
+			method: "GET",
+			url: `/api/desktop/session/request?type=api_key&port=4280&platform=desktop&${query}`,
+		});
+		expect(response.statusCode).toBe(400);
+		expect(response.headers.location).toBeUndefined();
+		expect(response.headers["content-type"]).toMatch(/^text\/html/);
+		expect(response.body).toContain(BROKEN_LINK);
+		expect(await collections(t.db).oauthStates.countDocuments()).toBe(0);
+	});
+
+	it("keeps the state in the Try again link after a cancel", async () => {
+		const start = await startDesktopSignIn(t, {
+			port: 5123,
+			state: DESKTOP_STATE,
+		});
+		const response = await t.app.inject({
+			method: "GET",
+			url: callbackUrl({ error: "access_denied", state: start.state }),
+			headers: { cookie: start.cookie },
+		});
+		expect(response.statusCode).toBe(200);
+		expect(response.body).toContain(
+			`href="/api/desktop/session/request?type=api_key&amp;port=5123&amp;platform=desktop&amp;state=${DESKTOP_STATE}"`,
+		);
+	});
+
+	it("never writes the desktop state to the log", async () => {
+		const own = await createTestApp({ env: { LOG_LEVEL: "trace" } });
+		try {
+			const result = await signIn(own, { state: DESKTOP_STATE });
+			expect(result.response.statusCode).toBe(302);
+			expect(own.logs.length).toBeGreaterThan(0);
+			expect(own.logs.join("\n")).not.toContain(DESKTOP_STATE);
+		} finally {
+			await own.close();
+		}
+	});
+});
+
 describe("sign-in is bound to the browser that started it (D27)", () => {
 	it("sets a short-lived per-nonce cookie scoped to the callback", async () => {
 		const start = await startDesktopSignIn(t);
