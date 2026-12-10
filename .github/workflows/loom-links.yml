@@ -28,7 +28,6 @@ jobs:
       LOOM_WATCH_URL: ${{ vars.LOOM_WATCH_URL }}
       LOOM_REPO: ${{ github.repository }}
       LOOM_BRANCH: loom
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +35,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: ./scripts/loom-ci-local.sh --ci --only links
+      - name: Install link-check dependencies without the token
+        working-directory: loom-server
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium
+      - name: Run the link checks
+        env:
+          LOOM_PLAYWRIGHT_READY: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/loom-ci-local.sh --ci --only links
       - name: Upload traces
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

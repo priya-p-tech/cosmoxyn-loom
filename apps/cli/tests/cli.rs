@@ -1105,7 +1105,34 @@ fn agent_installer_dry_run_is_machine_readable() {
     assert_eq!(json["target"], "codex");
     assert_eq!(json["dryRun"], true);
     assert_eq!(json["applied"], false);
-    assert_eq!(json["changes"].as_array().map(Vec::len), Some(2));
+    let demo_files = bundled_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("skill/cap-demo"));
+    assert!(demo_files > 0);
+    let changes = json["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2 + demo_files);
+    let components: Vec<&str> = changes
+        .iter()
+        .map(|change| change["component"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        components.iter().filter(|c| **c == "skill").count(),
+        1 + demo_files
+    );
+    assert_eq!(components.iter().filter(|c| **c == "mcp").count(), 1);
+}
+
+fn bundled_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                bundled_files(&path)
+            } else {
+                1
+            }
+        })
+        .sum()
 }
 
 #[test]
@@ -1753,8 +1780,14 @@ mod mock_youtube {
     pub struct Seen {
         pub insert_query: Option<String>,
         pub insert_body: Value,
+        pub inserts: usize,
         pub uploaded: usize,
+        pub status_queries: usize,
         pub record: Value,
+        pub records: usize,
+        pub record_status: Option<u16>,
+        pub hold_puts: bool,
+        pub put_started: bool,
         pub problems: Vec<String>,
     }
 
@@ -1825,10 +1858,21 @@ mod mock_youtube {
         let _ = stream.write_all(body.as_bytes());
     }
 
+    fn hold_while_asked(request: &Request, seen: &Mutex<Seen>) {
+        if request.method != "PUT" || request.body.is_empty() {
+            return;
+        }
+        seen.lock().unwrap().put_started = true;
+        while seen.lock().unwrap().hold_puts {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     fn handle(stream: TcpStream, base: &str, seen: &Mutex<Seen>) {
         let Some(request) = read_request(&stream) else {
             return;
         };
+        hold_while_asked(&request, seen);
         let mut seen = seen.lock().unwrap();
         let path = request
             .target
@@ -1855,15 +1899,21 @@ mod mock_youtube {
                     .split_once('?')
                     .map(|(_, query)| query.to_string());
                 seen.insert_body = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                seen.inserts += 1;
                 let location = format!("{base}/upload/youtube/v3/videos?upload_id=cli-session");
                 reply(stream, 200, &[("Location", location)], "");
             }
             ("PUT", "/upload/youtube/v3/videos") => {
-                seen.uploaded += request.body.len();
                 let range = request
                     .header("content-range")
                     .unwrap_or_default()
                     .to_string();
+                if range.starts_with("bytes */") {
+                    seen.status_queries += 1;
+                    reply(stream, 308, &[], "");
+                    return;
+                }
+                seen.uploaded += request.body.len();
                 if !range.starts_with("bytes 0-") {
                     seen.problems.push(format!("content-range {range}"));
                 }
@@ -1873,6 +1923,16 @@ mod mock_youtube {
                 if bearer != format!("Bearer {API_KEY}") {
                     seen.problems.push(format!("server bearer {bearer}"));
                 }
+                if let Some(status) = seen.record_status {
+                    reply(
+                        stream,
+                        status,
+                        &[],
+                        &json!({ "error": "internal" }).to_string(),
+                    );
+                    return;
+                }
+                seen.records += 1;
                 let record: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
                 let valid = record["link"].as_str().is_some()
                     && record["durationSec"].is_u64()
@@ -2027,4 +2087,326 @@ fn test_endpoints_must_be_loopback() {
         parse_json(&output)["error"],
         "This build of Cosmoxyn Loom has no YouTube sign-in configured."
     );
+}
+
+fn ndjson(output: &Output) -> Vec<Value> {
+    stdout(output)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|error| {
+                panic!(
+                    "stdout line is not JSON ({error}): {line:?}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                    stdout(output),
+                    stderr(output)
+                )
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn upload_progress_json_errors_stay_ndjson() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .args(["upload"])
+        .arg(&video)
+        .args(["--progress", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    let lines = ndjson(&output);
+    assert_eq!(
+        lines.last().unwrap(),
+        &serde_json::json!({ "error": "Not signed in to Cosmoxyn Loom. Open the app and click Sign in." })
+    );
+}
+
+#[test]
+fn upload_progress_json_rejections_stay_ndjson() {
+    let dir = tempfile::tempdir().unwrap();
+    let short = dir.path().join("short.mp4");
+    write_test_media_frames(&short, 15);
+    let text = dir.path().join("notes.txt");
+    std::fs::write(&text, "hello").unwrap();
+    for (input, extra, expected) in [
+        (
+            short.clone(),
+            None,
+            "Recording is too short to share".to_string(),
+        ),
+        (
+            dir.path().join("missing.mp4"),
+            None,
+            format!(
+                "File not found: {}",
+                dir.path().join("missing.mp4").display()
+            ),
+        ),
+        (
+            short.clone(),
+            Some(["--video-id", "abc"]),
+            "--video-id is not supported in Cosmoxyn Loom".to_string(),
+        ),
+    ] {
+        let mut command = isolated_upload(dir.path());
+        command
+            .env("LOOM_SERVER_URL", "http://127.0.0.1:9")
+            .env("LOOM_API_KEY", "k-test")
+            .args(["upload"])
+            .arg(&input)
+            .args(["--progress", "--format", "json"]);
+        if let Some(extra) = extra {
+            command.args(extra);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+        let lines = ndjson(&output);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["error"], expected);
+    }
+    let output = isolated_upload(dir.path())
+        .args(["upload"])
+        .arg(&text)
+        .args(["--progress", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let lines = ndjson(&output);
+    assert!(
+        lines[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("only supports MP4 files")
+    );
+}
+
+#[test]
+fn upload_json_errors_without_progress_stay_one_json_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        parse_json(&output),
+        serde_json::json!({ "error": "Not signed in to Cosmoxyn Loom. Open the app and click Sign in." })
+    );
+}
+
+#[test]
+fn upload_text_errors_go_to_stderr_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .args(["upload"])
+        .arg(&video)
+        .arg("--progress")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("Not signed in to Cosmoxyn Loom"));
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+fn mock_upload(dir: &Path, mock: &mock_youtube::Mock, tmp: &Path) -> Command {
+    let mut command = isolated_upload(dir);
+    command
+        .env("TMPDIR", tmp)
+        .env("TMP", tmp)
+        .env("TEMP", tmp)
+        .env("LOOM_TEST_YOUTUBE_API_BASE", &mock.base)
+        .env("LOOM_TEST_YOUTUBE_ACCESS_TOKEN", mock_youtube::ACCESS_TOKEN)
+        .env("LOOM_SERVER_URL", &mock.base)
+        .env("LOOM_API_KEY", mock_youtube::API_KEY);
+    command
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+fn scratch_folders(tmp: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(tmp)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("loom-share-"))
+        })
+        .collect()
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_progress_json_against_a_failing_server_stays_ndjson_and_finishes_on_rerun() {
+    let mock = mock_youtube::start();
+    mock.seen.lock().unwrap().record_status = Some(500);
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let size = std::fs::metadata(&video).unwrap().len() as usize;
+
+    let output = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&video)
+        .args(["--progress", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    let lines = ndjson(&output);
+    let (last, events) = lines.split_last().unwrap();
+    assert!(!events.is_empty());
+    for event in events {
+        assert_eq!(event["type"], "progress", "{event}");
+        assert!(event["percent"].as_u64().unwrap() <= 100);
+    }
+    assert_eq!(
+        last["error"],
+        "Uploaded to YouTube, but the Cosmoxyn Loom server has not saved the link yet. Run the same command again to finish."
+    );
+    assert_eq!(scratch_folders(tmp.path()).len(), 1);
+    assert!(stdout(&output).lines().all(|line| !line.contains("youtu")));
+
+    mock.seen.lock().unwrap().record_status = None;
+    let again = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&video)
+        .args(["--progress", "--json"])
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "stderr: {}", stderr(&again));
+    let lines = ndjson(&again);
+    let done = lines.last().unwrap();
+    assert_eq!(done["type"], "uploaded");
+    assert_eq!(done["link"], format!("{}/v/wCliTest0000001A", mock.base));
+    assert_eq!(done["youtubeVideoId"], mock_youtube::VIDEO_ID);
+    let seen = mock.seen.lock().unwrap();
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    assert_eq!(seen.inserts, 1);
+    assert_eq!(seen.uploaded, size);
+    assert_eq!(seen.records, 1);
+    assert_eq!(seen.record["title"], "clip");
+    drop(seen);
+    assert!(scratch_folders(tmp.path()).is_empty());
+    assert!(video.exists());
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_bare_video_success_leaves_no_scratch_folder() {
+    let mock = mock_youtube::start();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let video = dir.path().join("Team demo.mp4");
+    write_test_media_frames(&video, 60);
+    let output = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&video)
+        .args(["--name", " Launch plan "])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output).trim(),
+        format!("{}/v/wCliTest0000001A", mock.base)
+    );
+    assert_eq!(mock.seen.lock().unwrap().record["title"], "Launch plan");
+    assert!(scratch_folders(tmp.path()).is_empty());
+    assert!(!dir.path().join("loom-upload.json").exists());
+}
+
+#[cfg(feature = "loom-test-endpoints")]
+#[test]
+fn upload_with_cap_env_aliases_reaches_the_same_server() {
+    let mock = mock_youtube::start();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let output = isolated_upload(dir.path())
+        .env("TMPDIR", tmp.path())
+        .env("LOOM_TEST_YOUTUBE_API_BASE", &mock.base)
+        .env("LOOM_TEST_YOUTUBE_ACCESS_TOKEN", mock_youtube::ACCESS_TOKEN)
+        .env("CAP_SERVER_URL", &mock.base)
+        .env("CAP_API_KEY", mock_youtube::API_KEY)
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["type"], "uploaded");
+    assert_eq!(json["recordStatus"], "saved");
+    assert!(mock.seen.lock().unwrap().problems.is_empty());
+}
+
+#[cfg(all(unix, feature = "loom-test-endpoints"))]
+#[test]
+fn upload_interrupted_by_sigint_resumes_the_same_youtube_session() {
+    let mock = mock_youtube::start();
+    mock.seen.lock().unwrap().hold_puts = true;
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    write_test_media_frames(&video, 60);
+    let size = std::fs::metadata(&video).unwrap().len() as usize;
+
+    let child = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&video)
+        .arg("--json")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while !mock.seen.lock().unwrap().put_started {
+        assert!(started.elapsed() < Duration::from_secs(60), "no PUT");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let killed = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert_eq!(
+        parse_json(&output)["error"],
+        "The upload stopped. Run the same command again to resume."
+    );
+    let kept = scratch_folders(tmp.path());
+    assert_eq!(kept.len(), 1);
+    let state: Value =
+        serde_json::from_slice(&std::fs::read(kept[0].join("loom-upload.json")).unwrap()).unwrap();
+    assert!(state["youtube"]["sessionUrl"].is_string(), "{state}");
+
+    mock.seen.lock().unwrap().hold_puts = false;
+    let again = mock_upload(dir.path(), &mock, tmp.path())
+        .args(["upload"])
+        .arg(&video)
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "stderr: {}", stderr(&again));
+    assert_eq!(
+        stdout(&again).trim(),
+        format!("{}/v/wCliTest0000001A", mock.base)
+    );
+    let seen = mock.seen.lock().unwrap();
+    assert_eq!(seen.inserts, 1);
+    assert_eq!(seen.status_queries, 1);
+    assert_eq!(seen.records, 1);
+    assert!(seen.uploaded >= size);
+    drop(seen);
+    assert!(scratch_folders(tmp.path()).is_empty());
 }

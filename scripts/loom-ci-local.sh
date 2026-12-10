@@ -413,7 +413,10 @@ step_links() {
 	need_server || return
 	[[ -n "${LOOM_TEST_VIDEO_ID:-}" ]] || skip "LOOM_TEST_VIDEO_ID not set" || return
 	server_deps || return 1
-	(cd loom-server && npx playwright install chromium && LOOM_LINKS=1 npx playwright test links)
+	if [[ "${LOOM_PLAYWRIGHT_READY:-}" != 1 ]]; then
+		(cd loom-server && npx playwright install chromium) || return 1
+	fi
+	(cd loom-server && LOOM_LINKS=1 npx playwright test links)
 }
 
 host_triple() {
@@ -454,7 +457,7 @@ step_cli_tests() {
 	[[ -d crates/loom-core ]] && pkgs+=(-p loom-core)
 	cargo test --locked "${pkgs[@]}" || return 1
 	if grep -q 'loom-test-endpoints' apps/cli/Cargo.toml; then
-		cargo build --locked -p cap --features loom-test-endpoints
+		cargo test --locked -p cap --features loom-test-endpoints --test cli -- upload test_endpoints
 	fi
 }
 

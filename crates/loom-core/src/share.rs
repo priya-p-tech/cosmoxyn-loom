@@ -390,8 +390,7 @@ async fn resume(
         });
     }
     if upload.youtube.video_id.is_some() {
-        upload.server.server_url = request.server_url.clone();
-        upload.server.owner_id = request.owner_id.clone();
+        claim(&mut upload, request);
         upload.phase = Phase::SavingLink;
         upload.attempts = 0;
         upload.last_error = None;
@@ -406,12 +405,18 @@ async fn resume(
         upload.youtube.channel_id = channel.channel_id;
         upload.youtube.channel_title = channel.channel_title;
     }
-    upload.server.server_url = request.server_url.clone();
-    upload.server.owner_id = request.owner_id.clone();
+    claim(&mut upload, request);
     upload.phase = Phase::Queued;
     upload.attempts = 0;
     upload.last_error = None;
     Ok(Resume::Continue(Box::new(upload)))
+}
+
+fn claim(upload: &mut LoomUpload, request: &ShareRequest) {
+    upload.server.server_url = request.server_url.clone();
+    if !request.owner_id.trim().is_empty() {
+        upload.server.owner_id = request.owner_id.clone();
+    }
 }
 
 async fn fresh(
@@ -454,37 +459,189 @@ async fn current_channel(context: &ShareContext) -> Result<Connection, ShareErro
     Ok(connection)
 }
 
+const SCRATCH_PREFIX: &str = "loom-share-";
+const SCRATCH_SOURCE: &str = ".loom-source.json";
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 pub struct ScratchProject {
     dir: PathBuf,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ScratchSource {
+    path: String,
+    size: u64,
+    modified_ms: i64,
+}
+
+impl ScratchSource {
+    fn of(video: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::metadata(video)?;
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |elapsed| {
+                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+            });
+        Ok(Self {
+            path: video.to_string_lossy().into_owned(),
+            size: metadata.len(),
+            modified_ms,
+        })
+    }
+}
+
+fn scratch_io(error: impl std::fmt::Display) -> ShareError {
+    ShareError::Failed(StoredError::new("io", error.to_string()))
+}
+
+fn scratch_name(video: &Path) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(video.as_os_str().as_encoded_bytes());
+    let hex: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{SCRATCH_PREFIX}{hex}.cap")
+}
+
+fn random_suffix() -> Result<String, ShareError> {
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix)
+        .map_err(|_| scratch_io("no random source for a temporary folder"))?;
+    Ok(suffix.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn resumable(upload: &LoomUpload) -> bool {
+    upload.phase != Phase::Shared
+        && (upload.youtube.video_id.is_some() || upload.youtube.session_url.is_some())
+}
+
+fn keep_for_resume(dir: &Path) -> bool {
+    let Ok(_lock) = state::try_lock(dir) else {
+        return true;
+    };
+    matches!(state::read(dir), Ok(Some(upload)) if resumable(&upload))
+}
+
+fn scratch_max_age(dir: &Path) -> std::time::Duration {
+    match state::read(dir) {
+        Ok(Some(upload)) if upload.phase != Phase::Shared && upload.youtube.video_id.is_some() => {
+            30 * DAY
+        }
+        Ok(Some(upload)) if resumable(&upload) => 7 * DAY,
+        _ => DAY,
+    }
+}
+
+fn reusable(dir: &Path, source: &ScratchSource) -> bool {
+    let marker = std::fs::read(dir.join(SCRATCH_SOURCE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ScratchSource>(&bytes).ok());
+    marker.as_ref() == Some(source)
+        && std::fs::metadata(dir.join("output").join("result.mp4"))
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == source.size)
+}
+
 impl ScratchProject {
     pub fn for_video(video: &Path, title: &str) -> Result<Self, ShareError> {
-        let io =
-            |error: std::io::Error| ShareError::Failed(StoredError::new("io", error.to_string()));
-        let mut suffix = [0u8; 8];
-        getrandom::fill(&mut suffix).map_err(|_| {
-            ShareError::Failed(StoredError::new(
-                "io",
-                "no random source for a temporary folder",
-            ))
-        })?;
-        let name: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("loom-share-{name}.cap"));
-        std::fs::create_dir(&dir).map_err(io)?;
-        let scratch = Self { dir };
-        std::fs::create_dir(scratch.dir.join("output")).map_err(io)?;
+        Self::for_video_in(&std::env::temp_dir(), video, title)
+    }
+
+    pub fn for_video_in(root: &Path, video: &Path, title: &str) -> Result<Self, ShareError> {
+        let video = std::fs::canonicalize(video).map_err(scratch_io)?;
+        let name = scratch_name(&video);
+        Self::sweep_stale(root, &name);
+        let dir = root.join(&name);
+        let source = ScratchSource::of(&video).map_err(scratch_io)?;
+        if dir.symlink_metadata().is_ok() {
+            match state::try_lock(&dir) {
+                Err(LockError::Busy) => return Ok(Self { dir }),
+                Ok(lock) if reusable(&dir, &source) => {
+                    drop(lock);
+                    return Ok(Self { dir });
+                }
+                _ => {}
+            }
+            std::fs::remove_dir_all(&dir)
+                .or_else(|_| std::fs::remove_file(&dir))
+                .map_err(scratch_io)?;
+        }
+        let build = root.join(format!("{name}.part-{}", random_suffix()?));
+        if let Err(error) = Self::build(&build, &video, title, &source) {
+            let _ = std::fs::remove_dir_all(&build);
+            return Err(error);
+        }
+        if std::fs::rename(&build, &dir).is_err() {
+            let _ = std::fs::remove_dir_all(&build);
+            if !reusable(&dir, &source) {
+                return Err(scratch_io("could not prepare a temporary folder"));
+            }
+        }
+        Ok(Self { dir })
+    }
+
+    fn build(
+        build: &Path,
+        video: &Path,
+        title: &str,
+        source: &ScratchSource,
+    ) -> Result<(), ShareError> {
+        std::fs::create_dir(build).map_err(scratch_io)?;
+        std::fs::create_dir(build.join("output")).map_err(scratch_io)?;
         let meta = serde_json::json!({
             "pretty_name": title,
             "sharing": null,
             "segments": [{ "display": { "path": "content/segments/segment-0/display.mp4", "fps": 30 } }],
         });
-        std::fs::write(scratch.dir.join("recording-meta.json"), meta.to_string()).map_err(io)?;
-        let output = scratch.output();
+        std::fs::write(build.join("recording-meta.json"), meta.to_string()).map_err(scratch_io)?;
+        let output = build.join("output").join("result.mp4");
         if std::fs::hard_link(video, &output).is_err() {
-            std::fs::copy(video, &output).map_err(io)?;
+            std::fs::copy(video, &output).map_err(scratch_io)?;
         }
-        Ok(scratch)
+        let marker = serde_json::to_vec(source).map_err(scratch_io)?;
+        std::fs::write(build.join(SCRATCH_SOURCE), marker).map_err(scratch_io)
+    }
+
+    pub fn sweep_stale(root: &Path, keep: &str) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(SCRATCH_PREFIX) || name == keep {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(metadata) = path.symlink_metadata() else {
+                continue;
+            };
+            if !metadata.is_dir() {
+                continue;
+            }
+            let age = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .unwrap_or_default();
+            if !name.ends_with(".cap") {
+                if age > DAY {
+                    let _ = std::fs::remove_dir_all(&path);
+                }
+                continue;
+            }
+            if age <= scratch_max_age(&path) {
+                continue;
+            }
+            let Ok(lock) = state::try_lock(&path) else {
+                continue;
+            };
+            drop(lock);
+            let _ = std::fs::remove_dir_all(&path);
+        }
     }
 
     pub fn project(&self) -> &Path {
@@ -498,7 +655,9 @@ impl ScratchProject {
 
 impl Drop for ScratchProject {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !keep_for_resume(&self.dir) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 

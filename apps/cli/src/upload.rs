@@ -85,11 +85,12 @@ fn video_id_error() -> String {
 impl UploadArgs {
     pub async fn run(self, json: bool) -> Result<(), String> {
         let format = resolve_format(json, self.format);
+        let progress = self.progress;
         match self.run_inner(format).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 if format == OutputFormat::Json {
-                    let _ = write_json(&json!({ "error": error }));
+                    let _ = write_error(&error, progress);
                 }
                 Err(error)
             }
@@ -172,6 +173,18 @@ impl UploadArgs {
     }
 }
 
+fn error_event(error: &str) -> serde_json::Value {
+    json!({ "error": error })
+}
+
+fn write_error(error: &str, progress: bool) -> Result<(), String> {
+    if progress {
+        write_json_line(&error_event(error))
+    } else {
+        write_json(&error_event(error))
+    }
+}
+
 type Reporter = dyn Fn(Progress) + Send + Sync;
 
 fn progress_reporter(format: OutputFormat) -> Box<Reporter> {
@@ -238,6 +251,31 @@ async fn share_video(
     check_duration(duration_secs)?;
     let creds = credentials::resolve().map_err(|_| ShareError::NotSignedIn.message())?;
     let title = share_title(name, project, video);
+    let stop = Arc::new(Stop::default());
+    let interrupt = {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                stop.request(StopReason::Shutdown);
+            }
+        })
+    };
+    tokio::task::yield_now().await;
+    let result =
+        share_with_stop(video, project, title, duration_secs, creds, &stop, progress).await;
+    interrupt.abort();
+    result
+}
+
+async fn share_with_stop(
+    video: &Path,
+    project: Option<&Path>,
+    title: String,
+    duration_secs: f64,
+    creds: credentials::Credentials,
+    stop: &Stop,
+    progress: Option<&Reporter>,
+) -> Result<ShareOutcome, String> {
     let scratch;
     let (project_dir, output, recorded) = match project {
         Some(project) => (
@@ -264,24 +302,16 @@ async fn share_video(
         api_key: creds.api_key,
         owner_id: creds.user_id.unwrap_or_default(),
     };
+    if stop.reason().is_some() {
+        return Err(ShareError::Stopped.message());
+    }
     let context = ShareContext::live()
         .await
         .map_err(|error| error.message())?;
-    let stop = Arc::new(Stop::default());
-    let interrupt = {
-        let stop = stop.clone();
-        tokio::spawn(async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                stop.request(StopReason::Shutdown);
-            }
-        })
-    };
     let silent = |_: Progress| {};
-    let result = share::upload_and_record(&context, &request, &stop, progress.unwrap_or(&silent))
+    share::upload_and_record(&context, &request, stop, progress.unwrap_or(&silent))
         .await
-        .map_err(|error| error.message());
-    interrupt.abort();
-    result
+        .map_err(|error| error.message())
 }
 
 /// Share an existing MP4 through YouTube and return its watch link. Uses the same YouTube and

@@ -492,7 +492,7 @@ test("the default steps include cli-tests so --strict covers the CLI and loom-co
 	);
 });
 
-test("cli-tests runs the CLI suite and adds loom-core and the test-endpoints build when present", () => {
+test("cli-tests runs the CLI suite and adds loom-core and the test-endpoints upload tests when present", () => {
 	const cargo = `#!/bin/sh\necho "cargo $*" >> "$LOOM_FAKE_CARGO_LOG"\n`;
 	const plain = makeRepo({
 		"apps/cli/Cargo.toml": '[package]\nname = "cap"\n',
@@ -517,8 +517,50 @@ test("cli-tests runs the CLI suite and adds loom-core and the test-endpoints bui
 	assert.equal(second.results["cli-tests"], "PASS");
 	assert.equal(
 		readFileSync(fullLog, "utf8"),
-		"cargo test --locked -p cap -p loom-core\ncargo build --locked -p cap --features loom-test-endpoints\n",
+		"cargo test --locked -p cap -p loom-core\ncargo test --locked -p cap --features loom-test-endpoints --test cli -- upload test_endpoints\n",
 	);
+});
+
+test("cli-tests runs the mock YouTube upload tests, not only a build, with the test endpoints feature", () => {
+	const body = readFileSync(script, "utf8");
+	const step = body.slice(
+		body.indexOf("step_cli_tests() {"),
+		body.indexOf("\n}\n", body.indexOf("step_cli_tests() {")),
+	);
+	const featured = step
+		.split("\n")
+		.filter((line) => line.includes("--features loom-test-endpoints"));
+	assert.equal(featured.length, 1);
+	assert.match(
+		featured[0],
+		/cargo test --locked -p cap --features loom-test-endpoints --test cli -- /,
+	);
+	const filters = featured[0].split(" -- ")[1].trim().split(/\s+/);
+	for (const name of [
+		"upload_against_mock_youtube_prints_watch_link",
+		"test_endpoints_must_be_loopback",
+		"upload_interrupted_by_sigint_resumes_the_same_youtube_session",
+		"upload_progress_json_against_a_failing_server_stays_ndjson_and_finishes_on_rerun",
+	])
+		assert.ok(
+			filters.some((filter) => name.includes(filter)),
+			name,
+		);
+	assert.doesNotMatch(step, /cargo build/);
+	assert.doesNotMatch(step, /--skip/);
+});
+
+test("cli-tests fails when the test-endpoints upload tests fail", () => {
+	const root = makeRepo({
+		"apps/cli/Cargo.toml":
+			'[package]\nname = "cap"\n[features]\nloom-test-endpoints = []\n',
+	});
+	const cargo = `#!/bin/sh\ncase "$*" in *loom-test-endpoints*) exit 101 ;; esac\nexit 0\n`;
+	const result = run(root, ["--only", "cli-tests"], {
+		...fakeBin(root, { cargo }),
+	});
+	assert.equal(result.status, 1);
+	assert.equal(result.results["cli-tests"], "FAIL");
 });
 
 test("cli-tests fails when the CLI suite fails", () => {
@@ -596,4 +638,50 @@ test("an option without a value and an unknown --mongo mode exit 2", () => {
 	const mongo = run(root, ["--mongo", "cloud", "--only", "secret-scan"]);
 	assert.equal(mongo.status, 2);
 	assert.match(mongo.stderr, /unknown --mongo mode: cloud/);
+});
+
+test("links skips the browser install when the workflow already did it, and installs it otherwise", () => {
+	const npx = `#!/bin/sh\necho "npx $* LOOM_LINKS=\${LOOM_LINKS:-}" >> "$LOOM_FAKE_NPX_LOG"\n`;
+	const root = makeRepo({
+		"loom-server/package.json": serverPackage({}),
+		"loom-server/node_modules/.keep": "",
+	});
+	const log = path.join(root, "npx.log");
+	const ready = run(root, ["--only", "links"], {
+		...fakeBin(root, { npx }),
+		LOOM_FAKE_NPX_LOG: log,
+		LOOM_TEST_VIDEO_ID: "dQw4w9WgXcQ",
+		LOOM_PLAYWRIGHT_READY: "1",
+	});
+	assert.equal(ready.results.links, "PASS");
+	assert.equal(
+		readFileSync(log, "utf8"),
+		"npx playwright test links LOOM_LINKS=1\n",
+	);
+	rmSync(log);
+	const local = run(root, ["--only", "links"], {
+		...fakeBin(root, { npx }),
+		LOOM_FAKE_NPX_LOG: log,
+		LOOM_TEST_VIDEO_ID: "dQw4w9WgXcQ",
+		LOOM_PLAYWRIGHT_READY: undefined,
+	});
+	assert.equal(local.results.links, "PASS");
+	assert.equal(
+		readFileSync(log, "utf8"),
+		"npx playwright install chromium LOOM_LINKS=\nnpx playwright test links LOOM_LINKS=1\n",
+	);
+});
+
+test("links fails when the browser install fails", () => {
+	const root = makeRepo({
+		"loom-server/package.json": serverPackage({}),
+		"loom-server/node_modules/.keep": "",
+	});
+	const npx = `#!/bin/sh\ncase "$*" in *install*) exit 1 ;; esac\nexit 0\n`;
+	const result = run(root, ["--only", "links"], {
+		...fakeBin(root, { npx }),
+		LOOM_TEST_VIDEO_ID: "dQw4w9WgXcQ",
+		LOOM_PLAYWRIGHT_READY: undefined,
+	});
+	assert.equal(result.results.links, "FAIL");
 });
