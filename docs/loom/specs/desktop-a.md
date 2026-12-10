@@ -674,11 +674,14 @@ The server must match it byte for byte.
    replaces it.
 4. Builds the browser URL exactly (`sign_in_request_url`, `auth.rs:165-176`):
    ```
-   {server}/api/desktop/session/request?type=api_key&port={port}&platform=desktop
-   {server}/api/desktop/session/request?type=api_key&port={port}&platform=web
-   {server}/api/desktop/session/request?type=api_key&platform=web            (no port)
+   {server}/api/desktop/session/request?type=api_key&port={port}&platform=desktop&state={state}
+   {server}/api/desktop/session/request?type=api_key&port={port}&platform=web&state={state}
+   {server}/api/desktop/session/request?type=api_key&platform=web&state={state}            (no port)
    ```
-   Parameter order is always `type`, then `port` (if any), then `platform`. `type` is always
+   Parameter order is always `type`, then `port` (if any), then `platform`, then **(D141)**
+   `state`: 32 fresh random bytes per attempt as base64url without padding (43 characters),
+   kept only in memory by the `SignInSession` and cleared when it is dropped. `begin_sign_in`
+   returns `io::Result` and fails only when the OS has no secure random source. `type` is always
    `api_key` (never `session`). `port` is a decimal `u16` (1-65535 in practice 49152-65535).
    `platform=web` when built with debug assertions **or** when the server origin differs from
    `DEFAULT_SERVER_URL`; otherwise `platform=desktop` (`should_use_local_server_session`,
@@ -706,10 +709,14 @@ Loopback (`serve_local_callback` / `handle_callback_connection`, `auth.rs:554-64
 - Any method, **any path**. The app reads the request line's target (must start with `/`;
   absolute-form targets like `GET http://evil/` are rejected), reconstructs
   `http://127.0.0.1:{port}{target}`, and parses its query (`parse_auth_params`). The canonical
-  form, identical to Cap's server and SV-04:
+  form (SV-04 plus the D141 `state`):
   ```
-  http://127.0.0.1:{port}/?type=api_key&api_key={key}&user_id={user_id}
+  http://127.0.0.1:{port}/?type=api_key&api_key={key}&user_id={user_id}&state={state}
   ```
+- **(D141)** A request with credentials is accepted only if its `state` equals this attempt's
+  state (constant-time compare). A missing or different `state` gets `400 Bad Request` with a
+  short "This sign-in link is not for this app" page, a warning without any values is logged,
+  and the wait goes on (as D67 does for YouTube).
 - Query parsing is `Url::query_pairs()` (`auth.rs:720-724`): `application/x-www-form-urlencoded`
   decoding, so **`+` decodes to a space** and `%XX` is decoded; duplicate keys → the last wins
   (collected into a `HashMap`). Unknown keys (`type`, anything else) are ignored.
@@ -729,9 +736,10 @@ Loopback (`serve_local_callback` / `handle_callback_connection`, `auth.rs:554-64
 - Limits: request head up to 32 KiB; 30 s deadline per request; 5 s socket read/write timeouts;
   at most 8 concurrent connections (extra ones are closed); accept loop polls every 50 ms.
 - Lifetime: the listener serves until the attempt is cancelled (stops immediately), or for
-  30 s after a successful callback (`CALLBACK_LINGER`, so a repeat hit still gets the 200
-  page), or at most `SIGN_IN_TIMEOUT + 30 s` = 15 min 30 s after start. The first matching
-  callback wins (channel of 1); later ones still get the 200 page but are ignored.
+  30 s after a successful callback (`CALLBACK_LINGER`), or at most `SIGN_IN_TIMEOUT + 30 s` =
+  15 min 30 s after start. The first matching callback wins (channel of 1). **(D141)** The app
+  drops the session right after a successful sign-in, which clears the state, so a repeat hit
+  during the linger gets the 400 page.
 
 Deep link (fallback when no port was sent, and the `cap-desktop` page flow):
 
@@ -740,8 +748,10 @@ Deep link (fallback when no port was sent, and the `cap-desktop` page flow):
   forwards argv to the running instance (`single_instance.rs:312,1124,1188`).
 - At this tag any URL is accepted by the auth slot (no scheme check); `parse_auth_params` is
   the same as above. **[W6]** only `cosmoxyn-loom://` URLs reach the slot. Host/path are
-  ignored; use `cosmoxyn-loom://signin?type=api_key&api_key={key}&user_id={user_id}` (02/SV-05's
-  form without `type` also works).
+  ignored; use `cosmoxyn-loom://signin?type=api_key&api_key={key}&user_id={user_id}&state={state}`
+  (02/SV-05's form without `type` also works). **(D141)** A deep link whose `state` is missing
+  or does not match (constant time) is dropped and a warning without values is logged; the wait
+  goes on.
 - Only works in a **bundled, installed** app (the scheme is registered by the bundle /
   `url_scheme.rs`), not in `cargo run`.
 
@@ -924,7 +934,7 @@ Also `LOOM_SERVER_URL=https://bad.example/ cargo check` must fail in `build.rs` 
   `302 Location: http://127.0.0.1:{port}/?type=api_key&api_key=k_-AZ09&user_id=665f1c2e9b1d4a0012345678`
   using the `port` from the query; `/api/desktop/plan` → `200 {"upgraded":true}`;
   `/api/desktop/organizations` → `200 []`. Steps: `let session = begin_sign_in();` assert
-  `session.url == format!("{mock}/api/desktop/session/request?type=api_key&port={p}&platform=web")`
+  `session.url == format!("{mock}/api/desktop/session/request?type=api_key&port={p}&platform=web&state={s}")` (the mock echoes `state`, D141)
   (tests build with debug assertions, so `platform=web`); `wake_server(&session.server).await`
   is `Ok`; a `.no_proxy()` reqwest client GETs `session.url` and follows the redirect (default
   policy) to the loopback, gets `200` and a body containing `signed in`; `session.wait(tokio::time::sleep(Duration::from_secs(5)))`

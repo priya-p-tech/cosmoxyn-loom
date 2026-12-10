@@ -71,7 +71,7 @@ to `docs/loom/DECISIONS.md`.
 | 2.4 | G31: commit trailers (AGENTS.md says none; the harness adds `Co-Authored-By`) | `<task ID>: <summary>` | | |
 | 2.5 | G27: repo owner/name `priya-p-tech/cosmoxyn-loom` | As is; otherwise set `LOOM_REPO_URL`, `LOOM_RELEASES_URL`, `LOOM_REPO` | | |
 | 2.6 | G09: time format `h:mm:ss` only for videos over an hour | As the scope reads | | |
-| 2.7 | D131: login-CSRF hardening of desktop sign-in (`state` echo) is still open | Not done; recommendation in D131 | | |
+| 2.7 | D131: login-CSRF hardening of desktop sign-in (`state` echo) | **Done in W17** (D141): the app sends a per-attempt `state`, the server echoes it and the app refuses callbacks without it. Deploy the server before shipping an app build with this change. Confirm | | |
 | 2.8 | Transcription models download from `github.com/CapSoftware/transcription-models` (Cap's org), allowed by SEC-01 | Kept | | |
 | 2.9 | Personal vs shared (brand) YouTube channel per teammate (answered by spike S3, Phase 4) | Personal channels | | |
 

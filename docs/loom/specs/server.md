@@ -398,12 +398,13 @@ resolvePrincipal(request):
 
 #### Sign-in (HTML or redirects; `Cache-Control: no-store`, `Referrer-Policy: no-referrer`)
 
-**`GET /api/desktop/session/request?type=api_key&port=<port>&platform=desktop|web`** (auth none)
+**`GET /api/desktop/session/request?type=api_key&port=<port>&platform=desktop|web[&state=<s>]`** (auth none)
 1. `type`: absent or `api_key`; anything else gives 400 HTML (`badLinkPage`).
 2. `port`: absent means deep-link mode. If present it must match `^\d{1,5}$` and be within 1024–65535. `0`, `70000`, `abc` and empty all give 400 HTML "This sign-in link is broken. Start sign-in again from the app." with no redirect (SI-03).
 3. `platform`: absent, `desktop` or `web`; anything else gives 400. It is stored only as `deviceLabel`.
+   - **(D141)** `state`: optional, the desktop's per-attempt value. If present it must match `^[A-Za-z0-9_-]{16,128}$`; empty, shorter, longer, any other character or a repeated `state` gives the same 400 "broken link" page with no redirect and no nonce stored. Absent means the old behaviour, unchanged.
 4. `nonce = randomToken(16)`. Insert `oauth_states { _id: nonce, kind: "desktop", createdAt: now, expiresAt: now + 10 min }`.
-5. `state = createState({ n: nonce, k: "desktop", p: port | null, d: platform ?? "desktop", x: null, iat: unixSeconds })`.
+5. `state = createState({ n: nonce, k: "desktop", p: port | null, d: platform ?? "desktop", x: null, iat: unixSeconds })`, plus `s: <desktop state>` only when the request had one (D141; `s` is optional in the payload schema, so states without it still verify).
 6. `302 Location: buildGoogleAuthUrl({ state, nonce })` =
    `GOOGLE_AUTH_URL?client_id=<GOOGLE_WEB_CLIENT_ID>&redirect_uri=<PUBLIC_BASE_URL>/auth/google/callback&response_type=code&scope=openid%20email%20profile&hd=<WORKSPACE_DOMAIN>&state=<state>&nonce=<nonce>&prompt=select_account&access_type=online` (SV-03).
 
@@ -414,7 +415,7 @@ resolvePrincipal(request):
 **`GET /auth/google/callback?code=…&state=…` or `?error=…&state=…`** (auth none)
 1. `verifyState`. On failure return 400 `badLinkPage` ("This sign-in link expired or was already used. Start sign-in again from the app.") and create no key (SV-07, SI-09).
 2. `oauth_states.findOneAndDelete({ _id: payload.n, expiresAt: { $gt: now } })`. If it returns `null`, return the same 400 (replay, SI-08).
-3. If `error` is present: `access_denied` gives 200 `cancelledPage` "Sign-in cancelled" with a **Try again** link. For desktop the link rebuilds `/api/desktop/session/request?type=api_key[&port=p]&platform=d`; for web it is `/auth/web/start?next=x` (SI-07). Any other `error` gives 400 `googleErrorPage`.
+3. If `error` is present: `access_denied` gives 200 `cancelledPage` "Sign-in cancelled" with a **Try again** link. For desktop the link rebuilds `/api/desktop/session/request?type=api_key[&port=p]&platform=d[&state=s]`; for web it is `/auth/web/start?next=x` (SI-07). Any other `error` gives 400 `googleErrorPage`.
 4. `identity = await google.exchangeCode(code)`. On a network, HTTP or verification failure return 502 `googleErrorPage` "Google sign-in failed. Try again." **HttpGoogleClient** POSTs `application/x-www-form-urlencoded` `{code, client_id, client_secret, redirect_uri, grant_type: "authorization_code"}` to `GOOGLE_TOKEN_URL` with `AbortSignal.timeout(10_000)`. It reads `id_token` and checks it with `jose.jwtVerify(idToken, createRemoteJWKSet(new URL(GOOGLE_JWKS_URL)), { issuer, audience: GOOGLE_WEB_CLIENT_ID, algorithms: ["RS256"], clockTolerance: 60 })`. It returns `{ sub, email, emailVerified, hd, name, picture, nonce }`. **It never logs or returns the access or ID token.**
 5. If `identity.nonce !== payload.n`, return 400 `badLinkPage`.
 6. If `identity.emailVerified !== true` or `(identity.hd ?? "").toLowerCase() !== WORKSPACE_DOMAIN`, return 403 `notCompanyPage`. Its `<h1>` is "Use your company account" and its text is "Use your cosmoxyn.com account. Personal Gmail accounts can't use Cosmoxyn Loom." The page contains both strings, so SV-06 and SI-04 both match. **The `hd` claim decides; the email text does not** (SI-05). No user, key or session is created.
@@ -422,8 +423,9 @@ resolvePrincipal(request):
 8. If `user.disabled`, return 403 `disabledPage` "Your account is disabled. Ask your admin." with no key and no session (SI-12).
 9. Create a web session (both kinds, D14): `token = randomToken(32)`; insert `web_sessions { userId, tokenHash: sha256Hex(token), createdAt: now, expiresAt: now + 30 days, userAgent: first 200 characters of the UA or null }`; set the cookie (section 6.4).
 10. If `kind === "desktop"`: `apiKey = mintApiKey()`; insert `api_keys { userId, keyHash, deviceLabel: payload.d, createdAt: now, lastUsedAt: null, revokedAt: null }`. Then:
-    - port present: `302 Location: http://127.0.0.1:<port>/?type=api_key&api_key=<apiKey>&user_id=<userIdHex>` (SV-04, SI-01). The parameter order is exactly this; the desktop parses it with `parse_auth_params`, `auth.rs:693`.
-    - port absent: `302 Location: <APP_LINK_SCHEME>://signin?api_key=<apiKey>&user_id=<userIdHex>` (SV-05, SI-02).
+    - port present: `302 Location: http://127.0.0.1:<port>/?type=api_key&api_key=<apiKey>&user_id=<userIdHex>[&state=<s>]` (SV-04, SI-01). The parameter order is exactly this; the desktop parses it with `parse_auth_params`, `auth.rs:693`.
+    - port absent: `302 Location: <APP_LINK_SCHEME>://signin?api_key=<apiKey>&user_id=<userIdHex>[&state=<s>]` (SV-05, SI-02).
+    - `&state=<s>` is appended, last, only when the signed state carries `s` (D141). The desktop refuses a callback whose `state` does not match the one it sent.
 11. If `kind === "web"`: `302 Location: <payload.x>`.
 
 **`POST /auth/web/signout`** (cookie; same-origin check on **every** request, signed in or not: a wrong or missing `Origin` gives 403 and no `Set-Cookie`, D64). Deletes the session row, clears the cookie (`Max-Age=0`) and responds `303 Location: /`.
@@ -823,6 +825,7 @@ Columns: ID · what is tested · expected result · where (file) · task. Rows m
 | SI-13 | `Ana@Cosmoxyn.com`, then `ana@cosmoxyn.com` | same `user_id`; one `users` doc |
 | SI-14 | `spawnServer({ NODE_ENV: "production", ALLOW_FAKE_GOOGLE: "1", ... })` | the process exits non-zero within 5 s; stderr names `ALLOW_FAKE_GOOGLE`. Also with `NODE_ENV=production` + `GOOGLE_TOKEN_URL` set: exits, naming `GOOGLE_TOKEN_URL`. |
 | SI-15 | `spawnServer({ LOOM_TEST_FIRST_REQUEST_DELAY_MS: "60000" })`; start sign-in immediately | the page waits about 60 s, then finishes at the catcher; no error page (`test.setTimeout(150_000)`) |
+| SI-17 (D141) | Start with `state=<32 random bytes, base64url>`, with a port and without; then `state` = `short`, 129 characters, or containing `.` | the catcher gets the same `state`; the app-link `Location` ends `&state=<same>`; the bad values give the 400 "broken link" page and stay on our server. SI-LOG also checks no desktop state reached the log |
 | SI-LOG (new) | After the suite | `e2e/.server.log` contains none of `fakeGoogle.issuedSecrets()` and none of the catcher's received `api_key` values |
 
 ### 10.3 API: Playwright API edge cases (doc 06; `e2e/api.spec.ts`; W18)
