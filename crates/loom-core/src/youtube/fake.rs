@@ -8,13 +8,13 @@ use serde_json::{Value, json};
 
 use crate::loom_mock::{MockHttp, Reply, Request};
 
-pub(crate) const FAKE_EMAIL: &str = "ana@cosmoxyn.com";
-pub(crate) const FAKE_CHANNEL_ID: &str = "UCfakechannel000000000001";
-pub(crate) const FAKE_CHANNEL_TITLE: &str = "Ana Rao";
-pub(crate) const FAKE_CHANNEL_THUMBNAIL: &str = "https://yt3.example.invalid/ana.jpg";
+pub const FAKE_EMAIL: &str = "ana@cosmoxyn.com";
+pub const FAKE_CHANNEL_ID: &str = "UCfakechannel000000000001";
+pub const FAKE_CHANNEL_TITLE: &str = "Ana Rao";
+pub const FAKE_CHANNEL_THUMBNAIL: &str = "https://yt3.example.invalid/ana.jpg";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ChunkFault {
+pub enum ChunkFault {
     Reset,
     AcceptThenReset,
     Status(u16, Option<&'static str>),
@@ -24,20 +24,20 @@ pub(crate) enum ChunkFault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum InsertFault {
+pub enum InsertFault {
     Status(u16, Option<&'static str>),
     Unauthorized,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TokenFault {
+pub enum TokenFault {
     InvalidGrant,
     NoRefreshToken,
     Status(u16),
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Script {
+pub struct Script {
     pub chunk_faults: HashMap<usize, ChunkFault>,
     pub insert_fault: Option<InsertFault>,
     pub token_fault: Option<TokenFault>,
@@ -60,7 +60,7 @@ impl Default for Script {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Session {
+pub struct Session {
     pub insert: Value,
     pub declared_size: Option<u64>,
     pub bytes: Vec<u8>,
@@ -69,7 +69,7 @@ pub(crate) struct Session {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct FakeState {
+pub struct FakeState {
     pub script: Script,
     pub token_requests: Vec<HashMap<String, String>>,
     pub revoked: Vec<String>,
@@ -100,7 +100,7 @@ impl FakeState {
     }
 }
 
-pub(crate) struct FakeGoogle;
+pub struct FakeGoogle;
 
 impl FakeGoogle {
     pub async fn start(script: Script) -> (MockHttp, Arc<Mutex<FakeState>>) {
@@ -114,11 +114,11 @@ impl FakeGoogle {
     }
 }
 
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-pub(crate) fn id_token(email: &str) -> String {
+pub fn id_token(email: &str) -> String {
     let encode = |value: Value| {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string().as_bytes())
     };
@@ -129,7 +129,7 @@ pub(crate) fn id_token(email: &str) -> String {
     )
 }
 
-pub(crate) fn google_error(status: u16, reason: Option<&str>, message: &str) -> Reply {
+pub fn google_error(status: u16, reason: Option<&str>, message: &str) -> Reply {
     let errors = reason
         .map(|reason| vec![json!({ "reason": reason, "message": message, "domain": "youtube" })])
         .unwrap_or_default();
@@ -404,14 +404,14 @@ fn progress(state: &mut FakeState, index: usize, total: u64) -> Reply {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct FakeServerState {
+pub struct FakeServerState {
     pub api_key: String,
     pub fail_with: Option<u16>,
     pub posts: Vec<Value>,
     pub records: Vec<(String, String)>,
 }
 
-pub(crate) struct FakeServer;
+pub struct FakeServer;
 
 impl FakeServer {
     pub async fn start(api_key: &str) -> (MockHttp, Arc<Mutex<FakeServerState>>) {

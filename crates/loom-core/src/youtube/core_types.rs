@@ -5,15 +5,15 @@ use std::{
 
 use super::keychain::{KeychainError, SecretStore};
 
-pub(crate) const STORE_SECTION: &str = "youtube";
-pub(crate) const KEYCHAIN_SERVICE: &str = "com.cosmoxyn.loom.youtube";
-pub(crate) const KEYCHAIN_ACCOUNT: &str = "refresh_token";
+pub const STORE_SECTION: &str = "youtube";
+pub const KEYCHAIN_SERVICE: &str = "com.cosmoxyn.loom.youtube";
+pub const KEYCHAIN_ACCOUNT: &str = "refresh_token";
 
 const TOKEN_MARGIN: Duration = Duration::from_secs(60);
 const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Endpoints {
+pub struct Endpoints {
     pub auth: String,
     pub token: String,
     pub revoke: String,
@@ -22,7 +22,7 @@ pub(crate) struct Endpoints {
 }
 
 impl Endpoints {
-    pub(crate) fn google() -> Self {
+    pub fn google() -> Self {
         Self {
             auth: "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
             token: "https://oauth2.googleapis.com/token".to_string(),
@@ -32,8 +32,8 @@ impl Endpoints {
         }
     }
 
-    #[cfg(any(test, feature = "loom-test-endpoints"))]
-    pub(crate) fn with_base(base: &str) -> Self {
+    #[cfg(any(test, feature = "testing", feature = "test-endpoints"))]
+    pub fn with_base(base: &str) -> Self {
         let base = base.trim_end_matches('/');
         Self {
             auth: format!("{base}/o/oauth2/v2/auth"),
@@ -44,8 +44,8 @@ impl Endpoints {
         }
     }
 
-    pub(crate) fn current() -> Result<Self, YouTubeError> {
-        #[cfg(feature = "loom-test-endpoints")]
+    pub fn current() -> Result<Self, YouTubeError> {
+        #[cfg(feature = "test-endpoints")]
         {
             let api_base = std::env::var("LOOM_TEST_YOUTUBE_API_BASE").ok();
             let token_url = std::env::var("LOOM_TEST_GOOGLE_TOKEN_URL").ok();
@@ -58,8 +58,8 @@ impl Endpoints {
         Ok(Self::google())
     }
 
-    #[cfg(any(test, feature = "loom-test-endpoints"))]
-    pub(crate) fn from_test_values(
+    #[cfg(any(test, feature = "testing", feature = "test-endpoints"))]
+    pub fn from_test_values(
         api_base: Option<&str>,
         token_url: Option<&str>,
     ) -> Result<Option<Self>, YouTubeError> {
@@ -75,7 +75,7 @@ impl Endpoints {
     }
 }
 
-#[cfg(any(test, feature = "loom-test-endpoints"))]
+#[cfg(any(test, feature = "testing", feature = "test-endpoints"))]
 fn loopback_url(value: &str, allow_path: bool) -> Result<String, YouTubeError> {
     let url = reqwest::Url::parse(value).map_err(|_| YouTubeError::NotConfigured)?;
     let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
@@ -91,13 +91,13 @@ fn loopback_url(value: &str, allow_path: bool) -> Result<String, YouTubeError> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ClientConfig {
+pub struct ClientConfig {
     pub client_id: String,
     pub client_secret: String,
 }
 
 impl ClientConfig {
-    pub(crate) fn from_build() -> Option<Self> {
+    pub fn from_build() -> Option<Self> {
         Self::from_values(
             option_env!("LOOM_GOOGLE_DESKTOP_CLIENT_ID"),
             option_env!("LOOM_GOOGLE_DESKTOP_CLIENT_SECRET"),
@@ -115,7 +115,7 @@ impl ClientConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Connection {
+pub struct Connection {
     pub channel_id: String,
     pub channel_title: String,
     pub channel_thumbnail_url: Option<String>,
@@ -125,7 +125,7 @@ pub(crate) struct Connection {
     pub needs_reconnect: bool,
 }
 
-pub(crate) trait ConnectionStore: Send + Sync {
+pub trait ConnectionStore: Send + Sync {
     fn current(&self) -> Option<Connection>;
     fn save(&self, connection: &Connection) -> bool;
     fn clear(&self) -> bool;
@@ -133,7 +133,7 @@ pub(crate) trait ConnectionStore: Send + Sync {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum YouTubeError {
+pub enum YouTubeError {
     NotConfigured,
     NotConnected,
     ReconnectRequired,
@@ -158,7 +158,7 @@ pub(crate) enum YouTubeError {
 }
 
 impl YouTubeError {
-    pub(crate) fn is_retryable(&self) -> bool {
+    pub fn is_retryable(&self) -> bool {
         match self {
             Self::Network(_) => true,
             Self::Http { status, reason, .. } => {
@@ -172,7 +172,7 @@ impl YouTubeError {
         }
     }
 
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::NotConfigured => "not_configured",
             Self::NotConnected => "not_connected",
@@ -195,7 +195,7 @@ impl YouTubeError {
         }
     }
 
-    pub(crate) fn network(error: &reqwest::Error) -> Self {
+    pub fn network(error: &reqwest::Error) -> Self {
         let kind = if error.is_timeout() {
             "timed out"
         } else if error.is_connect() {
@@ -214,7 +214,7 @@ impl From<KeychainError> for YouTubeError {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Timeouts {
+pub struct Timeouts {
     pub api: Duration,
     pub chunk: Duration,
     pub revoke: Duration,
@@ -235,7 +235,7 @@ struct CachedToken {
     expires_at: Instant,
 }
 
-pub(crate) struct YouTubeEnv {
+pub struct YouTubeEnv {
     pub endpoints: Endpoints,
     pub client: ClientConfig,
     pub http: reqwest::Client,
@@ -246,7 +246,7 @@ pub(crate) struct YouTubeEnv {
 }
 
 impl YouTubeEnv {
-    pub(crate) fn new(
+    pub fn new(
         endpoints: Endpoints,
         client: ClientConfig,
         secrets: Arc<dyn SecretStore>,
@@ -263,7 +263,7 @@ impl YouTubeEnv {
         }
     }
 
-    pub(crate) async fn access_token(&self) -> Result<String, YouTubeError> {
+    pub async fn access_token(&self) -> Result<String, YouTubeError> {
         let mut cached = self.tokens.lock().await;
         if let Some(token) = cached.as_ref()
             && token.expires_at.saturating_duration_since(Instant::now()) > TOKEN_MARGIN
@@ -273,7 +273,7 @@ impl YouTubeEnv {
         self.refresh_into(&mut cached).await
     }
 
-    pub(crate) async fn force_refresh(&self, rejected: &str) -> Result<String, YouTubeError> {
+    pub async fn force_refresh(&self, rejected: &str) -> Result<String, YouTubeError> {
         let mut cached = self.tokens.lock().await;
         if let Some(token) = cached.as_ref()
             && token.access_token != rejected
@@ -285,29 +285,29 @@ impl YouTubeEnv {
         self.refresh_into(&mut cached).await
     }
 
-    pub(crate) async fn forget_cached_token(&self) {
+    pub async fn forget_cached_token(&self) {
         *self.tokens.lock().await = None;
     }
 
-    pub(crate) async fn remember_token(&self, access_token: &str, expires_in: Duration) {
+    pub async fn remember_token(&self, access_token: &str, expires_in: Duration) {
         *self.tokens.lock().await = Some(CachedToken {
             access_token: access_token.to_string(),
             expires_at: Instant::now() + expires_in,
         });
     }
 
-    pub(crate) async fn stored_refresh_token(&self) -> Result<Option<String>, YouTubeError> {
+    pub async fn stored_refresh_token(&self) -> Result<Option<String>, YouTubeError> {
         let secrets = self.secrets.clone();
         blocking(move || secrets.get()).await
     }
 
-    pub(crate) async fn store_refresh_token(&self, token: &str) -> Result<(), YouTubeError> {
+    pub async fn store_refresh_token(&self, token: &str) -> Result<(), YouTubeError> {
         let secrets = self.secrets.clone();
         let token = token.to_string();
         blocking(move || secrets.set(&token)).await
     }
 
-    pub(crate) async fn delete_refresh_token(&self) -> Result<(), YouTubeError> {
+    pub async fn delete_refresh_token(&self) -> Result<(), YouTubeError> {
         let secrets = self.secrets.clone();
         blocking(move || secrets.delete()).await
     }
@@ -367,13 +367,13 @@ fn http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
-pub(crate) struct MemoryConnections {
+pub struct MemoryConnections {
     pub saved: std::sync::Mutex<Option<Connection>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl ConnectionStore for MemoryConnections {
     fn current(&self) -> Option<Connection> {
         self.saved
@@ -413,27 +413,27 @@ impl ConnectionStore for MemoryConnections {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use std::sync::Arc;
 
     use super::*;
     use crate::youtube::{fake, keychain::MemoryKeychain};
 
-    pub(crate) struct Harness {
+    pub struct Harness {
         pub env: YouTubeEnv,
         pub secrets: Arc<MemoryKeychain>,
         pub connections: Arc<MemoryConnections>,
     }
 
-    pub(crate) fn client() -> ClientConfig {
+    pub fn client() -> ClientConfig {
         ClientConfig {
             client_id: "loom-test.apps.googleusercontent.com".to_string(),
             client_secret: "loom-test-secret".to_string(),
         }
     }
 
-    pub(crate) fn connection() -> Connection {
+    pub fn connection() -> Connection {
         Connection {
             channel_id: fake::FAKE_CHANNEL_ID.to_string(),
             channel_title: fake::FAKE_CHANNEL_TITLE.to_string(),
@@ -444,7 +444,7 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn harness(base: &str, refresh_token: Option<&str>) -> Harness {
+    pub fn harness(base: &str, refresh_token: Option<&str>) -> Harness {
         let secrets = Arc::new(match refresh_token {
             Some(token) => MemoryKeychain::holding(token),
             None => MemoryKeychain::default(),
@@ -490,7 +490,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "loom-test-endpoints"))]
+    #[cfg(not(feature = "test-endpoints"))]
     #[test]
     fn production_endpoints_are_google() {
         assert_eq!(Endpoints::current(), Ok(Endpoints::google()));

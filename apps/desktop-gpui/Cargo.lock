@@ -1626,6 +1626,7 @@ dependencies = [
  "kameo",
  "keyring",
  "libc",
+ "loom-core",
  "lyon_tessellation",
  "minisign-verify",
  "objc2 0.6.5",
@@ -6551,6 +6552,26 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 dependencies = [
  "serde_core",
  "value-bag",
+]
+
+[[package]]
+name = "loom-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "cap-project",
+ "chrono",
+ "flume 0.11.1",
+ "fs2",
+ "getrandom 0.3.4",
+ "keyring",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

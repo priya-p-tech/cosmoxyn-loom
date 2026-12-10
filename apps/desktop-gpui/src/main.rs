@@ -109,7 +109,7 @@ mod transcript;
 mod transcription;
 mod tray;
 mod ui;
-mod team_api;
+use loom_core::team_api;
 mod team_videos;
 mod updates;
 mod upload;

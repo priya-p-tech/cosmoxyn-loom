@@ -5,15 +5,15 @@ use serde_json::Value;
 
 use super::state::LoomUpload;
 
-pub(crate) const TITLE_LIMIT: usize = 200;
-pub(crate) const DURATION_MAX_SEC: f64 = 43_200.0;
-pub(crate) const SEGMENT_TEXT_LIMIT: usize = 2_000;
-pub(crate) const SEGMENTS_LIMIT: usize = 20_000;
-pub(crate) const TRANSCRIPT_LIMIT: usize = 200_000;
+pub const TITLE_LIMIT: usize = 200;
+pub const DURATION_MAX_SEC: f64 = 43_200.0;
+pub const SEGMENT_TEXT_LIMIT: usize = 2_000;
+pub const SEGMENTS_LIMIT: usize = 20_000;
+pub const TRANSCRIPT_LIMIT: usize = 200_000;
 const UNTITLED: &str = "Untitled recording";
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TranscriptSegment {
+pub struct TranscriptSegment {
     pub start_sec: f64,
     pub end_sec: f64,
     pub text: String,
@@ -21,7 +21,7 @@ pub(crate) struct TranscriptSegment {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SegmentBody {
+pub struct SegmentBody {
     pub start_sec: f64,
     pub end_sec: f64,
     pub text: String,
@@ -29,7 +29,7 @@ pub(crate) struct SegmentBody {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct NewVideo {
+pub struct NewVideo {
     pub youtube_video_id: String,
     pub link: String,
     pub title: String,
@@ -45,7 +45,7 @@ pub(crate) struct NewVideo {
 }
 
 impl NewVideo {
-    pub(crate) fn build(
+    pub fn build(
         state: &LoomUpload,
         youtube_video_id: &str,
         transcript: Option<Vec<TranscriptSegment>>,
@@ -116,7 +116,7 @@ fn segment_bodies(segments: Vec<TranscriptSegment>) -> Option<Vec<SegmentBody>> 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CreatedVideo {
+pub struct CreatedVideo {
     pub id: String,
     pub watch_url: String,
 }
@@ -129,7 +129,7 @@ struct VideoJson {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RecordError {
+pub enum RecordError {
     SignedOut,
     Conflict(String),
     Validation(String),
@@ -140,7 +140,7 @@ pub(crate) enum RecordError {
 }
 
 impl RecordError {
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::SignedOut => "signed_out",
             Self::Conflict(_) => "conflict",
@@ -152,18 +152,18 @@ impl RecordError {
         }
     }
 
-    pub(crate) fn is_retryable(&self) -> bool {
+    pub fn is_retryable(&self) -> bool {
         matches!(self, Self::Unavailable(_) | Self::RateLimited)
     }
 
-    pub(crate) fn is_permanent(&self) -> bool {
+    pub fn is_permanent(&self) -> bool {
         matches!(
             self,
             Self::Conflict(_) | Self::Validation(_) | Self::Decode(_)
         )
     }
 
-    pub(crate) fn message(&self) -> String {
+    pub fn message(&self) -> String {
         match self {
             Self::SignedOut => "The server refused the sign-in".to_string(),
             Self::Conflict(message) | Self::Validation(message) => message.clone(),
@@ -176,7 +176,7 @@ impl RecordError {
 }
 
 #[derive(Clone)]
-pub(crate) struct RecordApi {
+pub struct RecordApi {
     base: String,
     key: String,
     http: reqwest::Client,
@@ -184,7 +184,7 @@ pub(crate) struct RecordApi {
 }
 
 impl RecordApi {
-    pub(crate) fn new(base: &str, key: &str) -> Self {
+    pub fn new(base: &str, key: &str) -> Self {
         Self {
             base: base.trim_end_matches('/').to_string(),
             key: key.to_string(),
@@ -196,13 +196,13 @@ impl RecordApi {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
 
-    pub(crate) async fn create_video(&self, video: &NewVideo) -> Result<CreatedVideo, RecordError> {
+    pub async fn create_video(&self, video: &NewVideo) -> Result<CreatedVideo, RecordError> {
         let response = self
             .http
             .post(format!("{}/api/videos", self.base))
@@ -261,7 +261,7 @@ fn error_text(body: &str) -> String {
         .collect()
 }
 
-pub(crate) fn watch_url(base: &str, id: &str, given: Option<&str>) -> String {
+pub fn watch_url(base: &str, id: &str, given: Option<&str>) -> String {
     let valid = given
         .and_then(|given| reqwest::Url::parse(given).ok())
         .filter(|url| {

@@ -6,13 +6,13 @@ const TITLE_LIMIT: usize = 100;
 const UNTITLED: &str = "Untitled recording";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Channel {
+pub struct Channel {
     pub id: String,
     pub title: String,
     pub thumbnail_url: Option<String>,
 }
 
-pub(crate) async fn my_channel(env: &YouTubeEnv) -> Result<Channel, YouTubeError> {
+pub async fn my_channel(env: &YouTubeEnv) -> Result<Channel, YouTubeError> {
     let url = channels_url(env);
     let response = send_authed(env, |token| {
         env.http
@@ -24,7 +24,7 @@ pub(crate) async fn my_channel(env: &YouTubeEnv) -> Result<Channel, YouTubeError
     channel_from_response(response).await
 }
 
-pub(crate) async fn channel_with_token(
+pub async fn channel_with_token(
     env: &YouTubeEnv,
     access_token: &str,
 ) -> Result<Channel, YouTubeError> {
@@ -76,7 +76,7 @@ async fn channel_from_response(response: reqwest::Response) -> Result<Channel, Y
     })
 }
 
-pub(crate) fn parse_google_error(status: u16, body: &str) -> YouTubeError {
+pub fn parse_google_error(status: u16, body: &str) -> YouTubeError {
     let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let error = json.get("error");
     let reason = error
@@ -105,7 +105,7 @@ pub(crate) fn parse_google_error(status: u16, body: &str) -> YouTubeError {
     }
 }
 
-pub(crate) fn youtube_title(title: &str) -> String {
+pub fn youtube_title(title: &str) -> String {
     let cleaned = title
         .chars()
         .filter(|character| *character != '<' && *character != '>')
@@ -120,7 +120,7 @@ pub(crate) fn youtube_title(title: &str) -> String {
     }
 }
 
-pub(crate) fn insert_body(title: &str) -> Value {
+pub fn insert_body(title: &str) -> Value {
     json!({
         "snippet": { "title": youtube_title(title), "description": "" },
         "status": {
@@ -143,14 +143,14 @@ fn origin(url: &str) -> Option<(String, String, u16)> {
     ))
 }
 
-pub(crate) fn session_on_upload_host(endpoints: &Endpoints, session_url: &str) -> bool {
+pub fn session_on_upload_host(endpoints: &Endpoints, session_url: &str) -> bool {
     match (origin(session_url), origin(&endpoints.upload)) {
         (Some(session), Some(upload)) => session == upload,
         _ => false,
     }
 }
 
-pub(crate) async fn start_session(
+pub async fn start_session(
     env: &YouTubeEnv,
     title: &str,
     size: u64,
@@ -201,12 +201,12 @@ pub(crate) async fn start_session(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PutOutcome {
+pub enum PutOutcome {
     Incomplete { next_offset: u64 },
     Complete { video_id: String },
 }
 
-pub(crate) async fn put_chunk(
+pub async fn put_chunk(
     env: &YouTubeEnv,
     session_url: &str,
     offset: u64,
@@ -233,7 +233,7 @@ pub(crate) async fn put_chunk(
     put_outcome(response).await
 }
 
-pub(crate) async fn query_status(
+pub async fn query_status(
     env: &YouTubeEnv,
     session_url: &str,
     total: u64,
@@ -255,7 +255,7 @@ pub(crate) async fn query_status(
     put_outcome(response).await
 }
 
-pub(crate) fn next_offset_from_range(range: Option<&str>) -> u64 {
+pub fn next_offset_from_range(range: Option<&str>) -> u64 {
     range
         .and_then(|range| range.trim().strip_prefix("bytes="))
         .and_then(|range| range.split_once('-'))

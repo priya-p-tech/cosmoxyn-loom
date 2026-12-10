@@ -70,12 +70,21 @@ mod tests {
 
     fn app_sources() -> Vec<PathBuf> {
         let mut sources = Vec::new();
-        rust_sources(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut sources,
-        );
-        assert!(!sources.is_empty());
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        rust_sources(&manifest.join("src"), &mut sources);
+        let app_count = sources.len();
+        rust_sources(&manifest.join("../../crates/loom-core/src"), &mut sources);
+        assert!(app_count > 0);
+        assert!(sources.len() > app_count);
         sources
+    }
+
+    #[test]
+    fn identity_matches_the_shared_loom_core() {
+        assert_eq!(APP_ID, loom_core::config::APP_ID);
+        assert_eq!(APP_NAME, loom_core::config::APP_NAME);
+        assert_eq!(DEFAULT_SERVER_URL, loom_core::config::default_server_url());
+        assert_eq!(RELEASES_URL, loom_core::config::releases_url());
     }
 
     #[test]

@@ -2,22 +2,22 @@ use std::path::Path;
 
 use cap_project::ProjectConfiguration;
 
-pub(crate) const MAX_TRANSCRIPT_CHARS: usize = 200_000;
+pub const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TranscriptLine {
+pub struct TranscriptLine {
     pub start_sec: f64,
     pub end_sec: f64,
     pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ShareTranscript {
+pub struct ShareTranscript {
     pub text: String,
     pub lines: Vec<TranscriptLine>,
 }
 
-pub(crate) fn share_transcript(project: &ProjectConfiguration) -> Option<ShareTranscript> {
+pub fn share_transcript(project: &ProjectConfiguration) -> Option<ShareTranscript> {
     let output_track = project
         .timeline
         .as_ref()
@@ -78,7 +78,7 @@ fn line(start_sec: f64, end_sec: f64, text: &str) -> Option<TranscriptLine> {
     })
 }
 
-pub(crate) fn share_transcript_for_project(project_path: &Path) -> Option<ShareTranscript> {
+pub fn share_transcript_for_project(project_path: &Path) -> Option<ShareTranscript> {
     share_transcript(&ProjectConfiguration::load(project_path).ok()?)
 }
 

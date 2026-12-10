@@ -154,6 +154,7 @@ sha2 = "0.10"
 keyring = "4.1.5"
 getrandom = "0.3"
 fs2 = "0.4"
+loom-core = { path = "../../crates/loom-core" }
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -181,7 +182,7 @@ dunce = "1.0.5"
 whisper-rs = "0.11.0"
 
 [features]
-loom-test-endpoints = []
+loom-test-endpoints = ["loom-core/test-endpoints"]
 
 [build-dependencies]
 cap-i18n-build = { path = "i18n-build" }
@@ -205,6 +206,7 @@ tokio = { version = "1", features = [
 # Caption oracles (`src/transcription/verify_tests.rs`): fixture projects and
 # audio markers for the fake transcriber.
 cap-verify = { path = "../../crates/verify" }
+loom-core = { path = "../../crates/loom-core", features = ["testing"] }
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]

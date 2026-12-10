@@ -19,11 +19,11 @@ use super::{
     state::{self, FileIdentity, LockError, LoomUpload, Phase, ServerPart, StoredError},
 };
 
-pub(crate) const CHUNK_SIZE: u64 = 8 * 1024 * 1024;
-pub(crate) const CHUNK_ALIGN: u64 = 256 * 1024;
+pub const CHUNK_SIZE: u64 = 8 * 1024 * 1024;
+pub const CHUNK_ALIGN: u64 = 256 * 1024;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RetryPolicy {
+pub struct RetryPolicy {
     pub first_delay: Duration,
     pub max_delay: Duration,
     pub attempts_before_waiting: u32,
@@ -32,7 +32,7 @@ pub(crate) struct RetryPolicy {
 }
 
 impl RetryPolicy {
-    pub(crate) const LIVE: Self = Self {
+    pub const LIVE: Self = Self {
         first_delay: Duration::from_secs(1),
         max_delay: Duration::from_secs(32),
         attempts_before_waiting: 5,
@@ -40,8 +40,8 @@ impl RetryPolicy {
         server_window: Duration::from_secs(90),
     };
 
-    #[cfg(test)]
-    pub(crate) const FAST: Self = Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub const FAST: Self = Self {
         first_delay: Duration::from_millis(1),
         max_delay: Duration::from_millis(4),
         attempts_before_waiting: 3,
@@ -49,7 +49,7 @@ impl RetryPolicy {
         server_window: Duration::from_millis(50),
     };
 
-    pub(crate) fn backoff(&self, attempt: u32) -> Duration {
+    pub fn backoff(&self, attempt: u32) -> Duration {
         let factor = 1u32
             .checked_shl(attempt.saturating_sub(1).min(16))
             .unwrap_or(u32::MAX);
@@ -57,17 +57,15 @@ impl RetryPolicy {
     }
 }
 
-pub(crate) type SleepFn =
-    Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
-pub(crate) type TranscriptFn = Arc<dyn Fn(&Path) -> Option<Vec<TranscriptSegment>> + Send + Sync>;
-pub(crate) type RecordsFn =
-    Arc<dyn Fn(&ServerPart) -> Result<RecordApi, RecordError> + Send + Sync>;
+pub type SleepFn = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+pub type TranscriptFn = Arc<dyn Fn(&Path) -> Option<Vec<TranscriptSegment>> + Send + Sync>;
+pub type RecordsFn = Arc<dyn Fn(&ServerPart) -> Result<RecordApi, RecordError> + Send + Sync>;
 
-pub(crate) fn tokio_sleep() -> SleepFn {
+pub fn tokio_sleep() -> SleepFn {
     Arc::new(|delay| Box::pin(tokio::time::sleep(delay)))
 }
 
-pub(crate) struct JobDeps {
+pub struct JobDeps {
     pub youtube: Arc<YouTubeEnv>,
     pub records: RecordsFn,
     pub transcript: TranscriptFn,
@@ -77,19 +75,19 @@ pub(crate) struct JobDeps {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StopReason {
+pub enum StopReason {
     User,
     Shutdown,
 }
 
 #[derive(Default)]
-pub(crate) struct Stop {
+pub struct Stop {
     flag: AtomicU8,
     notify: tokio::sync::Notify,
 }
 
 impl Stop {
-    pub(crate) fn request(&self, reason: StopReason) {
+    pub fn request(&self, reason: StopReason) {
         let value = match reason {
             StopReason::User => 1,
             StopReason::Shutdown => 2,
@@ -103,7 +101,7 @@ impl Stop {
         }
     }
 
-    pub(crate) fn reason(&self) -> Option<StopReason> {
+    pub fn reason(&self) -> Option<StopReason> {
         match self.flag.load(Ordering::Acquire) {
             1 => Some(StopReason::User),
             2 => Some(StopReason::Shutdown),
@@ -111,7 +109,7 @@ impl Stop {
         }
     }
 
-    pub(crate) async fn wait(&self) -> StopReason {
+    pub async fn wait(&self) -> StopReason {
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
@@ -125,14 +123,14 @@ impl Stop {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Progress {
+pub struct Progress {
     pub phase: Phase,
     pub bytes: u64,
     pub total: u64,
 }
 
 impl Progress {
-    pub(crate) fn fraction(&self) -> f32 {
+    pub fn fraction(&self) -> f32 {
         match self.phase {
             Phase::Shared => 1.0,
             _ if self.total == 0 => 0.0,
@@ -140,13 +138,13 @@ impl Progress {
         }
     }
 
-    pub(crate) fn percent(&self) -> u8 {
+    pub fn percent(&self) -> u8 {
         (self.fraction() * 100.0).floor().clamp(0.0, 100.0) as u8
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum JobError {
+pub enum JobError {
     Busy,
     Stopped(StopReason),
     Failed(StoredError),
@@ -155,7 +153,7 @@ pub(crate) enum JobError {
 
 type ProgressFn<'a> = &'a (dyn Fn(Progress) + Send + Sync);
 
-pub(crate) async fn run_job(
+pub async fn run_job(
     deps: &JobDeps,
     project: &Path,
     stop: &Stop,
@@ -281,11 +279,11 @@ async fn race<T>(
     }
 }
 
-pub(crate) fn effective_chunk(chunk_size: u64) -> u64 {
+pub fn effective_chunk(chunk_size: u64) -> u64 {
     (chunk_size / CHUNK_ALIGN).max(1) * CHUNK_ALIGN
 }
 
-pub(crate) fn chunk_len(offset: u64, total: u64, chunk_size: u64) -> u64 {
+pub fn chunk_len(offset: u64, total: u64, chunk_size: u64) -> u64 {
     effective_chunk(chunk_size).min(total.saturating_sub(offset))
 }
 
@@ -568,8 +566,8 @@ fn write_sharing(project: &Path, id: &str, link: &str) -> Result<(), String> {
     meta.save_for_project().map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use std::sync::Mutex;
 
     use super::*;
@@ -582,11 +580,11 @@ pub(crate) mod testing {
         },
     };
 
-    pub(crate) const API_KEY: &str = "k-1";
-    pub(crate) const TEST_CHUNK: u64 = 512 * 1024;
-    pub(crate) const TEST_SIZE: u64 = 2 * 1024 * 1024 + 12_345;
+    pub const API_KEY: &str = "k-1";
+    pub const TEST_CHUNK: u64 = 512 * 1024;
+    pub const TEST_SIZE: u64 = 2 * 1024 * 1024 + 12_345;
 
-    pub(crate) struct Rig {
+    pub struct Rig {
         pub google: MockHttp,
         pub google_state: Arc<Mutex<FakeState>>,
         pub server: MockHttp,
@@ -661,7 +659,7 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn deps_at(google_url: &str, server_url: &str) -> JobDeps {
+    pub fn deps_at(google_url: &str, server_url: &str) -> JobDeps {
         let fresh = harness(google_url, Some("refresh-saved"));
         let base = server_url.to_string();
         JobDeps {
@@ -680,13 +678,13 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn file_bytes(seed: u8, size: u64) -> Vec<u8> {
+    pub fn file_bytes(seed: u8, size: u64) -> Vec<u8> {
         (0..size)
             .map(|index| ((index * 31 + u64::from(seed)) % 251) as u8)
             .collect()
     }
 
-    pub(crate) fn fixture_project(
+    pub fn fixture_project(
         root: &Path,
         name: &str,
         title: &str,
@@ -723,18 +721,18 @@ pub(crate) mod testing {
         project
     }
 
-    pub(crate) fn rewrite(project: &Path, seed: u8, size: u64) -> FileIdentity {
+    pub fn rewrite(project: &Path, seed: u8, size: u64) -> FileIdentity {
         let output = project.join("output/result.mp4");
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&output, file_bytes(seed, size)).unwrap();
         state::file_identity(&output, project).unwrap()
     }
 
-    pub(crate) fn read(project: &Path) -> LoomUpload {
+    pub fn read(project: &Path) -> LoomUpload {
         state::read(project).unwrap().unwrap()
     }
 
-    pub(crate) fn content_range(request: &crate::loom_mock::Request) -> String {
+    pub fn content_range(request: &crate::loom_mock::Request) -> String {
         request
             .header("content-range")
             .unwrap_or_default()

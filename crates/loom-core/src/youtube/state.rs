@@ -5,16 +5,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) const STATE_FILE: &str = "loom-upload.json";
-pub(crate) const LOCK_FILE: &str = ".loom-upload.lock";
-pub(crate) const STATE_VERSION: u32 = 1;
+pub const STATE_FILE: &str = "loom-upload.json";
+pub const LOCK_FILE: &str = ".loom-upload.lock";
+pub const STATE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: u64 = 64 * 1024;
 
-pub(crate) static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+pub static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Phase {
+pub enum Phase {
     Rendering,
     Queued,
     Uploading,
@@ -27,7 +27,7 @@ pub(crate) enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Origin {
+pub enum Origin {
     Editor,
     Library,
     Cli,
@@ -35,7 +35,7 @@ pub(crate) enum Origin {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FileIdentity {
+pub struct FileIdentity {
     pub relative_path: String,
     pub size: u64,
     pub modified_ms: i64,
@@ -43,7 +43,7 @@ pub(crate) struct FileIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct YouTubePart {
+pub struct YouTubePart {
     pub channel_id: String,
     pub channel_title: String,
     pub session_url: Option<String>,
@@ -54,7 +54,7 @@ pub(crate) struct YouTubePart {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ServerPart {
+pub struct ServerPart {
     pub server_url: String,
     pub owner_id: String,
     pub watch_id: Option<String>,
@@ -63,13 +63,13 @@ pub(crate) struct ServerPart {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct StoredError {
+pub struct StoredError {
     pub code: String,
     pub message: String,
 }
 
 impl StoredError {
-    pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_string(),
             message: message.into(),
@@ -79,7 +79,7 @@ impl StoredError {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct LoomUpload {
+pub struct LoomUpload {
     pub version: u32,
     pub phase: Phase,
     pub origin: Origin,
@@ -96,7 +96,7 @@ pub(crate) struct LoomUpload {
 }
 
 impl LoomUpload {
-    pub(crate) fn rendering(
+    pub fn rendering(
         origin: Origin,
         title: &str,
         channel_id: &str,
@@ -134,19 +134,19 @@ impl LoomUpload {
         }
     }
 
-    pub(crate) fn fail(&mut self, error: StoredError) {
+    pub fn fail(&mut self, error: StoredError) {
         self.phase = Phase::Failed;
         self.last_error = Some(error);
     }
 
-    pub(crate) fn drop_session(&mut self) {
+    pub fn drop_session(&mut self) {
         self.youtube.session_url = None;
         self.youtube.session_started_at = None;
         self.youtube.bytes_confirmed = 0;
     }
 }
 
-pub(crate) fn now_millis() -> i64 {
+pub fn now_millis() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
@@ -165,7 +165,7 @@ fn regular_file(path: &Path) -> Result<std::fs::Metadata, String> {
     Ok(metadata)
 }
 
-pub(crate) fn read(project: &Path) -> Result<Option<LoomUpload>, String> {
+pub fn read(project: &Path) -> Result<Option<LoomUpload>, String> {
     let path = project.join(STATE_FILE);
     match path.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -184,7 +184,7 @@ pub(crate) fn read(project: &Path) -> Result<Option<LoomUpload>, String> {
     Ok(Some(state))
 }
 
-pub(crate) fn write(project: &Path, state: &LoomUpload) -> Result<(), String> {
+pub fn write(project: &Path, state: &LoomUpload) -> Result<(), String> {
     let destination = project.join(STATE_FILE);
     match destination.symlink_metadata() {
         Ok(_) => {
@@ -221,7 +221,7 @@ pub(crate) fn write(project: &Path, state: &LoomUpload) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn remove(project: &Path) -> Result<(), String> {
+pub fn remove(project: &Path) -> Result<(), String> {
     match std::fs::remove_file(project.join(STATE_FILE)) {
         Ok(()) => {
             CHANGED.notify_one();
@@ -238,7 +238,7 @@ fn temp_suffix() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-pub(crate) fn file_identity(path: &Path, project: &Path) -> Result<FileIdentity, String> {
+pub fn file_identity(path: &Path, project: &Path) -> Result<FileIdentity, String> {
     let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_file() {
         return Err("The rendered video is not a file".into());
@@ -264,7 +264,7 @@ pub(crate) fn file_identity(path: &Path, project: &Path) -> Result<FileIdentity,
     })
 }
 
-pub(crate) fn file_path(project: &Path, file: &FileIdentity) -> Option<PathBuf> {
+pub fn file_path(project: &Path, file: &FileIdentity) -> Option<PathBuf> {
     let relative = Path::new(&file.relative_path);
     let plain = relative
         .components()
@@ -273,13 +273,13 @@ pub(crate) fn file_path(project: &Path, file: &FileIdentity) -> Option<PathBuf> 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LockError {
+pub enum LockError {
     Busy,
     Io(String),
 }
 
 #[derive(Debug)]
-pub(crate) struct UploadLock(std::fs::File);
+pub struct UploadLock(std::fs::File);
 
 impl Drop for UploadLock {
     fn drop(&mut self) {
@@ -287,7 +287,7 @@ impl Drop for UploadLock {
     }
 }
 
-pub(crate) fn try_lock(project: &Path) -> Result<UploadLock, LockError> {
+pub fn try_lock(project: &Path) -> Result<UploadLock, LockError> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

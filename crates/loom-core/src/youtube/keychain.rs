@@ -1,28 +1,28 @@
 use super::core_types::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum KeychainError {
+pub enum KeychainError {
     AccessDenied,
     Unavailable(String),
 }
 
-pub(crate) trait SecretStore: Send + Sync {
+pub trait SecretStore: Send + Sync {
     fn get(&self) -> Result<Option<String>, KeychainError>;
     fn set(&self, secret: &str) -> Result<(), KeychainError>;
     fn delete(&self) -> Result<(), KeychainError>;
 }
 
-pub(crate) struct OsKeychain {
+pub struct OsKeychain {
     service: String,
     account: String,
 }
 
 impl OsKeychain {
-    pub(crate) fn youtube() -> Self {
+    pub fn youtube() -> Self {
         Self::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
     }
 
-    pub(crate) fn new(service: &str, account: &str) -> Self {
+    pub fn new(service: &str, account: &str) -> Self {
         Self {
             service: service.to_string(),
             account: account.to_string(),
@@ -75,26 +75,26 @@ fn map_error(error: keyring::Error) -> KeychainError {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
-pub(crate) struct MemoryKeychain {
+pub struct MemoryKeychain {
     secret: std::sync::Mutex<Option<String>>,
     denied: std::sync::atomic::AtomicBool,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl MemoryKeychain {
-    pub(crate) fn holding(secret: &str) -> Self {
+    pub fn holding(secret: &str) -> Self {
         let keychain = Self::default();
         *keychain.lock() = Some(secret.to_string());
         keychain
     }
 
-    pub(crate) fn deny(&self) {
+    pub fn deny(&self) {
         self.denied.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    pub(crate) fn peek(&self) -> Option<String> {
+    pub fn peek(&self) -> Option<String> {
         self.lock().clone()
     }
 
@@ -112,7 +112,7 @@ impl MemoryKeychain {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl SecretStore for MemoryKeychain {
     fn get(&self) -> Result<Option<String>, KeychainError> {
         self.check()?;

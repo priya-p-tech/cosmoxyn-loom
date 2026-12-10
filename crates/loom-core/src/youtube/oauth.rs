@@ -17,27 +17,27 @@ use super::{
     core_types::{ClientConfig, Connection, Endpoints, YouTubeEnv, YouTubeError},
 };
 
-pub(crate) const SCOPES: &str = "openid email https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+pub const SCOPES: &str = "openid email https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_CALLBACK_CONNECTIONS: usize = 8;
 const CALLBACK_REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 const WAIT_SLICE: Duration = Duration::from_millis(100);
 
-pub(crate) fn random_urlsafe(bytes: usize) -> Result<String, YouTubeError> {
+pub fn random_urlsafe(bytes: usize) -> Result<String, YouTubeError> {
     let mut buffer = vec![0u8; bytes];
     getrandom::fill(&mut buffer)
         .map_err(|_| YouTubeError::Io("no secure random source".to_string()))?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buffer))
 }
 
-pub(crate) struct Pkce {
+pub struct Pkce {
     pub verifier: String,
     pub challenge: String,
 }
 
-pub(crate) fn pkce() -> Result<Pkce, YouTubeError> {
+pub fn pkce() -> Result<Pkce, YouTubeError> {
     let verifier = random_urlsafe(64)?;
     let challenge = pkce_challenge(&verifier);
     Ok(Pkce {
@@ -46,11 +46,11 @@ pub(crate) fn pkce() -> Result<Pkce, YouTubeError> {
     })
 }
 
-pub(crate) fn pkce_challenge(verifier: &str) -> String {
+pub fn pkce_challenge(verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier))
 }
 
-pub(crate) fn authorization_url(
+pub fn authorization_url(
     endpoints: &Endpoints,
     client: &ClientConfig,
     redirect_uri: &str,
@@ -80,13 +80,13 @@ pub(crate) fn authorization_url(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CallbackPages {
+pub struct CallbackPages {
     pub connected: String,
     pub cancelled: String,
     pub invalid: String,
 }
 
-pub(crate) fn callback_page(heading: &str, body: &str) -> String {
+pub fn callback_page(heading: &str, body: &str) -> String {
     let heading = escape_html(heading);
     let body = escape_html(body);
     format!(
@@ -136,12 +136,12 @@ fn escape_html(text: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Callback {
+pub enum Callback {
     Code { code: String },
     Error { error: String },
 }
 
-pub(crate) struct ConnectAttempt {
+pub struct ConnectAttempt {
     pub browser_url: String,
     pub redirect_uri: String,
     pub timeout: Duration,
@@ -159,7 +159,7 @@ impl Drop for ConnectAttempt {
     }
 }
 
-pub(crate) fn begin_connect(
+pub fn begin_connect(
     env: &YouTubeEnv,
     login_hint: Option<&str>,
     pages: CallbackPages,
@@ -361,7 +361,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
-pub(crate) async fn finish_connect(
+pub async fn finish_connect(
     env: &YouTubeEnv,
     attempt: ConnectAttempt,
     cancel: Arc<AtomicBool>,
@@ -454,14 +454,14 @@ fn no_refresh_token() -> YouTubeError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Tokens {
+pub struct Tokens {
     pub access_token: String,
     pub expires_in: Duration,
     pub refresh_token: Option<String>,
     pub id_token: Option<String>,
 }
 
-pub(crate) async fn exchange_code(
+pub async fn exchange_code(
     env: &YouTubeEnv,
     code: &str,
     verifier: &str,
@@ -485,7 +485,7 @@ pub(crate) async fn exchange_code(
     Ok(tokens)
 }
 
-pub(crate) async fn refresh(env: &YouTubeEnv, refresh_token: &str) -> Result<Tokens, YouTubeError> {
+pub async fn refresh(env: &YouTubeEnv, refresh_token: &str) -> Result<Tokens, YouTubeError> {
     token_request(
         env,
         &[
@@ -563,7 +563,7 @@ fn token_error(status: u16, json: &Value) -> YouTubeError {
     }
 }
 
-pub(crate) async fn revoke(env: &YouTubeEnv, token: &str) -> Result<(), YouTubeError> {
+pub async fn revoke(env: &YouTubeEnv, token: &str) -> Result<(), YouTubeError> {
     env.http
         .post(&env.endpoints.revoke)
         .timeout(env.timeouts.revoke)
@@ -578,7 +578,7 @@ async fn revoke_quietly(env: &YouTubeEnv, token: &str) {
     let _ = revoke(env, token).await;
 }
 
-pub(crate) fn email_from_id_token(id_token: &str) -> Option<String> {
+pub fn email_from_id_token(id_token: &str) -> Option<String> {
     let payload = id_token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(payload.trim_end_matches('='))
@@ -591,7 +591,7 @@ pub(crate) fn email_from_id_token(id_token: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(crate) async fn disconnect(env: &YouTubeEnv) -> Result<(), YouTubeError> {
+pub async fn disconnect(env: &YouTubeEnv) -> Result<(), YouTubeError> {
     let stored = env.stored_refresh_token().await;
     if let Ok(Some(token)) = &stored {
         revoke_quietly(env, token).await;

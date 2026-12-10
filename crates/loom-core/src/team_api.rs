@@ -5,11 +5,11 @@ use serde_json::Value;
 
 use crate::youtube::record::watch_url;
 
-pub(crate) const SEARCH_LIMIT: usize = 100;
-pub(crate) const PAGE_SIZE: u32 = 50;
+pub const SEARCH_LIMIT: usize = 100;
+pub const PAGE_SIZE: u32 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WakePolicy {
+pub struct WakePolicy {
     pub window: Duration,
     pub first_delay: Duration,
     pub max_delay: Duration,
@@ -17,15 +17,15 @@ pub(crate) struct WakePolicy {
 }
 
 impl WakePolicy {
-    pub(crate) const LIVE: Self = Self {
+    pub const LIVE: Self = Self {
         window: Duration::from_secs(90),
         first_delay: Duration::from_secs(1),
         max_delay: Duration::from_secs(10),
         request_timeout: Duration::from_secs(30),
     };
 
-    #[cfg(test)]
-    pub(crate) const FAST: Self = Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub const FAST: Self = Self {
         window: Duration::from_millis(600),
         first_delay: Duration::from_millis(10),
         max_delay: Duration::from_millis(40),
@@ -34,7 +34,7 @@ impl WakePolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TeamApiError {
+pub enum TeamApiError {
     SignedOut,
     Forbidden,
     NotFound,
@@ -47,7 +47,7 @@ pub(crate) enum TeamApiError {
 }
 
 impl TeamApiError {
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::SignedOut => "signed_out",
             Self::Forbidden => "forbidden",
@@ -64,14 +64,14 @@ impl TeamApiError {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Person {
+pub struct Person {
     pub email: String,
     #[serde(default)]
     pub name: Option<String>,
 }
 
 impl Person {
-    pub(crate) fn display_name(&self) -> &str {
+    pub fn display_name(&self) -> &str {
         self.name
             .as_deref()
             .map(str::trim)
@@ -82,7 +82,7 @@ impl Person {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Video {
+pub struct Video {
     pub id: String,
     #[serde(default)]
     pub watch_url: String,
@@ -99,7 +99,7 @@ pub(crate) struct Video {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct VideoPage {
+pub struct VideoPage {
     pub items: Vec<Video>,
     #[serde(default)]
     pub next_cursor: Option<String>,
@@ -107,7 +107,7 @@ pub(crate) struct VideoPage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Comment {
+pub struct Comment {
     pub id: String,
     #[serde(default)]
     pub parent_id: Option<String>,
@@ -127,12 +127,12 @@ struct CommentList {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Thread {
+pub struct Thread {
     pub comment: Comment,
     pub replies: Vec<Comment>,
 }
 
-pub(crate) fn threads(comments: Vec<Comment>) -> Vec<Thread> {
+pub fn threads(comments: Vec<Comment>) -> Vec<Thread> {
     let ids: std::collections::HashSet<String> =
         comments.iter().map(|comment| comment.id.clone()).collect();
     let (mut replies, top): (Vec<Comment>, Vec<Comment>) =
@@ -173,13 +173,13 @@ pub(crate) fn threads(comments: Vec<Comment>) -> Vec<Thread> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ListQuery {
+pub struct ListQuery {
     pub q: Option<String>,
     pub owner_me: bool,
     pub cursor: Option<String>,
 }
 
-pub(crate) fn search_text(raw: &str) -> String {
+pub fn search_text(raw: &str) -> String {
     raw.trim().chars().take(SEARCH_LIMIT).collect()
 }
 
@@ -196,7 +196,7 @@ enum Attempt {
 }
 
 #[derive(Clone)]
-pub(crate) struct TeamApi {
+pub struct TeamApi {
     base: String,
     key: String,
     http: reqwest::Client,
@@ -204,7 +204,7 @@ pub(crate) struct TeamApi {
 }
 
 impl TeamApi {
-    pub(crate) fn new(base: &str, key: &str, wake: WakePolicy) -> Self {
+    pub fn new(base: &str, key: &str, wake: WakePolicy) -> Self {
         Self {
             base: base.trim().trim_end_matches('/').to_string(),
             key: key.to_string(),
@@ -217,7 +217,7 @@ impl TeamApi {
         }
     }
 
-    pub(crate) async fn list_videos(&self, query: &ListQuery) -> Result<VideoPage, TeamApiError> {
+    pub async fn list_videos(&self, query: &ListQuery) -> Result<VideoPage, TeamApiError> {
         let mut url = self.url(&["api", "videos"])?;
         {
             let mut pairs = url.query_pairs_mut();
@@ -244,7 +244,7 @@ impl TeamApi {
         Ok(page)
     }
 
-    pub(crate) async fn get_video(&self, id: &str) -> Result<Video, TeamApiError> {
+    pub async fn get_video(&self, id: &str) -> Result<Video, TeamApiError> {
         let url = self.url(&["api", "videos", id])?;
         let body = self
             .send(reqwest::Method::GET, url, Retry::Always, &[200])
@@ -254,7 +254,7 @@ impl TeamApi {
         Ok(video)
     }
 
-    pub(crate) async fn delete_video(&self, id: &str) -> Result<(), TeamApiError> {
+    pub async fn delete_video(&self, id: &str) -> Result<(), TeamApiError> {
         let url = self.url(&["api", "videos", id])?;
         self.send(
             reqwest::Method::DELETE,
@@ -266,7 +266,7 @@ impl TeamApi {
         .map(drop)
     }
 
-    pub(crate) async fn list_comments(&self, video_id: &str) -> Result<Vec<Comment>, TeamApiError> {
+    pub async fn list_comments(&self, video_id: &str) -> Result<Vec<Comment>, TeamApiError> {
         let url = self.url(&["api", "videos", video_id, "comments"])?;
         let body = self
             .send(reqwest::Method::GET, url, Retry::Always, &[200])
