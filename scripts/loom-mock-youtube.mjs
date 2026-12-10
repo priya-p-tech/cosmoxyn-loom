@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 export const MOCK_API_KEY = "loom-e2e-key";
 export const MOCK_ACCESS_TOKEN = "ya29.loom-e2e";
+export const MOCK_REFRESH_TOKEN = "1//loom-e2e-refresh";
 export const MOCK_CHANNEL = {
 	id: "UCloomE2Emock0000000001",
 	title: "Loom E2E",
@@ -123,6 +124,8 @@ export async function startMockYouTube({
 } = {}) {
 	const state = {
 		tokenRequests: 0,
+		tokenForms: [],
+		revoked: [],
 		channelRequests: 0,
 		inserts: [],
 		sessions: new Map(),
@@ -143,11 +146,21 @@ export async function startMockYouTube({
 		const route = `${request.method} ${url.pathname}`;
 		if (route === "POST /token") {
 			state.tokenRequests += 1;
+			const form = Object.fromEntries(new URLSearchParams(body.toString()));
+			state.tokenForms.push(form);
 			return send(response, 200, {
 				access_token: accessToken,
 				expires_in: 3600,
 				token_type: "Bearer",
+				...(form.grant_type === "authorization_code"
+					? { refresh_token: MOCK_REFRESH_TOKEN }
+					: {}),
 			});
+		}
+		if (route === "POST /revoke") {
+			const token = new URLSearchParams(body.toString()).get("token");
+			state.revoked.push(token);
+			return send(response, 200, {});
 		}
 		if (route === "GET /youtube/v3/channels") {
 			state.channelRequests += 1;
