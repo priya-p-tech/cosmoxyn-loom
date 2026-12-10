@@ -525,3 +525,239 @@ fn create_video_is_idempotent_on_retry() {
         assert_eq!(server.count("POST", "/api/videos"), 3);
     });
 }
+
+#[test]
+fn unknown_fields_and_missing_optionals_still_parse() {
+    rt().block_on(async {
+        let mock = MockHttp::start(|request| match request.path() {
+            "/api/videos" => Reply::json(
+                200,
+                json!({
+                    "items": [{
+                        "id": "abcdefgh12345678",
+                        "title": "No watch link",
+                        "durationSec": 0,
+                        "owner": { "id": "u", "email": "a@cosmoxyn.com", "avatarColor": "red" },
+                        "isOwner": false,
+                        "hasTranscript": false,
+                        "commentCount": 0,
+                        "createdAt": "2026-12-10T09:20:11.000Z",
+                        "futureField": { "nested": [1, 2, 3] }
+                    }],
+                    "total": 1
+                }),
+            ),
+            _ => Reply::json(
+                200,
+                json!({
+                    "items": [{
+                        "id": "c1",
+                        "body": "bare",
+                        "createdAt": "2026-12-10T09:20:11.000Z",
+                        "reactions": []
+                    }],
+                    "hasMore": false
+                }),
+            ),
+        })
+        .await;
+        let api = api(&mock.url);
+        let page = api.list_videos(&ListQuery::default()).await.unwrap();
+        assert_eq!(page.next_cursor, None);
+        assert_eq!(page.items.len(), 1);
+        let video = &page.items[0];
+        assert_eq!(video.watch_url, format!("{}/v/abcdefgh12345678", mock.url));
+        assert_eq!(video.owner.name, None);
+        assert_eq!(video.owner.display_name(), "a@cosmoxyn.com");
+        assert_eq!(video.transcript, None);
+
+        let comments = api.list_comments("abcdefgh12345678").await.unwrap();
+        assert_eq!(comments.len(), 1);
+        let comment = &comments[0];
+        assert_eq!(comment.parent_id, None);
+        assert_eq!(comment.time_sec, None);
+        assert_eq!(comment.author, None);
+        assert!(!comment.deleted);
+    });
+}
+
+#[test]
+fn a_watch_url_is_kept_only_when_it_points_at_the_same_video() {
+    rt().block_on(async {
+        let items = json!([
+            { "id": "kept000000000001", "watchUrl": "https://loom.cosmoxyn.com/v/kept000000000001" },
+            { "id": "other00000000002", "watchUrl": "https://loom.cosmoxyn.com/v/someone-else" },
+            { "id": "script0000000003", "watchUrl": "javascript:alert(1)//v/script0000000003" },
+            { "id": "ytlink0000000004", "watchUrl": "https://youtu.be/dQw4w9WgXcQ" },
+            { "id": "empty00000000005", "watchUrl": "" }
+        ]);
+        let items: Vec<Value> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let mut video = fixture(VIDEO);
+                video["id"] = item["id"].clone();
+                video["watchUrl"] = item["watchUrl"].clone();
+                video
+            })
+            .collect();
+        let mock = MockHttp::start(move |_| {
+            Reply::json(200, json!({ "items": items.clone(), "nextCursor": null }))
+        })
+        .await;
+        let page = api(&mock.url)
+            .list_videos(&ListQuery::default())
+            .await
+            .unwrap();
+        let urls: Vec<&str> = page
+            .items
+            .iter()
+            .map(|video| video.watch_url.as_str())
+            .collect();
+        assert_eq!(urls[0], "https://loom.cosmoxyn.com/v/kept000000000001");
+        for (index, id) in [
+            (1, "other00000000002"),
+            (2, "script0000000003"),
+            (3, "ytlink0000000004"),
+            (4, "empty00000000005"),
+        ] {
+            assert_eq!(urls[index], format!("{}/v/{id}", mock.url));
+        }
+        assert!(urls.iter().all(|url| !url.contains("youtu")));
+    });
+}
+
+#[test]
+fn ids_are_escaped_as_one_path_segment() {
+    rt().block_on(async {
+        let mock = MockHttp::start(|_| Reply::json(200, json!({ "items": [] }))).await;
+        let api = api(&mock.url);
+        assert!(api.list_comments("a b?c#d").await.unwrap().is_empty());
+        assert!(api.list_comments("../me").await.unwrap().is_empty());
+        let targets: Vec<String> = mock
+            .requests()
+            .iter()
+            .map(|request| request.target.clone())
+            .collect();
+        assert_eq!(
+            targets,
+            vec![
+                "/api/videos/a%20b%3Fc%23d/comments".to_string(),
+                "/api/videos/..%2Fme/comments".to_string(),
+            ]
+        );
+        assert_eq!(api.delete_video("").await, Err(TeamApiError::NotFound));
+        assert_eq!(api.list_comments("").await, Err(TeamApiError::NotFound));
+        assert_eq!(mock.requests().len(), 2);
+    });
+}
+
+#[test]
+fn redirects_are_not_followed_and_the_key_stays_home() {
+    rt().block_on(async {
+        let elsewhere = MockHttp::start(|_| Reply::json(200, json!({ "items": [] }))).await;
+        let target = format!("{}/api/videos/x/comments", elsewhere.url);
+        let mock = MockHttp::start(move |_| Reply::status(302).header("Location", &target)).await;
+        assert_eq!(
+            api(&mock.url).list_comments("x").await,
+            Err(TeamApiError::Server(302, String::new()))
+        );
+        assert_eq!(mock.requests().len(), 1);
+        assert!(elsewhere.requests().is_empty());
+    });
+}
+
+#[test]
+fn client_errors_are_answered_once_without_retry() {
+    rt().block_on(async {
+        let mock = MockHttp::start(|request| match request.path() {
+            "/api/videos/s413" => Reply::json(413, json!({ "error": "payload_too_large" })),
+            "/api/videos/s422" => Reply::json(
+                422,
+                json!({ "error": "invalid_request", "message": "  Too long  " }),
+            ),
+            "/api/videos/s429" => Reply::json(429, json!({ "error": "rate_limited" })),
+            "/api/videos/s404/comments" => Reply::json(404, json!({ "error": "not_found" })),
+            "/api/videos/s500" => Reply::json(500, json!({ "error": "internal" })),
+            "/api/videos/long" => Reply::json(400, json!({ "message": "x".repeat(1_000) })),
+            _ => Reply::status(500),
+        })
+        .await;
+        let api = api(&mock.url);
+        assert_eq!(
+            api.get_video("s413").await,
+            Err(TeamApiError::Validation("payload_too_large".into()))
+        );
+        assert_eq!(
+            api.get_video("s422").await,
+            Err(TeamApiError::Validation("Too long".into()))
+        );
+        assert_eq!(api.get_video("s429").await, Err(TeamApiError::RateLimited));
+        assert_eq!(api.list_comments("s404").await, Err(TeamApiError::NotFound));
+        assert_eq!(
+            api.get_video("s500").await,
+            Err(TeamApiError::Server(500, "internal".into()))
+        );
+        assert_eq!(
+            api.get_video("long").await,
+            Err(TeamApiError::Validation("x".repeat(300)))
+        );
+        for path in [
+            "/api/videos/s413",
+            "/api/videos/s422",
+            "/api/videos/s429",
+            "/api/videos/s404/comments",
+            "/api/videos/s500",
+            "/api/videos/long",
+        ] {
+            assert_eq!(
+                mock.requests()
+                    .iter()
+                    .filter(|request| request.path() == path)
+                    .count(),
+                1,
+                "{path}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_reply_that_hangs_past_the_request_timeout_is_retried_for_reads() {
+    rt().block_on(async {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let mock = MockHttp::start(move |_| match counter.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::Hang,
+            _ => Reply::json(200, fixture(COMMENT_LIST)),
+        })
+        .await;
+        let listed = api(&mock.url).list_comments(FIRST_ID).await.unwrap();
+        assert_eq!(listed, comments());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn every_list_request_asks_for_one_page_of_fifty() {
+    rt().block_on(async {
+        let mock =
+            MockHttp::start(|_| Reply::json(200, json!({ "items": [], "nextCursor": null }))).await;
+        let api = api(&mock.url);
+        api.list_videos(&ListQuery {
+            q: Some("demo".into()),
+            owner_me: true,
+            cursor: Some("c&d=1".into()),
+        })
+        .await
+        .unwrap();
+        let request = &mock.requests()[0];
+        assert_eq!(request.query("q").as_deref(), Some("demo"));
+        assert_eq!(request.query("owner").as_deref(), Some("me"));
+        assert_eq!(request.query("cursor").as_deref(), Some("c&d=1"));
+        assert_eq!(request.query("limit").as_deref(), Some("50"));
+        assert_eq!(request.query("d"), None);
+        assert_eq!(request.header("accept"), Some("application/json"));
+    });
+}

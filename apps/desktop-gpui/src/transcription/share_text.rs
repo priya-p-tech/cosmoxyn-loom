@@ -298,4 +298,77 @@ mod tests {
         assert_eq!(transcript.text, "saved line");
         assert_eq!(transcript.lines[0].start_sec, 0.25);
     }
+
+    #[test]
+    fn equal_start_times_keep_their_saved_order() {
+        let transcript = share_transcript(&project(
+            vec![
+                source("b", 2.0, 3.0, "later"),
+                source("x", 1.0, 1.5, "first said"),
+                source("y", 1.0, 2.0, "then this"),
+            ],
+            None,
+        ))
+        .unwrap();
+        assert_eq!(transcript.text, "first said\nthen this\nlater");
+    }
+
+    #[test]
+    fn a_line_that_lands_exactly_on_the_limit_is_kept() {
+        let half = MAX_TRANSCRIPT_CHARS / 2;
+        let transcript = share_transcript(&project(
+            vec![
+                source("a", 0.0, 1.0, &"a".repeat(half)),
+                source("b", 1.0, 2.0, &"b".repeat(half - 1)),
+                source("c", 2.0, 3.0, "c"),
+            ],
+            None,
+        ))
+        .unwrap();
+        assert_eq!(transcript.lines.len(), 2);
+        assert_eq!(transcript.text.chars().count(), MAX_TRANSCRIPT_CHARS);
+    }
+
+    #[test]
+    fn once_a_line_overflows_every_later_line_is_dropped() {
+        let transcript = share_transcript(&project(
+            vec![
+                source("a", 0.0, 1.0, &"a".repeat(MAX_TRANSCRIPT_CHARS - 10)),
+                source("b", 1.0, 2.0, &"b".repeat(20)),
+                source("c", 2.0, 3.0, "c"),
+            ],
+            None,
+        ))
+        .unwrap();
+        assert_eq!(transcript.lines.len(), 1);
+        assert!(!transcript.text.contains('c'));
+    }
+
+    #[test]
+    fn unicode_spaces_collapse_and_times_are_kept_exactly() {
+        let transcript = share_transcript(&project(
+            Vec::new(),
+            Some(vec![track(
+                "a",
+                1.234_567,
+                2.5,
+                "\u{00A0}नमस्ते\u{2003}\u{3000}दुनिया\r\n",
+            )]),
+        ))
+        .unwrap();
+        assert_eq!(transcript.text, "नमस्ते दुनिया");
+        assert_eq!(transcript.lines[0].start_sec, 1.234_567);
+        assert_eq!(transcript.lines[0].end_sec, 2.5);
+    }
+
+    #[test]
+    fn an_unreadable_project_gives_none() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("project-config.json"), "{not json").unwrap();
+        assert_eq!(share_transcript_for_project(dir.path()), None);
+        assert_eq!(
+            share_transcript_for_project(&dir.path().join("missing")),
+            None
+        );
+    }
 }

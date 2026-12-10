@@ -1240,6 +1240,25 @@ mod tests {
     }
 
     #[test]
+    fn cycling_from_any_mode_never_reaches_a_hidden_instant() {
+        use super::{Mode, next_mode};
+        for start in Mode::ALL {
+            let mut mode = start;
+            for _ in 0..6 {
+                mode = next_mode(mode, false);
+                assert_ne!(mode, Mode::Instant);
+            }
+        }
+        let mut seen = Vec::new();
+        let mut mode = Mode::Studio;
+        for _ in 0..3 {
+            mode = next_mode(mode, true);
+            seen.push(mode);
+        }
+        assert_eq!(seen, vec![Mode::Instant, Mode::Screenshot, Mode::Studio]);
+    }
+
+    #[test]
     fn the_manager_is_only_kept_while_a_shortcut_is_registered() {
         use super::{Code, HotKey, HotkeyAction, Hotkeys, Modifiers};
 

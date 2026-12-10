@@ -7936,4 +7936,21 @@ mod instant_mode_tests {
         assert_eq!(stored_mode(None, true), Mode::Instant);
         assert_eq!(stored_mode(Some("instant"), true), Mode::Instant);
     }
+
+    #[test]
+    fn a_store_left_on_instant_by_cap_opens_in_studio() {
+        let _store = crate::loom_mock::TempStore::signed_out();
+        assert_eq!(Mode::from_store(), Mode::Studio);
+        for (slug, expected) in [
+            ("instant", Mode::Studio),
+            ("studio", Mode::Studio),
+            ("screenshot", Mode::Screenshot),
+        ] {
+            assert!(crate::store::set_store_value(
+                crate::store::RECORDING_SETTINGS,
+                serde_json::json!({ "mode": slug })
+            ));
+            assert_eq!(Mode::from_store(), expected, "{slug}");
+        }
+    }
 }

@@ -164,6 +164,12 @@ fn the_client_comes_from_the_signed_in_store() {
         Err(TeamApiError::SignedOut)
     ));
     drop(store);
+    let store = TempStore::signed_in("http://127.0.0.1:9/", "   ", "user-1");
+    assert!(matches!(
+        team_api(WakePolicy::FAST),
+        Err(TeamApiError::SignedOut)
+    ));
+    drop(store);
     let _store = TempStore::signed_in("http://127.0.0.1:9/", "key-1", "user-1");
     assert!(team_api(WakePolicy::FAST).is_ok());
 }
@@ -173,6 +179,24 @@ struct Server {
     deleted: Vec<String>,
     list_status: Option<u16>,
     list_delay: Option<Duration>,
+    slow_query: Option<(String, Duration)>,
+    search_pages: bool,
+    comments_status: Option<u16>,
+    extra_comments: Vec<Value>,
+}
+
+fn first_cursor() -> String {
+    json_fixture(VIDEO_LIST)["nextCursor"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn cursor_for(q: Option<&str>) -> String {
+    match q {
+        None => first_cursor(),
+        Some(q) => format!("search:{q}"),
+    }
 }
 
 fn second_page() -> Value {
@@ -186,59 +210,83 @@ fn second_page() -> Value {
     list
 }
 
+fn list_reply(server: &Server, request: &Request) -> Reply {
+    if let Some(status) = server.list_status {
+        return Reply::json(status, json!({ "error": "internal" }));
+    }
+    let q = request.query("q");
+    let mut list = match request.query("cursor") {
+        None => {
+            let mut list = json_fixture(VIDEO_LIST);
+            list["nextCursor"] = if q.is_none() || server.search_pages {
+                json!(cursor_for(q.as_deref()))
+            } else {
+                Value::Null
+            };
+            list
+        }
+        Some(cursor) if cursor == cursor_for(q.as_deref()) => second_page(),
+        Some(_) => return Reply::json(400, json!({ "error": "invalid_cursor" })),
+    };
+    if let Some(items) = list["items"].as_array_mut() {
+        items.retain(|item| {
+            let title = item["title"].as_str().unwrap().to_lowercase();
+            q.as_deref()
+                .is_none_or(|q| title.contains(&q.to_lowercase()))
+                && !server.deleted.iter().any(|id| item["id"] == id.as_str())
+        });
+    }
+    let reply = Reply::json(200, list);
+    match (&server.slow_query, server.list_delay) {
+        (Some((slow, delay)), _) if q.as_deref() == Some(slow.as_str()) => {
+            Reply::Delay(*delay, Box::new(reply))
+        }
+        (_, Some(delay)) => Reply::Delay(delay, Box::new(reply)),
+        _ => reply,
+    }
+}
+
+fn comments_reply(server: &Server, id: &str) -> Reply {
+    if let Some(status) = server.comments_status {
+        return Reply::json(status, json!({ "error": "internal" }));
+    }
+    if id != MINE {
+        return Reply::json(200, json!({ "items": [] }));
+    }
+    let mut list = json_fixture(COMMENT_LIST);
+    if let Some(items) = list["items"].as_array_mut() {
+        items.extend(server.extra_comments.iter().cloned());
+    }
+    Reply::json(200, list)
+}
+
 fn team_server(server: &Mutex<Server>, request: &Request) -> Reply {
     let mut server = server.lock().unwrap();
     if request.bearer() != Some("loom-key") {
         return Reply::json(401, json!({ "error": "unauthorized" }));
     }
     let path = request.path().to_string();
-    match (request.method.as_str(), path.as_str()) {
-        ("GET", "/api/videos") => {
-            if let Some(status) = server.list_status {
-                return Reply::json(status, json!({ "error": "internal" }));
-            }
-            let mut list = if request.query("cursor").is_some() {
-                second_page()
-            } else {
-                json_fixture(VIDEO_LIST)
-            };
-            if let Some(q) = request.query("q") {
-                list["items"] = Value::Array(
-                    list["items"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|item| {
-                            item["title"]
-                                .as_str()
-                                .unwrap()
-                                .to_lowercase()
-                                .contains(&q.to_lowercase())
-                        })
-                        .cloned()
-                        .collect(),
-                );
-                list["nextCursor"] = Value::Null;
-            }
-            let deleted = server.deleted.clone();
-            if let Some(items) = list["items"].as_array_mut() {
-                items.retain(|item| !deleted.iter().any(|id| item["id"] == id.as_str()));
-            }
-            match server.list_delay {
-                Some(delay) => Reply::Delay(delay, Box::new(Reply::json(200, list))),
-                None => Reply::json(200, list),
-            }
-        }
-        ("GET", "/api/videos/Q2xk3_9aZtLm0PqR") => Reply::json(200, json_fixture(VIDEO_DETAIL)),
-        ("GET", "/api/videos/Q2xk3_9aZtLm0PqR/comments") => {
-            Reply::json(200, json_fixture(COMMENT_LIST))
-        }
-        ("GET", path) if path.ends_with("/comments") => Reply::json(200, json!({ "items": [] })),
-        ("DELETE", "/api/videos/Q2xk3_9aZtLm0PqR") => {
+    if request.method == "GET" && path == "/api/videos" {
+        return list_reply(&server, request);
+    }
+    let Some(rest) = path.strip_prefix("/api/videos/") else {
+        return Reply::json(404, json!({ "error": "not_found" }));
+    };
+    let (id, comments) = match rest.strip_suffix("/comments") {
+        Some(id) => (id, true),
+        None => (rest, false),
+    };
+    if server.deleted.iter().any(|gone| gone == id) {
+        return Reply::json(404, json!({ "error": "not_found" }));
+    }
+    match (request.method.as_str(), comments, id) {
+        ("GET", true, id) => comments_reply(&server, id),
+        ("GET", false, MINE) => Reply::json(200, json_fixture(VIDEO_DETAIL)),
+        ("DELETE", false, MINE) => {
             server.deleted.push(MINE.into());
             Reply::status(204)
         }
-        ("DELETE", _) => Reply::json(403, json!({ "error": "forbidden" })),
+        ("DELETE", ..) => Reply::json(403, json!({ "error": "forbidden" })),
         _ => Reply::json(404, json!({ "error": "not_found" })),
     }
 }
@@ -568,11 +616,15 @@ fn comments_load_in_time_order_and_open_the_watch_page_at_their_moment(
         settings.team_videos_toggle(THEIRS, window, cx);
         settings.team_videos_toggle(MINE, window, cx);
     });
-    cx.run_until_parked();
+    comments_settled(&settings, cx, MINE);
     assert_eq!(
         fixture
             .mock()
             .count("GET", "/api/videos/Q2xk3_9aZtLm0PqR/comments"),
+        2
+    );
+    assert_eq!(
+        exact_count(&fixture, "GET", "/api/videos/Q2xk3_9aZtLm0PqR"),
         1
     );
 }
@@ -763,4 +815,481 @@ fn signing_in_while_the_page_is_open_loads_the_list(cx: &mut gpui::TestAppContex
     });
     assert_eq!(ids(&settings, cx), vec![MINE, THEIRS]);
     assert_eq!(fixture.list_requests().len(), 1);
+}
+
+fn use_key(key: &str) {
+    assert!(crate::store::update_store_section("auth", |auth| {
+        auth.insert("secret".into(), json!({ "api_key": key }));
+        true
+    }));
+}
+
+fn search(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext, text: &str) {
+    let input = read(settings, cx, |state| state.search_input.clone());
+    input.update(cx, |input, cx| input.set_text(text, cx));
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_search_event(&input, &ui::TextInputEvent::Confirmed, window, cx);
+    });
+    run_for(cx, Duration::from_secs(5), |cx| idle(settings, cx));
+}
+
+fn load(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext, load: Load) {
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_load(load, window, cx);
+    });
+    run_for(cx, Duration::from_secs(5), |cx| idle(settings, cx));
+}
+
+fn retry(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext) {
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_retry(window, cx);
+    });
+    run_for(cx, Duration::from_secs(5), |cx| idle(settings, cx));
+}
+
+fn toggle(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext, id: &str) {
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_toggle(id, window, cx);
+    });
+}
+
+fn comments_settled(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext, id: &str) {
+    run_for(cx, Duration::from_secs(5), |cx| {
+        read(settings, cx, |state| {
+            state
+                .details
+                .get(id)
+                .is_none_or(|detail| !detail.comments_loading && detail.comments.is_some())
+        })
+    });
+}
+
+fn needs_sign_in(settings: &Entity<SettingsWindow>, cx: &mut VisualTestContext) -> bool {
+    read(settings, cx, TeamVideosState::needs_sign_in)
+}
+
+fn exact_count(fixture: &Fixture, method: &str, path: &str) -> usize {
+    fixture
+        .mock()
+        .requests()
+        .iter()
+        .filter(|request| request.method == method && request.path() == path)
+        .count()
+}
+
+#[gpui::test]
+fn a_failed_search_drops_the_previous_cursor(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    assert_eq!(
+        read(&settings, cx, |state| state.next_cursor.clone()),
+        Some(first_cursor())
+    );
+
+    fixture.server.lock().unwrap().list_status = Some(429);
+    search(&settings, cx, "export");
+    assert_eq!(
+        read(&settings, cx, |state| state.error.clone()),
+        Some((Load::First, TeamApiError::RateLimited))
+    );
+    assert_eq!(read(&settings, cx, |state| state.next_cursor.clone()), None);
+    assert!(ids(&settings, cx).is_empty());
+    assert!(read(&settings, cx, |state| state.expanded.is_none()
+        && state.details.is_empty()));
+    renders(&settings, cx);
+
+    fixture.server.lock().unwrap().list_status = None;
+    load(&settings, cx, Load::More);
+    assert!(
+        fixture
+            .list_requests()
+            .iter()
+            .all(|request| { request.query("cursor").is_none() || request.query("q").is_none() })
+    );
+    assert_eq!(fixture.list_requests().len(), 2);
+
+    retry(&settings, cx);
+    let requests = fixture.list_requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].query("q").as_deref(), Some("export"));
+    assert_eq!(requests[2].query("cursor"), None);
+    assert_eq!(ids(&settings, cx), vec![THEIRS]);
+    assert_eq!(read(&settings, cx, |state| state.error.clone()), None);
+}
+
+#[gpui::test]
+fn a_failed_refresh_of_the_same_search_keeps_the_list_and_its_cursor(
+    cx: &mut gpui::TestAppContext,
+) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    fixture.server.lock().unwrap().list_status = Some(500);
+    load(&settings, cx, Load::First);
+    assert_eq!(
+        read(&settings, cx, |state| state.error.clone()),
+        Some((Load::First, TeamApiError::Server(500, "internal".into())))
+    );
+    assert_eq!(ids(&settings, cx), vec![MINE, THEIRS]);
+    assert_eq!(
+        read(&settings, cx, |state| state.next_cursor.clone()),
+        Some(first_cursor())
+    );
+
+    fixture.server.lock().unwrap().list_status = None;
+    load(&settings, cx, Load::More);
+    assert_eq!(ids(&settings, cx), vec![MINE, THEIRS, OLDER]);
+    let requests = fixture.list_requests();
+    assert_eq!(requests[2].query("cursor"), Some(first_cursor()));
+    assert_eq!(requests[2].query("q"), None);
+    assert_eq!(read(&settings, cx, |state| state.error.clone()), None);
+}
+
+#[gpui::test]
+fn load_more_after_a_search_sends_that_search_with_its_cursor(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    fixture.server.lock().unwrap().search_pages = true;
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    search(&settings, cx, "  E ");
+    assert_eq!(ids(&settings, cx), vec![MINE, THEIRS]);
+    assert_eq!(
+        read(&settings, cx, |state| state.next_cursor.clone()),
+        Some(cursor_for(Some("E")))
+    );
+    load(&settings, cx, Load::More);
+    assert_eq!(ids(&settings, cx), vec![MINE, THEIRS, OLDER]);
+    let requests = fixture.list_requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].query("q").as_deref(), Some("E"));
+    assert_eq!(requests[2].query("cursor"), Some(cursor_for(Some("E"))));
+    assert_eq!(read(&settings, cx, |state| state.error.clone()), None);
+}
+
+#[gpui::test]
+fn a_late_answer_to_an_old_search_never_replaces_the_new_one(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    fixture.server.lock().unwrap().slow_query = Some(("slow".into(), Duration::from_millis(500)));
+    let (settings, cx) = fixture.open(cx);
+    settings.update_in(cx, |settings, _window, _cx| {
+        settings.team_videos.wake = WakePolicy {
+            request_timeout: Duration::from_secs(5),
+            ..WakePolicy::FAST
+        };
+    });
+    show(&settings, cx);
+    let input = read(&settings, cx, |state| state.search_input.clone());
+    input.update(cx, |input, cx| input.set_text("slow", cx));
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_search_event(&input, &ui::TextInputEvent::Confirmed, window, cx);
+    });
+    run_for(cx, Duration::from_secs(2), |_| {
+        fixture.list_requests().len() == 2
+    });
+    search(&settings, cx, "flow");
+    assert_eq!(ids(&settings, cx), vec![MINE]);
+    run_for(cx, Duration::from_millis(800), |_| false);
+    assert_eq!(ids(&settings, cx), vec![MINE]);
+    assert_eq!(read(&settings, cx, |state| state.query.clone()), "flow");
+    assert!(read(&settings, cx, |state| state.error.is_none()
+        && state.load == Load::Idle
+        && state.loaded));
+}
+
+#[gpui::test]
+fn the_same_search_is_not_sent_twice_and_long_text_is_cut(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    search(&settings, cx, "   ");
+    assert_eq!(fixture.list_requests().len(), 1);
+    let long = "é".repeat(150);
+    search(&settings, cx, &long);
+    search(&settings, cx, &format!("  {long}"));
+    let requests = fixture.list_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].query("q"), Some("é".repeat(100)));
+    assert!(ids(&settings, cx).is_empty());
+    assert!(read(&settings, cx, |state| state.loaded
+        && state.next_cursor.is_none()));
+    renders(&settings, cx);
+}
+
+#[gpui::test]
+fn load_more_sends_nothing_without_a_cursor_or_while_loading(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    fixture.server.lock().unwrap().list_delay = Some(Duration::from_millis(150));
+    let (settings, cx) = fixture.open(cx);
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos.wake = WakePolicy {
+            request_timeout: Duration::from_secs(5),
+            ..WakePolicy::FAST
+        };
+        settings.team_videos_shown(window, cx);
+        settings.team_videos_load(Load::More, window, cx);
+        settings.team_videos_load(Load::Idle, window, cx);
+    });
+    run_for(cx, Duration::from_secs(5), |cx| idle(&settings, cx));
+    assert_eq!(fixture.list_requests().len(), 1);
+    search(&settings, cx, "flow");
+    assert_eq!(read(&settings, cx, |state| state.next_cursor.clone()), None);
+    load(&settings, cx, Load::More);
+    assert_eq!(fixture.list_requests().len(), 2);
+}
+
+#[gpui::test]
+fn a_revoked_key_offers_sign_in_instead_of_retry(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    use_key("revoked");
+    show(&settings, cx);
+    assert_eq!(
+        read(&settings, cx, |state| state.error.clone()),
+        Some((Load::First, TeamApiError::SignedOut))
+    );
+    assert!(needs_sign_in(&settings, cx));
+    assert!(ids(&settings, cx).is_empty());
+    renders(&settings, cx);
+
+    retry(&settings, cx);
+    search(&settings, cx, "demo");
+    assert_eq!(fixture.list_requests().len(), 1);
+
+    use_key("loom-key");
+    let sign_in = cx.update(|_window, cx| SignIn::global(cx));
+    sign_in.update(cx, |_, cx| {
+        cx.emit(SignInEvent::Finished {
+            origin: crate::sign_in::SignInOrigin::Settings,
+            outcome: SignInOutcome::SignedIn,
+        });
+    });
+    run_for(cx, Duration::from_secs(5), |cx| {
+        ids(&settings, cx).len() == 2
+    });
+    assert!(!needs_sign_in(&settings, cx));
+    assert_eq!(read(&settings, cx, |state| state.error.clone()), None);
+}
+
+#[gpui::test]
+fn a_401_on_comments_switches_the_page_to_sign_in(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    assert!(!needs_sign_in(&settings, cx));
+    use_key("revoked");
+    toggle(&settings, cx, MINE);
+    run_for(cx, Duration::from_secs(5), |cx| {
+        needs_sign_in(&settings, cx)
+    });
+    assert!(needs_sign_in(&settings, cx));
+    assert!(ids(&settings, cx).is_empty());
+    assert!(read(&settings, cx, |state| state.expanded.is_none()
+        && state.details.is_empty()
+        && state.next_cursor.is_none()));
+    run_for(cx, Duration::from_millis(100), |_| false);
+    assert!(needs_sign_in(&settings, cx));
+    renders(&settings, cx);
+}
+
+#[gpui::test]
+fn a_401_on_delete_switches_the_page_to_sign_in(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    use_key("revoked");
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_delete_confirmed(MINE, window, cx);
+    });
+    run_for(cx, Duration::from_secs(5), |cx| {
+        needs_sign_in(&settings, cx)
+    });
+    assert!(needs_sign_in(&settings, cx));
+    assert!(read(&settings, cx, |state| state.deleting.is_empty()
+        && state.action_error.is_none()
+        && state.items.is_empty()));
+}
+
+#[gpui::test]
+fn signing_out_elsewhere_then_retry_sends_nothing(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    assert!(crate::store::set_store_value("auth", json!({})));
+    assert!(needs_sign_in(&settings, cx));
+    retry(&settings, cx);
+    load(&settings, cx, Load::More);
+    toggle(&settings, cx, MINE);
+    run_for(cx, Duration::from_millis(100), |_| false);
+    assert_eq!(fixture.mock().requests().len(), 1);
+    renders(&settings, cx);
+}
+
+#[gpui::test]
+fn reopening_a_row_refetches_comments(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    toggle(&settings, cx, MINE);
+    run_for(cx, Duration::from_secs(5), |cx| {
+        read(&settings, cx, |state| {
+            state.details.get(MINE).is_some_and(|detail| {
+                !detail.comments_loading && detail.comments.is_some() && detail.transcript.is_some()
+            })
+        })
+    });
+    let comments_path = format!("/api/videos/{MINE}/comments");
+    let detail_path = format!("/api/videos/{MINE}");
+    assert_eq!(exact_count(&fixture, "GET", &comments_path), 1);
+    toggle(&settings, cx, MINE);
+    assert!(read(&settings, cx, |state| state.expanded.is_none()));
+
+    fixture.server.lock().unwrap().extra_comments.push(json!({
+        "id": "665f1d009b1e8a3f4c2d1a99",
+        "videoId": MINE,
+        "parentId": null,
+        "timeSec": 5,
+        "body": "New from account B",
+        "author": { "id": "b", "email": "b@cosmoxyn.com", "name": "Bea", "pictureUrl": null },
+        "isAuthor": false,
+        "createdAt": "2026-12-10T11:00:00.000Z",
+        "editedAt": null,
+        "deleted": false
+    }));
+    toggle(&settings, cx, MINE);
+    assert!(read(&settings, cx, |state| state
+        .details
+        .get(MINE)
+        .is_some_and(|detail| matches!(detail.comments, Some(Ok(_))))));
+    comments_settled(&settings, cx, MINE);
+    assert_eq!(exact_count(&fixture, "GET", &comments_path), 2);
+    assert_eq!(exact_count(&fixture, "GET", &detail_path), 1);
+    let bodies: Vec<String> = read(&settings, cx, |state| {
+        state.details[MINE]
+            .comments
+            .clone()
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|thread| thread.comment.body)
+            .collect()
+    });
+    assert!(bodies.contains(&"New from account B".to_string()));
+    renders(&settings, cx);
+}
+
+#[gpui::test]
+fn opening_a_row_twice_quickly_sends_one_comments_request(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_toggle(THEIRS, window, cx);
+        settings.team_videos_toggle(THEIRS, window, cx);
+        settings.team_videos_toggle(THEIRS, window, cx);
+    });
+    comments_settled(&settings, cx, THEIRS);
+    assert_eq!(
+        exact_count(&fixture, "GET", &format!("/api/videos/{THEIRS}/comments")),
+        1
+    );
+    assert_eq!(
+        read(&settings, cx, |state| state.expanded.clone()),
+        Some(THEIRS.to_string())
+    );
+}
+
+#[gpui::test]
+fn a_row_deleted_elsewhere_drops_out_when_opened(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_copy(THEIRS, window, cx);
+    });
+    fixture.server.lock().unwrap().deleted.push(THEIRS.into());
+    toggle(&settings, cx, THEIRS);
+    run_for(cx, Duration::from_secs(5), |cx| {
+        ids(&settings, cx).len() == 1
+    });
+    assert_eq!(ids(&settings, cx), vec![MINE]);
+    assert!(read(&settings, cx, |state| state.expanded.is_none()
+        && !state.details.contains_key(THEIRS)
+        && state.copied.is_none()
+        && state.error.is_none()));
+
+    fixture.server.lock().unwrap().deleted.push(MINE.into());
+    toggle(&settings, cx, MINE);
+    run_for(cx, Duration::from_secs(5), |cx| {
+        ids(&settings, cx).is_empty()
+    });
+    assert!(ids(&settings, cx).is_empty());
+    assert!(read(&settings, cx, |state| state.details.is_empty()
+        && state.expanded.is_none()));
+    run_for(cx, Duration::from_millis(100), |_| false);
+    assert!(read(&settings, cx, |state| state.details.is_empty()));
+    renders(&settings, cx);
+}
+
+#[gpui::test]
+fn a_failed_comment_load_can_be_retried_without_refetching_the_transcript(
+    cx: &mut gpui::TestAppContext,
+) {
+    let fixture = Fixture::new(true);
+    fixture.server.lock().unwrap().comments_status = Some(500);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    toggle(&settings, cx, MINE);
+    run_for(cx, Duration::from_secs(5), |cx| {
+        read(&settings, cx, |state| {
+            state.details.get(MINE).is_some_and(|detail| {
+                !detail.comments_loading && detail.comments.is_some() && detail.transcript.is_some()
+            })
+        })
+    });
+    assert_eq!(
+        read(&settings, cx, |state| state.details[MINE].comments.clone()),
+        Some(Err(TeamApiError::Server(500, "internal".into())))
+    );
+    assert_eq!(ids(&settings, cx), vec![MINE, THEIRS]);
+    assert!(read(&settings, cx, |state| state.error.is_none()));
+    renders(&settings, cx);
+
+    fixture.server.lock().unwrap().comments_status = None;
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_load_detail(MINE, window, cx);
+    });
+    comments_settled(&settings, cx, MINE);
+    let threads = read(&settings, cx, |state| state.details[MINE].comments.clone());
+    assert_eq!(threads.map(|threads| threads.map(|t| t.len())), Some(Ok(3)));
+    assert_eq!(
+        exact_count(&fixture, "GET", &format!("/api/videos/{MINE}")),
+        1
+    );
+}
+
+#[gpui::test]
+fn a_second_delete_while_the_first_runs_sends_one_request(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(true);
+    let (settings, cx) = fixture.open(cx);
+    show(&settings, cx);
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_copy(MINE, window, cx);
+        settings.team_videos_delete_confirmed(MINE, window, cx);
+        settings.team_videos_delete_confirmed(MINE, window, cx);
+        assert!(settings.team_videos.deleting.contains(MINE));
+    });
+    run_for(cx, Duration::from_secs(5), |cx| {
+        ids(&settings, cx).len() == 1
+    });
+    assert_eq!(
+        exact_count(&fixture, "DELETE", &format!("/api/videos/{MINE}")),
+        1
+    );
+    assert!(read(&settings, cx, |state| state.copied.is_none()
+        && state.deleting.is_empty()));
+    settings.update_in(cx, |settings, window, cx| {
+        settings.team_videos_delete(MINE, window, cx);
+    });
+    assert!(!cx.has_pending_prompt());
 }

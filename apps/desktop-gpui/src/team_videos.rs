@@ -36,11 +36,13 @@ enum Load {
 struct Detail {
     comments: Option<Result<Vec<Thread>, TeamApiError>>,
     transcript: Option<Result<Option<String>, TeamApiError>>,
+    comments_loading: bool,
 }
 
 pub(crate) struct TeamVideosState {
     search_input: Entity<ui::TextInputState>,
     query: String,
+    items_query: String,
     items: Vec<Video>,
     next_cursor: Option<String>,
     load: Load,
@@ -74,6 +76,7 @@ impl TeamVideosState {
         Self {
             search_input,
             query: String::new(),
+            items_query: String::new(),
             items: Vec::new(),
             next_cursor: None,
             load: Load::Idle,
@@ -100,23 +103,38 @@ impl TeamVideosState {
         self.generation
     }
 
+    fn needs_sign_in(&self) -> bool {
+        matches!(self.error, Some((_, TeamApiError::SignedOut)))
+            || !store::auth_snapshot().signed_in()
+    }
+
+    fn signed_out(&mut self) {
+        self.forget();
+        self.error = Some((Load::First, TeamApiError::SignedOut));
+    }
+
+    fn drop_page(&mut self) {
+        self.items.clear();
+        self.next_cursor = None;
+        self.loaded = false;
+        self.expanded = None;
+        self.details.clear();
+        self.copied = None;
+    }
+
     fn video(&self, id: &str) -> Option<&Video> {
         self.items.iter().find(|video| video.id == id)
     }
 
     fn forget(&mut self) {
         self.next_generation();
-        self.items.clear();
-        self.next_cursor = None;
+        self.drop_page();
+        self.items_query.clear();
         self.load = Load::Idle;
-        self.loaded = false;
         self.waking = false;
         self.waking_timer = None;
         self.error = None;
         self.action_error = None;
-        self.expanded = None;
-        self.details.clear();
-        self.copied = None;
     }
 
     fn remove(&mut self, id: &str) {
@@ -272,6 +290,9 @@ impl SettingsWindow {
     fn team_videos_search(&mut self, raw: &str, window: &mut Window, cx: &mut Context<Self>) {
         let query = search_text(raw);
         let state = &self.team_videos;
+        if state.needs_sign_in() {
+            return;
+        }
         let current = state.loaded || state.load == Load::First;
         if query == state.query && current && state.error.is_none() {
             return;
@@ -286,7 +307,7 @@ impl SettingsWindow {
             Load::Idle => return,
             Load::First => None,
             Load::More => {
-                if state.load != Load::Idle {
+                if state.load != Load::Idle || state.needs_sign_in() {
                     return;
                 }
                 match state.next_cursor.clone() {
@@ -298,8 +319,8 @@ impl SettingsWindow {
         let api = match team_api(state.wake) {
             Ok(api) => api,
             Err(error) => {
-                state.error = Some((load, error));
-                state.load = Load::Idle;
+                state.signed_out();
+                tracing::warn!(code = error.code(), "Team videos list not sent");
                 cx.notify();
                 return;
             }
@@ -326,8 +347,12 @@ impl SettingsWindow {
                 .ok();
             }));
         }
+        let asked = match load {
+            Load::More => state.items_query.clone(),
+            _ => state.query.clone(),
+        };
         let query = ListQuery {
-            q: Some(state.query.clone()),
+            q: Some(asked.clone()),
             owner_me: false,
             cursor,
         };
@@ -366,10 +391,18 @@ impl SettingsWindow {
                             }
                         }
                         state.next_cursor = page.next_cursor;
+                        state.items_query = asked;
                         state.loaded = true;
+                    }
+                    Err(TeamApiError::SignedOut) => {
+                        tracing::warn!("Team videos list refused the key");
+                        state.signed_out();
                     }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "Team videos list failed");
+                        if load == Load::First && asked != state.items_query {
+                            state.drop_page();
+                        }
                         state.error = Some((load, error));
                     }
                 }
@@ -378,6 +411,9 @@ impl SettingsWindow {
     }
 
     fn team_videos_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.team_videos.needs_sign_in() {
+            return;
+        }
         let load = match self.team_videos.error {
             Some((Load::More, _)) => Load::More,
             _ => Load::First,
@@ -401,32 +437,35 @@ impl SettingsWindow {
         let Some(has_transcript) = state.video(id).map(|video| video.has_transcript) else {
             return;
         };
-        let fresh = !state.details.contains_key(id);
-        let detail = state.details.entry(id.to_string()).or_default();
-        let need_comments = fresh || matches!(detail.comments, Some(Err(_)));
-        let need_transcript = fresh || matches!(detail.transcript, Some(Err(_)));
         let api = match team_api(state.wake) {
             Ok(api) => api,
             Err(error) => {
-                detail.comments = Some(Err(error.clone()));
-                detail.transcript = Some(Err(error));
+                tracing::warn!(code = error.code(), "Team video details not sent");
+                state.signed_out();
                 return;
             }
         };
+        let fresh = !state.details.contains_key(id);
+        let detail = state.details.entry(id.to_string()).or_default();
+        let need_comments = !detail.comments_loading;
+        let need_transcript = fresh || matches!(detail.transcript, Some(Err(_)));
         if need_comments {
-            detail.comments = None;
+            detail.comments_loading = true;
+            if matches!(detail.comments, Some(Err(_))) {
+                detail.comments = None;
+            }
             let (api, video_id, id) = (api.clone(), id.to_string(), id.to_string());
             self.spawn_tokio(
                 window,
                 cx,
                 async move { api.list_comments(&video_id).await },
                 move |this, result, _window, _cx| {
-                    if let Err(error) = &result {
-                        tracing::warn!(code = error.code(), "Team video comments failed");
-                    }
                     if let Some(detail) = this.team_videos.details.get_mut(&id) {
-                        detail.comments = Some(result.map(threads));
+                        detail.comments_loading = false;
                     }
+                    this.team_videos_detail_loaded(&id, result.map(threads), |detail, result| {
+                        detail.comments = Some(result);
+                    });
                 },
             );
         }
@@ -447,14 +486,39 @@ impl SettingsWindow {
             cx,
             async move { api.get_video(&video_id).await },
             move |this, result, _window, _cx| {
-                if let Err(error) = &result {
-                    tracing::warn!(code = error.code(), "Team video transcript failed");
-                }
-                if let Some(detail) = this.team_videos.details.get_mut(&id) {
-                    detail.transcript = Some(result.map(|video| video.transcript));
-                }
+                this.team_videos_detail_loaded(
+                    &id,
+                    result.map(|video| video.transcript),
+                    |detail, result| detail.transcript = Some(result),
+                );
             },
         );
+    }
+
+    fn team_videos_detail_loaded<T>(
+        &mut self,
+        id: &str,
+        result: Result<T, TeamApiError>,
+        store: impl FnOnce(&mut Detail, Result<T, TeamApiError>),
+    ) {
+        let state = &mut self.team_videos;
+        match &result {
+            Err(TeamApiError::SignedOut) => {
+                tracing::warn!("Team video details refused the key");
+                state.signed_out();
+                return;
+            }
+            Err(TeamApiError::NotFound) => {
+                tracing::info!("Team video was deleted elsewhere");
+                state.remove(id);
+                return;
+            }
+            Err(error) => tracing::warn!(code = error.code(), "Team video details failed"),
+            Ok(_) => {}
+        }
+        if let Some(detail) = state.details.get_mut(id) {
+            store(detail, result);
+        }
     }
 
     fn team_videos_open(&mut self, url: &str, cx: &mut Context<Self>) {
@@ -527,8 +591,9 @@ impl SettingsWindow {
         let api = match team_api(state.wake) {
             Ok(api) => api,
             Err(error) => {
+                tracing::warn!(code = error.code(), "Team video delete not sent");
                 state.deleting.remove(id);
-                state.action_error = Some(error);
+                state.signed_out();
                 cx.notify();
                 return;
             }
@@ -547,6 +612,10 @@ impl SettingsWindow {
                         tracing::info!("Team video deleted");
                         state.remove(&id);
                     }
+                    Err(TeamApiError::SignedOut) => {
+                        tracing::warn!("Team video delete refused the key");
+                        state.signed_out();
+                    }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "Team video delete failed");
                         state.action_error = Some(error);
@@ -561,7 +630,7 @@ impl SettingsWindow {
         self.team_videos.search_input.update(cx, |input, _| {
             input.set_placeholder(tr::loom::team_videos::search())
         });
-        if !store::auth_snapshot().signed_in() {
+        if self.team_videos.needs_sign_in() {
             return vec![
                 self.section(
                     tr::loom::team_videos::title(),
