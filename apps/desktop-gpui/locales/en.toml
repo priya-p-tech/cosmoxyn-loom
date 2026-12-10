@@ -3367,3 +3367,31 @@ connect_youtube = "Connect YouTube"
 sign_in = "Sign in to finish sharing"
 
 # --- W14: [loom.team_videos] [loom.team_api.error] ---
+[loom.team_videos]
+title = "Team videos"
+description = "Everything your team has shared."
+search = "Search titles and transcripts"
+empty = "No videos yet."
+empty_matching = "No videos match."
+waking = "Waking the server…"
+load_more = "Load more"
+open = "Open"
+copy_link = "Copy link"
+copied = "Copied"
+comments = "Comments"
+no_comments = "No comments yet."
+comment_deleted = "Comment deleted"
+transcript = "Transcript"
+no_transcript = "No transcript."
+open_watch_page = "Open watch page"
+delete = "Delete"
+delete_confirm = "Delete this video from Team videos? The YouTube video stays on your channel."
+retry = "Retry"
+
+[loom.team_api.error]
+signed_out = "Signed out. Sign in again."
+forbidden = "You can only change your own videos."
+not_found = "This video was deleted."
+rate_limited = "Too many requests. Wait a minute."
+server = { text = "The server had a problem ({status}).", context = "The status is an HTTP status number such as 500, or the short code bad_reply." }
+network = "Can't reach the server."
