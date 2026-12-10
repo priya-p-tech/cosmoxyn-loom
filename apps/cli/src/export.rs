@@ -316,6 +316,8 @@ enum ExportProgressMessage<'a> {
     FileFailed {
         path: &'a std::path::Path,
         error: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<&'static str>,
     },
     BatchCompleted {
         succeeded: u32,
@@ -326,6 +328,8 @@ enum ExportProgressMessage<'a> {
     // PascalCase `type` tag stays for back-compat while this terminal field is free to standardize.
     Error {
         error: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<&'static str>,
     },
 }
 
@@ -439,7 +443,10 @@ impl Export {
                 if progress_json || completion_json {
                     let _ = emit_export_message(
                         &stdout,
-                        &ExportProgressMessage::Error { error: &error },
+                        &ExportProgressMessage::Error {
+                            error: &error,
+                            code: crate::export_space::error_code(&error),
+                        },
                     );
                 }
                 Err(error)
@@ -528,6 +535,7 @@ impl Export {
                             &ExportProgressMessage::FileFailed {
                                 path: project,
                                 error: &error,
+                                code: crate::export_space::error_code(&error),
                             },
                         )?;
                     } else {
@@ -568,6 +576,30 @@ impl Export {
         completion_json: bool,
         stdout: &Arc<Mutex<std::io::Stdout>>,
     ) -> Result<(), String> {
+        Self::export_project_with(
+            project_path,
+            output,
+            settings,
+            force_ffmpeg_decoder,
+            progress_json,
+            completion_json,
+            stdout,
+            crate::export_space::system_free_bytes,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn export_project_with(
+        project_path: &Path,
+        output: Option<PathBuf>,
+        settings: CliExportSettings,
+        force_ffmpeg_decoder: bool,
+        progress_json: bool,
+        completion_json: bool,
+        stdout: &Arc<Mutex<std::io::Stdout>>,
+        free_bytes: crate::export_space::FreeBytes,
+    ) -> Result<(), String> {
         ensure_remuxed(project_path.to_path_buf()).await?;
         let meta = RecordingMeta::load_for_project(project_path)
             .map_err(|e| format!("Failed to load recording meta: {e}"))?;
@@ -584,6 +616,13 @@ impl Export {
             .await;
         }
 
+        let planned_output = output.clone().unwrap_or_else(|| meta.output_path());
+        crate::export_space::check_free_space(&planned_output, free_bytes)?;
+        let guard = crate::export_space::OutputGuard::new([
+            planned_output.clone(),
+            planned_output.with_extension(settings.extension()),
+        ]);
+
         let force_ffmpeg_decoder = force_ffmpeg_decoder || settings.force_ffmpeg_decoder();
         let mut builder = ExporterBase::builder(project_path.to_path_buf())
             .with_force_ffmpeg_decoder(force_ffmpeg_decoder);
@@ -596,7 +635,13 @@ impl Export {
             builder = builder.with_config(make_cursor_only_project(meta.project_config()));
         }
 
-        let exporter = settings.prepare(builder).await?;
+        let exporter = match settings.prepare(builder).await {
+            Ok(exporter) => exporter,
+            Err(error) => {
+                guard.discard_partial();
+                return Err(error);
+            }
+        };
         let total_frames = exporter.total_frames(settings.fps());
 
         if progress_json {
@@ -612,7 +657,12 @@ impl Export {
         let rendered = Arc::new(AtomicU32::new(0));
         let progress_stdout = Arc::clone(stdout);
         let progress_rendered = Arc::clone(&rendered);
+        let stop = Arc::new(AtomicBool::new(false));
+        let progress_stop = Arc::clone(&stop);
         let on_progress = move |frame_index: u32| {
+            if progress_stop.load(Ordering::Relaxed) {
+                return false;
+            }
             let count = (frame_index + 1).min(total_frames);
             progress_rendered.store(count, Ordering::Relaxed);
             if progress_json {
@@ -630,7 +680,19 @@ impl Export {
             true
         };
 
-        let output_path = exporter.export(on_progress).await?;
+        let output_path = match crate::export_space::supervise(
+            &planned_output,
+            stop,
+            exporter.export(on_progress),
+        )
+        .await
+        {
+            Ok(path) => path,
+            Err(error) => {
+                guard.discard_partial();
+                return Err(error);
+            }
+        };
 
         // Defense in depth: an export that renders no frames writes an empty (~few hundred byte) file
         // but otherwise "succeeds". An agent must never silently get/upload that, so fail loudly and
@@ -931,22 +993,60 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
         return prepare_instant_output(project_path).await;
     }
 
-    let exporter = settings
+    export_studio_default(
+        project_path,
+        meta.output_path(),
+        settings,
+        crate::export_space::system_free_bytes,
+    )
+    .await
+}
+
+async fn export_studio_default(
+    project_path: PathBuf,
+    planned_output: PathBuf,
+    settings: CliExportSettings,
+    free_bytes: crate::export_space::FreeBytes,
+) -> Result<PathBuf, String> {
+    crate::export_space::check_free_space(&planned_output, free_bytes)?;
+    let guard = crate::export_space::OutputGuard::new([planned_output.clone()]);
+    let exporter = match settings
         .prepare(
             ExporterBase::builder(project_path)
                 .with_force_ffmpeg_decoder(settings.force_ffmpeg_decoder()),
         )
-        .await?;
+        .await
+    {
+        Ok(exporter) => exporter,
+        Err(error) => {
+            guard.discard_partial();
+            return Err(error);
+        }
+    };
 
     let total_frames = exporter.total_frames(settings.fps());
     let rendered = Arc::new(AtomicU32::new(0));
     let progress_rendered = Arc::clone(&rendered);
+    let stop = Arc::new(AtomicBool::new(false));
+    let progress_stop = Arc::clone(&stop);
     let on_progress = move |frame_index: u32| {
+        if progress_stop.load(Ordering::Relaxed) {
+            return false;
+        }
         progress_rendered.store((frame_index + 1).min(total_frames), Ordering::Relaxed);
         true
     };
 
-    let output_path = exporter.export(on_progress).await?;
+    let output_path =
+        match crate::export_space::supervise(&planned_output, stop, exporter.export(on_progress))
+            .await
+        {
+            Ok(path) => path,
+            Err(error) => {
+                guard.discard_partial();
+                return Err(error);
+            }
+        };
 
     // Same 0-frame guard as Export::run_inner: a recording with missing media renders an empty,
     // unplayable file that otherwise "succeeds", and `cap upload --export` would sign + upload it and
@@ -1086,6 +1186,88 @@ mod tests {
         .save_for_project()
         .unwrap();
         project
+    }
+
+    fn studio_project_without_media() -> tempfile::TempDir {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join("recording-meta.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "pretty_name": "Disk space test",
+                "segments": [{
+                    "display": {"path": "display.mp4", "fps": 30, "start_time": 0.0}
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        project
+    }
+
+    #[tokio::test]
+    async fn export_on_a_nearly_full_disk_fails_with_disk_space_and_writes_nothing() {
+        let project = studio_project_without_media();
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("nested/render.mp4");
+        let error = Export::export_project_with(
+            project.path(),
+            Some(output.clone()),
+            settings_from_flags(&ExportFlags::default()).unwrap(),
+            false,
+            false,
+            false,
+            &Arc::new(Mutex::new(stdout())),
+            |_| Some(300 * 1024 * 1024),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("disk space"), "{error}");
+        assert_eq!(
+            crate::export_space::error_code(&error),
+            Some(crate::export_space::DISK_SPACE_CODE)
+        );
+        assert!(!folder.path().join("nested").exists());
+        assert!(!project.path().join("output").exists());
+    }
+
+    #[tokio::test]
+    async fn upload_render_on_a_nearly_full_disk_fails_with_disk_space_and_writes_nothing() {
+        let project = studio_project_without_media();
+        let output = project.path().join("output/result.mp4");
+        let error = export_studio_default(
+            project.path().to_path_buf(),
+            output.clone(),
+            settings_from_flags(&ExportFlags::default()).unwrap(),
+            |_| Some(1024),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            crate::export_space::error_code(&error),
+            Some(crate::export_space::DISK_SPACE_CODE),
+            "{error}"
+        );
+        assert!(!project.path().join("output").exists());
+    }
+
+    #[test]
+    fn json_errors_carry_a_code_only_when_there_is_one() {
+        assert_eq!(
+            serde_json::to_value(ExportProgressMessage::Error {
+                error: "Not enough disk space",
+                code: Some("disk_space"),
+            })
+            .unwrap(),
+            serde_json::json!({"type": "Error", "error": "Not enough disk space", "code": "disk_space"})
+        );
+        assert_eq!(
+            serde_json::to_value(ExportProgressMessage::Error {
+                error: "decoder failed",
+                code: None,
+            })
+            .unwrap(),
+            serde_json::json!({"type": "Error", "error": "decoder failed"})
+        );
     }
 
     #[tokio::test]

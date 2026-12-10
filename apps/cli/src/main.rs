@@ -11,6 +11,7 @@ mod credentials;
 mod developers;
 mod doctor;
 mod export;
+mod export_space;
 mod file_identity;
 mod guide;
 mod jobs;

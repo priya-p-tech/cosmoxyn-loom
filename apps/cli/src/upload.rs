@@ -174,7 +174,10 @@ impl UploadArgs {
 }
 
 fn error_event(error: &str) -> serde_json::Value {
-    json!({ "error": error })
+    match crate::export_space::error_code(error) {
+        Some(code) => json!({ "error": error, "code": code }),
+        None => json!({ "error": error }),
+    }
 }
 
 fn write_error(error: &str, progress: bool) -> Result<(), String> {
@@ -381,6 +384,21 @@ fn probe_video_meta(path: &Path) -> Result<VideoMeta, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_space_error_carries_its_code() {
+        assert_eq!(
+            error_event("Not enough disk space to export: /tmp has only 0.10 GiB free"),
+            json!({
+                "error": "Not enough disk space to export: /tmp has only 0.10 GiB free",
+                "code": "disk_space"
+            })
+        );
+        assert_eq!(
+            error_event("File not found: a.mp4"),
+            json!({"error": "File not found: a.mp4"})
+        );
+    }
 
     #[test]
     fn short_recording_is_refused() {
