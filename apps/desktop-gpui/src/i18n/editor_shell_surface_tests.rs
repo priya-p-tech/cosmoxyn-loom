@@ -143,19 +143,19 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::clips::error::not_a_project(),
-            "Select a Cap project folder",
+            "Select a Cosmoxyn Loom project folder",
         ),
         (
             tr::editor::clips::error::source_empty(),
-            "Source Cap project has no recording segments",
+            "Source project has no recording segments",
         ),
         (
             tr::editor::clips::error::source_recording(),
-            "Source Cap project is still recording",
+            "Source project is still recording",
         ),
         (
             tr::editor::clips::error::source_unimportable(),
-            "Source Cap project has no importable recording segments",
+            "Source project has no importable recording segments",
         ),
         (
             tr::editor::clips::error::unfinished_target(),
@@ -203,16 +203,12 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::export::back(), "Back to editor"),
         (tr::editor::export::cta::cancel_sign_in(), "Cancel Sign In"),
         (tr::editor::export::cta::clipboard(), "Export to Clipboard"),
-        (
-            tr::editor::export::cta::create_link(),
-            "Create shareable link",
-        ),
+        (tr::editor::export::cta::create_link(), "Share to YouTube"),
         (tr::editor::export::cta::file(), "Export to File"),
-        (tr::editor::export::cta::reupload(), "Reupload to same link"),
         (tr::editor::export::cta::sign_in(), "Sign in to share"),
         (tr::editor::export::destination::clipboard(), "Clipboard"),
         (tr::editor::export::destination::file(), "File"),
-        (tr::editor::export::destination::link(), "Shareable Link"),
+        (tr::editor::export::destination::link(), "YouTube"),
         (tr::editor::export::done::copy_link(), "Copy link"),
         (
             tr::editor::export::done::instant_hint(),
@@ -228,14 +224,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (tr::editor::export::estimate::under_megabyte(), "< 1 MB"),
         (tr::editor::export::estimate::under_second(), "< 1s"),
-        (
-            tr::editor::export::existing_link_description(),
-            "Reupload replaces the video at this link with your latest edit. Everyone with the link will see the updated version.",
-        ),
-        (
-            tr::editor::export::existing_link_title(),
-            "Update your existing link",
-        ),
         (tr::editor::export::failed(), "Export failed"),
         (
             tr::editor::export::generating_preview(),
@@ -310,7 +298,6 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             tr::editor::export::resources::title(),
             "Check export resources",
         ),
-        (tr::editor::export::reupload(), "Reupload"),
         (
             tr::editor::export::reupload_transparent(),
             "Share links require a background without transparency",
@@ -1490,7 +1477,7 @@ fn derived_track_copy_matches_the_sentences_it_replaced() {
 fn editor_shell_messages_format_like_the_code_they_replaced() {
     let error = "disk full".to_string();
     let path = std::path::Path::new("/tmp/Demo.cap");
-    let message = "Source Cap project is still recording".to_string();
+    let message = "Source project is still recording".to_string();
 
     for seconds in [0.25, 0.5, 1.0] {
         assert_eq!(
@@ -1543,7 +1530,7 @@ fn editor_shell_messages_format_like_the_code_they_replaced() {
     );
     assert_eq!(
         tr::editor::clips::error::source_failed(&error),
-        format!("Source Cap project failed: {error}")
+        format!("Source project failed: {error}")
     );
     assert_eq!(
         tr::editor::clips::error::unsupported_video(path.display()),

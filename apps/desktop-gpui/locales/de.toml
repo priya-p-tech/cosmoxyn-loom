@@ -740,12 +740,12 @@ add_condition = "Bedingung hinzufügen"
 auto_name_empty = "Automatisierung: {trigger}"
 browse = "Durchsuchen"
 check_compatibility = "Kompatibilität prüfen"
-compatibility_checked = "Kompatibilität geprüft: Diese Automatisierung läuft noch nicht in Cosmoxyn Loom. Gespeicherte Regeln bleiben für die Cap-CLI verfügbar. Es wurden keine Aktionen ausgeführt."
+compatibility_checked = "Kompatibilität geprüft: Diese Automatisierung läuft noch nicht in Cosmoxyn Loom. Gespeicherte Regeln bleiben für das Befehlszeilentool verfügbar. Es wurden keine Aktionen ausgeführt."
 condition_never_matches = "Diese Bedingung trifft beim gewählten Auslöser nie zu."
 copy_link = "Link in die Zwischenablage kopieren"
-dangerous = "In der Cap-CLI führt diese Automatisierung Befehle aus oder sendet Netzwerkanfragen mit Ihren Berechtigungen. Verwenden Sie nur Werte, denen Sie vertrauen."
+dangerous = "Im Befehlszeilentool führt diese Automatisierung Befehle aus oder sendet Netzwerkanfragen mit Ihren Berechtigungen. Verwenden Sie nur Werte, denen Sie vertrauen."
 delete = "Löschen"
-description = "Regeln werden mit der Cap-CLI geteilt. Cosmoxyn Loom speichert diese Regeln, führt Automatisierungen aber noch nicht aus."
+description = "Regeln werden mit dem Befehlszeilentool geteilt. Cosmoxyn Loom speichert diese Regeln, führt Automatisierungen aber noch nicht aus."
 empty_description = "Wählen Sie unten eine Vorlage, um mit einem Klick zu starten, oder erstellen Sie Ihre eigene von Grund auf."
 empty_title = "Noch keine Automatisierungen"
 enabled = "Aktiviert"
@@ -1083,10 +1083,6 @@ instant = "Instant"
 screenshot = "Bildschirmfoto"
 studio = "Studio"
 
-[main.plan]
-commercial = "Kommerziell"
-personal = "Privat"
-
 [main.recording]
 cancel = "Aufnahme abbrechen"
 paused_notice = "Aufnahme pausiert. Cosmoxyn Loom wird vor dem Fortsetzen ausgeblendet."
@@ -1312,7 +1308,7 @@ skip = "Tour überspringen"
 start = "Cosmoxyn Loom verwenden"
 
 [onboarding.overview]
-subtitle = "Ob Tempo, Studioqualität oder ein schnelles Bildschirmfoto: Cosmoxyn Loom hat den passenden Modus."
+subtitle = "Nehmen Sie in Studioqualität auf oder erstellen Sie schnell ein Bildschirmfoto: Cosmoxyn Loom hat für beides den passenden Modus."
 title = "Eine App für jeden Workflow"
 
 [onboarding.toggle]
@@ -2374,18 +2370,16 @@ instant_target = "Aufnahmen im Instant-Modus können nicht bearbeitet werden"
 into_itself = "Eine Aufnahme kann nicht in sich selbst importiert werden"
 missing_video = "Videodatei fehlt: {path}"
 no_duration = "Das importierte Video hat keine gültige Dauer"
-not_a_project = "Wählen Sie einen Cap-Projektordner aus"
-source_empty = "Das Cap-Quellprojekt hat keine Aufnahmesegmente"
-source_failed = "Das Cap-Quellprojekt ist fehlgeschlagen: {error}"
-source_recording = "Das Cap-Quellprojekt wird noch aufgenommen"
-source_unimportable = "Das Cap-Quellprojekt hat keine importierbaren Aufnahmesegmente"
+not_a_project = "Wählen Sie einen Cosmoxyn-Loom-Projektordner aus"
+source_empty = "Das Quellprojekt hat keine Aufnahmesegmente"
+source_failed = "Das Quellprojekt ist fehlgeschlagen: {error}"
+source_recording = "Das Quellprojekt wird noch aufgenommen"
+source_unimportable = "Das Quellprojekt hat keine importierbaren Aufnahmesegmente"
 unfinished_target = "Schließen Sie diese Aufnahme ab oder stellen Sie sie wieder her, bevor Sie einen Clip importieren"
 unsupported_video = "Nicht unterstützte Videodatei: {path}"
 
 [editor.export]
 back = "Zurück zum Editor"
-existing_link_description = "Durch erneutes Hochladen wird das Video unter diesem Link durch Ihre neueste Bearbeitung ersetzt. Alle mit dem Link sehen die aktualisierte Version."
-existing_link_title = "Bestehenden Link aktualisieren"
 failed = "Export fehlgeschlagen"
 fps = "{fps} FPS"
 frames = { one = "{rendered} / {count} Frame", other = "{rendered} / {count} Frames" }
@@ -2396,7 +2390,6 @@ organization = "Organisation"
 preview = "Vorschau"
 preview_info = "Dies ist ein gerendertes Bild aus Ihrem Video. Passen Sie die Einstellungen an, um die Qualität des fertigen Exports zu sehen."
 preview_unavailable = "Vorschau nicht verfügbar"
-reupload = "Erneut hochladen"
 reupload_transparent = "Links zum Teilen benötigen einen Hintergrund ohne Transparenz"
 sign_in_required = "Sie müssen sich anmelden, um Aufnahmen zu teilen"
 task_failed = "Exportvorgang fehlgeschlagen"
@@ -2416,15 +2409,14 @@ transparent_mov = "Exportiert als transparente MOV-Datei. Die Dateien sind groß
 [editor.export.cta]
 cancel_sign_in = "Anmeldung abbrechen"
 clipboard = "In die Zwischenablage exportieren"
-create_link = "Link zum Teilen erstellen"
+create_link = "Auf YouTube teilen"
 file = "Als Datei exportieren"
-reupload = "Unter demselben Link erneut hochladen"
 sign_in = "Zum Teilen anmelden"
 
 [editor.export.destination]
 clipboard = "Zwischenablage"
 file = "Datei"
-link = "Link zum Teilen"
+link = "YouTube"
 
 [editor.export.done]
 copy_link = "Link kopieren"
@@ -3237,7 +3229,7 @@ capture_state_failed = "Der Aufnahmestatus konnte nicht bestätigt werden: {erro
 completion_task_failed = "Die Abschlussaufgabe der Aufnahme ist fehlgeschlagen: {error}"
 stop_task_failed = "Die Stopp-Aufgabe ist fehlgeschlagen: {error}"
 control_task_failed = "Die Steuerungsaufgabe der Aufnahme ist fehlgeschlagen: {error}"
-restart_hide_failed = "Beim Neustart konnten die Cap-Fenster nicht ausgeblendet werden: {error}"
+restart_hide_failed = "Beim Neustart konnten die Fenster von Cosmoxyn Loom nicht ausgeblendet werden: {error}"
 discard_task_failed = "Das Verwerfen in Studio ist fehlgeschlagen: {error}; das Aufräumen ist nicht bestätigt"
 cancel_task_failed = "Die Abbruchaufgabe ist fehlgeschlagen: {error}. Das Aufräumen ist nicht bestätigt; drücken Sie erneut Stopp."
 then_cleanup_unconfirmed_shortcut = "{error}. Das Aufräumen der Aufnahme ist nicht bestätigt. Drücken Sie Ctrl+Shift+F9, um das Stoppen zu wiederholen."
@@ -3248,10 +3240,10 @@ then_use_stop_control = "{error}. Verwenden Sie das Stopp-Steuerelement der Aufn
 then_discard_stopped = "{error}; Verwerfen/Neustart abgebrochen, lokale Aufnahme bleibt erhalten"
 then_files_preserved = "{error}. Die Dateien der fehlgeschlagenen Aufnahme bleiben erhalten."
 then_cleanup_retry = "{error}. Das Aufräumen ist nicht bestätigt; drücken Sie erneut Stopp."
-low_storage_preserved = "Wenig Speicherplatz. Ihre Aufnahmedateien bleiben unter {path} erhalten. Geben Sie Speicherplatz frei und stellen Sie die Aufnahme dann in Cap wieder her."
+low_storage_preserved = "Wenig Speicherplatz. Ihre Aufnahmedateien bleiben unter {path} erhalten. Geben Sie Speicherplatz frei und stellen Sie die Aufnahme dann in Cosmoxyn Loom wieder her."
 
 [message.permission]
-unavailable = "Der Zugriff auf „{permission}“ ist nicht verfügbar. Erlauben Sie Cap unter „Systemeinstellungen“ > „Datenschutz & Sicherheit“ > „{permission}“ und wählen Sie das Gerät dann erneut aus."
+unavailable = "Der Zugriff auf „{permission}“ ist nicht verfügbar. Erlauben Sie Cosmoxyn Loom unter „Systemeinstellungen“ > „Datenschutz & Sicherheit“ > „{permission}“ und wählen Sie das Gerät dann erneut aus."
 
 [message.upload]
 offline = "Offline"

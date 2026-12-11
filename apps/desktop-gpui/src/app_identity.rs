@@ -449,4 +449,49 @@ mod tests {
         assert_ne!(sized, favicon, "favicon root element changed");
         assert_eq!(mark, sized);
     }
+
+    /// W22: Cap's lockups (the header's logo with the "Cap" wordmark, the
+    /// onboarding wordmark) are gone; the one mark left is Loom's.
+    #[test]
+    fn w22_no_cap_lockup_is_embedded() {
+        use gpui::AssetSource;
+        let assets = crate::assets::Assets;
+        for gone in [
+            "icons/logo-full.svg",
+            "icons/logo-full-dark.svg",
+            "onboarding/wordmark.svg",
+        ] {
+            assert!(assets.load(gone).unwrap().is_none(), "{gone}");
+        }
+        let mark = assets.load("icons/logo-mark.svg").unwrap().expect("mark");
+        assert!(
+            std::str::from_utf8(&mark)
+                .unwrap()
+                .contains("aria-label=\"Cosmoxyn Loom\"")
+        );
+    }
+
+    /// W22: English text a Loom user can see that is built in code rather
+    /// than read from a catalog. Window titles keep "Cap" (D10) and are not
+    /// listed here.
+    #[test]
+    fn w22_visible_code_text_never_names_cap() {
+        let offenders = sources_containing(
+            &app_sources(),
+            &[
+                concat!("recover the recording in ", "Cap."),
+                concat!("could not hide ", "Cap windows"),
+                concat!("Allow ", "Cap in System Settings"),
+                concat!("\"", "Cap Recording\""),
+                concat!(".with_tooltip(\"", "Cap\")"),
+                concat!("} else {\n        \"", "Cap\"\n    };"),
+            ],
+        );
+        assert!(offenders.is_empty(), "{offenders:#?}");
+        let main_window = include_str!("main_window.rs");
+        assert!(
+            !main_window.contains(concat!("confirm_dialog(\n                \"", "Cap\",")),
+            "a main-window dialog is titled Cap"
+        );
+    }
 }

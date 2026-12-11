@@ -740,12 +740,12 @@ add_condition = "शर्त जोड़ें"
 auto_name_empty = "{trigger} ऑटोमेशन"
 browse = "ब्राउज़ करें"
 check_compatibility = "कम्पैटिबिलिटी जाँचें"
-compatibility_checked = "कम्पैटिबिलिटी जाँची गई: यह ऑटोमेशन अभी Cosmoxyn Loom में नहीं चलता। सेव किए गए नियम Cap CLI के लिए उपलब्ध रहते हैं। कोई कार्रवाई नहीं चलाई गई।"
+compatibility_checked = "कम्पैटिबिलिटी जाँची गई: यह ऑटोमेशन अभी Cosmoxyn Loom में नहीं चलता। सेव किए गए नियम कमांड-लाइन टूल के लिए उपलब्ध रहते हैं। कोई कार्रवाई नहीं चलाई गई।"
 condition_never_matches = "चुने गए ट्रिगर के लिए यह शर्त कभी पूरी नहीं होती।"
 copy_link = "लिंक क्लिपबोर्ड पर कॉपी करें"
-dangerous = "Cap CLI में यह ऑटोमेशन आपकी अनुमतियों से कमांड चलाता है या नेटवर्क अनुरोध भेजता है। सिर्फ़ भरोसेमंद वैल्यू इस्तेमाल करें।"
+dangerous = "कमांड-लाइन टूल में यह ऑटोमेशन आपकी अनुमतियों से कमांड चलाता है या नेटवर्क अनुरोध भेजता है। सिर्फ़ भरोसेमंद वैल्यू इस्तेमाल करें।"
 delete = "हटाएँ"
-description = "नियम Cap CLI के साथ साझा होते हैं। Cosmoxyn Loom इन नियमों को सेव करता है, लेकिन अभी ऑटोमेशन नहीं चलाता।"
+description = "नियम कमांड-लाइन टूल के साथ साझा होते हैं। Cosmoxyn Loom इन नियमों को सेव करता है, लेकिन अभी ऑटोमेशन नहीं चलाता।"
 empty_description = "एक क्लिक में शुरू करने के लिए नीचे कोई टेम्पलेट चुनें, या शुरुआत से अपना बनाएँ।"
 empty_title = "अभी कोई ऑटोमेशन नहीं"
 enabled = "चालू"
@@ -1083,10 +1083,6 @@ instant = "Instant"
 screenshot = "स्क्रीनशॉट"
 studio = "Studio"
 
-[main.plan]
-commercial = "कमर्शियल"
-personal = "पर्सनल"
-
 [main.recording]
 cancel = "रिकॉर्डिंग रद्द करें"
 paused_notice = "रिकॉर्डिंग रुकी हुई है। फिर से शुरू करने से पहले Cosmoxyn Loom छिप जाएगा।"
@@ -1312,7 +1308,7 @@ skip = "टूर छोड़ें"
 start = "Cosmoxyn Loom इस्तेमाल करना शुरू करें"
 
 [onboarding.overview]
-subtitle = "चाहे आपको रफ़्तार चाहिए, स्टूडियो जैसी क्वालिटी या झटपट स्क्रीनशॉट, Cosmoxyn Loom में हर ज़रूरत के लिए एक मोड है।"
+subtitle = "स्टूडियो जैसी क्वालिटी में रिकॉर्ड करें या झटपट स्क्रीनशॉट लें, Cosmoxyn Loom में दोनों के लिए मोड है।"
 title = "एक ऐप, हर काम के लिए"
 
 [onboarding.toggle]
@@ -2374,18 +2370,16 @@ instant_target = "Instant मोड की रिकॉर्डिंग एड
 into_itself = "किसी रिकॉर्डिंग को उसी में इम्पोर्ट नहीं किया जा सकता"
 missing_video = "वीडियो फ़ाइल नहीं मिली: {path}"
 no_duration = "इम्पोर्ट किए गए वीडियो की कोई मान्य अवधि नहीं है"
-not_a_project = "कोई Cap प्रोजेक्ट फ़ोल्डर चुनें"
-source_empty = "स्रोत Cap प्रोजेक्ट में कोई रिकॉर्डिंग सेगमेंट नहीं है"
-source_failed = "स्रोत Cap प्रोजेक्ट विफल रहा: {error}"
-source_recording = "स्रोत Cap प्रोजेक्ट अभी भी रिकॉर्ड हो रहा है"
-source_unimportable = "स्रोत Cap प्रोजेक्ट में इम्पोर्ट करने लायक कोई रिकॉर्डिंग सेगमेंट नहीं है"
+not_a_project = "कोई Cosmoxyn Loom प्रोजेक्ट फ़ोल्डर चुनें"
+source_empty = "स्रोत प्रोजेक्ट में कोई रिकॉर्डिंग सेगमेंट नहीं है"
+source_failed = "स्रोत प्रोजेक्ट विफल रहा: {error}"
+source_recording = "स्रोत प्रोजेक्ट अभी भी रिकॉर्ड हो रहा है"
+source_unimportable = "स्रोत प्रोजेक्ट में इम्पोर्ट करने लायक कोई रिकॉर्डिंग सेगमेंट नहीं है"
 unfinished_target = "क्लिप इम्पोर्ट करने से पहले इस रिकॉर्डिंग को पूरा या रिकवर करें"
 unsupported_video = "असमर्थित वीडियो फ़ाइल: {path}"
 
 [editor.export]
 back = "एडिटर पर वापस जाएँ"
-existing_link_description = "दोबारा अपलोड करने पर इस लिंक का वीडियो आपके नए संपादन से बदल जाता है। लिंक वाले सभी लोग अपडेट किया गया वर्ज़न देखेंगे।"
-existing_link_title = "अपना मौजूदा लिंक अपडेट करें"
 failed = "एक्सपोर्ट विफल रहा"
 fps = "{fps} FPS"
 frames = { one = "{rendered} / {count} फ़्रेम", other = "{rendered} / {count} फ़्रेम" }
@@ -2396,7 +2390,6 @@ organization = "संगठन"
 preview = "प्रीव्यू"
 preview_info = "यह आपके वीडियो का रेंडर किया गया फ़्रेम है। फ़ाइनल एक्सपोर्ट की क्वालिटी देखने के लिए सेटिंग्स बदलें।"
 preview_unavailable = "प्रीव्यू उपलब्ध नहीं है"
-reupload = "दोबारा अपलोड करें"
 reupload_transparent = "शेयर लिंक के लिए बिना पारदर्शिता वाला बैकग्राउंड चाहिए"
 sign_in_required = "रिकॉर्डिंग शेयर करने के लिए आपको साइन इन करना होगा"
 task_failed = "एक्सपोर्ट कार्य विफल रहा"
@@ -2416,15 +2409,14 @@ transparent_mov = "पारदर्शी MOV के रूप में ए�
 [editor.export.cta]
 cancel_sign_in = "साइन इन रद्द करें"
 clipboard = "क्लिपबोर्ड पर एक्सपोर्ट करें"
-create_link = "शेयर करने लायक लिंक बनाएँ"
+create_link = "YouTube पर शेयर करें"
 file = "फ़ाइल में एक्सपोर्ट करें"
-reupload = "उसी लिंक पर दोबारा अपलोड करें"
 sign_in = "शेयर करने के लिए साइन इन करें"
 
 [editor.export.destination]
 clipboard = "क्लिपबोर्ड"
 file = "फ़ाइल"
-link = "शेयर लिंक"
+link = "YouTube"
 
 [editor.export.done]
 copy_link = "लिंक कॉपी करें"
@@ -3237,7 +3229,7 @@ capture_state_failed = "कैप्चर की स्थिति की प�
 completion_task_failed = "रिकॉर्डिंग पूरी करने का काम विफल हुआ: {error}"
 stop_task_failed = "रोकने का काम विफल हुआ: {error}"
 control_task_failed = "कैप्चर कंट्रोल का काम विफल हुआ: {error}"
-restart_hide_failed = "रीस्टार्ट करते समय Cap की विंडो छिपाई नहीं जा सकीं: {error}"
+restart_hide_failed = "रीस्टार्ट करते समय Cosmoxyn Loom की विंडो छिपाई नहीं जा सकीं: {error}"
 discard_task_failed = "Studio हटाने का काम विफल हुआ: {error}; सफ़ाई की पुष्टि नहीं हुई"
 cancel_task_failed = "रद्द करने का काम विफल हुआ: {error}। सफ़ाई की पुष्टि नहीं हुई; फिर से रोकें।"
 then_cleanup_unconfirmed_shortcut = "{error}। कैप्चर की सफ़ाई की पुष्टि नहीं हुई। फिर से रोकने के लिए Ctrl+Shift+F9 दबाएँ।"
@@ -3248,10 +3240,10 @@ then_use_stop_control = "{error}। रिकॉर्डिंग रोकन�
 then_discard_stopped = "{error}; हटाना/रीस्टार्ट रोका गया, लोकल रिकॉर्डिंग सुरक्षित है"
 then_files_preserved = "{error}। विफल रिकॉर्डिंग की फ़ाइलें सुरक्षित रखी गईं।"
 then_cleanup_retry = "{error}। सफ़ाई की पुष्टि नहीं हुई; फिर से रोकें।"
-low_storage_preserved = "स्टोरेज कम है। आपकी रिकॉर्डिंग फ़ाइलें {path} में सुरक्षित हैं। जगह खाली करें, फिर Cap में रिकॉर्डिंग रिकवर करें।"
+low_storage_preserved = "स्टोरेज कम है। आपकी रिकॉर्डिंग फ़ाइलें {path} में सुरक्षित हैं। जगह खाली करें, फिर Cosmoxyn Loom में रिकॉर्डिंग रिकवर करें।"
 
 [message.permission]
-unavailable = "{permission} की अनुमति उपलब्ध नहीं है। सिस्टम सेटिंग्स > गोपनीयता और सुरक्षा > {permission} में Cap को अनुमति दें, फिर डिवाइस दोबारा चुनें।"
+unavailable = "{permission} की अनुमति उपलब्ध नहीं है। सिस्टम सेटिंग्स > गोपनीयता और सुरक्षा > {permission} में Cosmoxyn Loom को अनुमति दें, फिर डिवाइस दोबारा चुनें।"
 
 [message.upload]
 offline = "ऑफ़लाइन"

@@ -742,12 +742,12 @@ add_condition = "Add condition"
 auto_name_empty = { text = "{trigger} automation", context = "{trigger} is a settings.automations.trigger.*.noun." }
 browse = "Browse"
 check_compatibility = "Check compatibility"
-compatibility_checked = "Compatibility checked: this automation doesn't run in Cosmoxyn Loom yet. Saved rules remain available to the Cap CLI. No actions were run."
+compatibility_checked = "Compatibility checked: this automation doesn't run in Cosmoxyn Loom yet. Saved rules remain available to the command-line tool. No actions were run."
 condition_never_matches = "This condition never matches for the selected trigger."
 copy_link = "Copy link to clipboard"
-dangerous = "In the Cap CLI, this automation runs commands or sends network requests with your permissions. Only use values you trust."
+dangerous = "In the command-line tool, this automation runs commands or sends network requests with your permissions. Only use values you trust."
 delete = "Delete"
-description = "Rules are shared with the Cap CLI. Cosmoxyn Loom saves these rules but does not run automations yet."
+description = "Rules are shared with the command-line tool. Cosmoxyn Loom saves these rules but does not run automations yet."
 empty_description = "Pick a template below to get started in one click, or build your own from scratch."
 empty_title = "No automations yet"
 enabled = "Enabled"
@@ -1085,10 +1085,6 @@ instant = "Instant"
 screenshot = "Screenshot"
 studio = "Studio"
 
-[main.plan]
-commercial = "Commercial"
-personal = "Personal"
-
 [main.recording]
 cancel = "Cancel Recording"
 paused_notice = "Recording paused. Cosmoxyn Loom will hide before resuming."
@@ -1314,7 +1310,7 @@ skip = "Skip the tour"
 start = "Start Using Cosmoxyn Loom"
 
 [onboarding.overview]
-subtitle = "Whether you need speed, studio quality, or a quick screenshot — Cosmoxyn Loom has a mode for it."
+subtitle = "Record in studio quality or grab a quick screenshot — Cosmoxyn Loom has a mode for both."
 title = "One app, every workflow"
 
 [onboarding.toggle]
@@ -2376,18 +2372,16 @@ instant_target = "Instant mode recordings cannot be edited"
 into_itself = "Cannot import a recording into itself"
 missing_video = "Missing video file: {path}"
 no_duration = "Imported video has no valid duration"
-not_a_project = "Select a Cap project folder"
-source_empty = "Source Cap project has no recording segments"
-source_failed = "Source Cap project failed: {error}"
-source_recording = "Source Cap project is still recording"
-source_unimportable = "Source Cap project has no importable recording segments"
+not_a_project = "Select a Cosmoxyn Loom project folder"
+source_empty = "Source project has no recording segments"
+source_failed = "Source project failed: {error}"
+source_recording = "Source project is still recording"
+source_unimportable = "Source project has no importable recording segments"
 unfinished_target = "Finish or recover this recording before importing a clip"
 unsupported_video = "Unsupported video file: {path}"
 
 [editor.export]
 back = "Back to editor"
-existing_link_description = "Reupload replaces the video at this link with your latest edit. Everyone with the link will see the updated version."
-existing_link_title = "Update your existing link"
 failed = "Export failed"
 fps = { text = "{fps} FPS", context = "Frame rate option, for example 30 FPS." }
 frames = { one = "{rendered} / {count} frame", other = "{rendered} / {count} frames", context = "Export progress: {rendered} frames done out of {count}." }
@@ -2398,7 +2392,6 @@ organization = "Organization"
 preview = "Preview"
 preview_info = "This is a rendered frame from your video. Adjust the settings to see the quality of the final export."
 preview_unavailable = "Preview unavailable"
-reupload = "Reupload"
 reupload_transparent = "Share links require a background without transparency"
 sign_in_required = "You need to sign in to share recordings"
 task_failed = "Export task failed"
@@ -2418,15 +2411,14 @@ transparent_mov = "Exports as a transparent MOV. Files are large and best for co
 [editor.export.cta]
 cancel_sign_in = "Cancel Sign In"
 clipboard = "Export to Clipboard"
-create_link = "Create shareable link"
+create_link = "Share to YouTube"
 file = "Export to File"
-reupload = "Reupload to same link"
 sign_in = "Sign in to share"
 
 [editor.export.destination]
 clipboard = { text = "Clipboard", context = "Export destination." }
 file = { text = "File", context = "Export destination." }
-link = { text = "Shareable Link", context = "Export destination." }
+link = { text = "YouTube", context = "Export destination." }
 
 [editor.export.done]
 copy_link = "Copy link"
@@ -3239,7 +3231,7 @@ capture_state_failed = { text = "Could not confirm capture state: {error}", cont
 completion_task_failed = { text = "Recording completion task failed: {error}", context = "{error} is a technical error message, usually in English." }
 stop_task_failed = { text = "Stop task failed: {error}", context = "{error} is a technical error message, usually in English." }
 control_task_failed = { text = "Capture control task failed: {error}", context = "{error} is a technical error message, usually in English." }
-restart_hide_failed = { text = "Restart could not hide Cap windows: {error}", context = "{error} is a technical error message, usually in English." }
+restart_hide_failed = { text = "Restart could not hide Cosmoxyn Loom windows: {error}", context = "{error} is a technical error message, usually in English." }
 discard_task_failed = { text = "Studio discard task failed: {error}; cleanup is unconfirmed", context = "{error} is a technical error message, usually in English." }
 cancel_task_failed = { text = "Cancel task failed: {error}. Cleanup is unconfirmed; retry Stop.", context = "{error} is a technical error message, usually in English." }
 then_cleanup_unconfirmed_shortcut = { text = "{error}. Capture cleanup is unconfirmed. Use Ctrl+Shift+F9 to retry Stop.", context = "{error} is a technical error message, usually in English. Ctrl+Shift+F9 is a keyboard shortcut; keep it as written." }
@@ -3250,10 +3242,10 @@ then_use_stop_control = { text = "{error}. Use your recording Stop control to st
 then_discard_stopped = { text = "{error}; discard/restart stopped, local recording retained", context = "{error} is a technical error message, usually in English." }
 then_files_preserved = { text = "{error}. Failed recording files were preserved.", context = "{error} is a technical error message, usually in English." }
 then_cleanup_retry = { text = "{error}. Cleanup is unconfirmed; retry Stop.", context = "{error} is a technical error message, usually in English." }
-low_storage_preserved = { text = "Low storage. Your recording files are preserved at {path}. Free up space, then recover the recording in Cap.", context = "{path} is a folder path." }
+low_storage_preserved = { text = "Low storage. Your recording files are preserved at {path}. Free up space, then recover the recording in Cosmoxyn Loom.", context = "{path} is a folder path." }
 
 [message.permission]
-unavailable = { text = "{permission} access is unavailable. Allow Cap in System Settings > Privacy & Security > {permission}, then select the device again.", context = "{permission} is the macOS privacy pane name, such as Camera or Microphone, already translated." }
+unavailable = { text = "{permission} access is unavailable. Allow Cosmoxyn Loom in System Settings > Privacy & Security > {permission}, then select the device again.", context = "{permission} is the macOS privacy pane name, such as Camera or Microphone, already translated." }
 
 [message.upload]
 offline = { text = "offline", context = "Shown under a recording whose upload is waiting for the network. Written in lowercase in English." }

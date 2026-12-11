@@ -186,8 +186,6 @@ fn main_surfaces_match_the_literals_they_replaced() {
         (tr::main::header::recordings(), "Recordings"),
         (tr::main::header::teleprompter(), "Teleprompter"),
         (tr::main::header::changelog(), "Changelog"),
-        (tr::main::plan::personal(), "Personal"),
-        (tr::main::plan::commercial(), "Commercial"),
         (tr::main::clip::record_new(), "Record a new clip"),
         (
             tr::main::clip::add_to_project(),
@@ -495,7 +493,7 @@ fn main_surfaces_match_the_literals_they_replaced() {
         (tr::onboarding::overview::title(), "One app, every workflow"),
         (
             tr::onboarding::overview::subtitle(),
-            "Whether you need speed, studio quality, or a quick screenshot — Cosmoxyn Loom has a mode for it.",
+            "Record in studio quality or grab a quick screenshot — Cosmoxyn Loom has a mode for both.",
         ),
         (
             tr::onboarding::customize::title(),

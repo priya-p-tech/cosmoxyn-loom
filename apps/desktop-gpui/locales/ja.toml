@@ -740,12 +740,12 @@ add_condition = "条件を追加"
 auto_name_empty = "{trigger}のオートメーション"
 browse = "参照"
 check_compatibility = "互換性を確認"
-compatibility_checked = "互換性を確認しました：このオートメーションはまだCosmoxyn Loomでは実行されません。保存したルールはCap CLIで引き続き使えます。アクションは実行されていません。"
+compatibility_checked = "互換性を確認しました：このオートメーションはまだCosmoxyn Loomでは実行されません。保存したルールはコマンドラインツールで引き続き使えます。アクションは実行されていません。"
 condition_never_matches = "この条件は選択したトリガーでは一致しません。"
 copy_link = "リンクをクリップボードにコピー"
-dangerous = "Cap CLIでは、このオートメーションはあなたの権限でコマンドを実行したりネットワークリクエストを送信したりします。信頼できる値だけを使ってください。"
+dangerous = "コマンドラインツールでは、このオートメーションはあなたの権限でコマンドを実行したりネットワークリクエストを送信したりします。信頼できる値だけを使ってください。"
 delete = "削除"
-description = "ルールはCap CLIと共有されます。Cosmoxyn Loomはこれらのルールを保存しますが、オートメーションはまだ実行しません。"
+description = "ルールはコマンドラインツールと共有されます。Cosmoxyn Loomはこれらのルールを保存しますが、オートメーションはまだ実行しません。"
 empty_description = "下のテンプレートを選べばワンクリックで始められます。一から自分で作ることもできます。"
 empty_title = "オートメーションはまだありません"
 enabled = "有効"
@@ -1083,10 +1083,6 @@ instant = "Instant"
 screenshot = "スクリーンショット"
 studio = "Studio"
 
-[main.plan]
-commercial = "商用"
-personal = "個人"
-
 [main.recording]
 cancel = "録画をキャンセル"
 paused_notice = "録画を一時停止しました。再開前にCosmoxyn Loomは非表示になります。"
@@ -1312,7 +1308,7 @@ skip = "ツアーをスキップ"
 start = "Cosmoxyn Loomを使い始める"
 
 [onboarding.overview]
-subtitle = "スピード重視でも、スタジオ品質でも、手早いスクリーンショットでも。Cosmoxyn Loomにはそれぞれに合ったモードがあります。"
+subtitle = "スタジオ品質で録画するのも、手早くスクリーンショットを撮るのも。Cosmoxyn Loomにはどちらにも合ったモードがあります。"
 title = "ひとつのアプリで、あらゆる作業に"
 
 [onboarding.toggle]
@@ -2374,18 +2370,16 @@ instant_target = "Instantモードの録画は編集できません"
 into_itself = "録画をそれ自体に読み込むことはできません"
 missing_video = "動画ファイルがありません：{path}"
 no_duration = "読み込んだ動画に有効な長さがありません"
-not_a_project = "Capのプロジェクトフォルダを選択してください"
-source_empty = "読み込み元のCapプロジェクトに録画セグメントがありません"
-source_failed = "読み込み元のCapプロジェクトでエラーが発生しました：{error}"
-source_recording = "読み込み元のCapプロジェクトはまだ録画中です"
-source_unimportable = "読み込み元のCapプロジェクトに読み込める録画セグメントがありません"
+not_a_project = "Cosmoxyn Loomのプロジェクトフォルダを選択してください"
+source_empty = "読み込み元のプロジェクトに録画セグメントがありません"
+source_failed = "読み込み元のプロジェクトでエラーが発生しました：{error}"
+source_recording = "読み込み元のプロジェクトはまだ録画中です"
+source_unimportable = "読み込み元のプロジェクトに読み込める録画セグメントがありません"
 unfinished_target = "クリップを読み込む前に、この録画を完了するか復元してください"
 unsupported_video = "対応していない動画ファイルです：{path}"
 
 [editor.export]
 back = "エディタに戻る"
-existing_link_description = "再アップロードすると、このリンクの動画が最新の編集内容に置き換わります。リンクを知っている全員に更新版が表示されます。"
-existing_link_title = "既存のリンクを更新"
 failed = "書き出しに失敗しました"
 fps = "{fps} FPS"
 frames = { other = "{rendered} / {count}フレーム" }
@@ -2396,7 +2390,6 @@ organization = "組織"
 preview = "プレビュー"
 preview_info = "動画からレンダリングしたフレームです。設定を調整すると、最終的な書き出しの品質を確認できます。"
 preview_unavailable = "プレビューを表示できません"
-reupload = "再アップロード"
 reupload_transparent = "共有リンクには透過のない背景が必要です"
 sign_in_required = "録画を共有するにはサインインが必要です"
 task_failed = "書き出し処理に失敗しました"
@@ -2416,15 +2409,14 @@ transparent_mov = "透過MOVとして書き出します。ファイルサイズ�
 [editor.export.cta]
 cancel_sign_in = "サインインをキャンセル"
 clipboard = "クリップボードに書き出す"
-create_link = "共有リンクを作成"
+create_link = "YouTubeで共有"
 file = "ファイルに書き出す"
-reupload = "同じリンクに再アップロード"
 sign_in = "サインインして共有"
 
 [editor.export.destination]
 clipboard = "クリップボード"
 file = "ファイル"
-link = "共有リンク"
+link = "YouTube"
 
 [editor.export.done]
 copy_link = "リンクをコピー"
@@ -3237,7 +3229,7 @@ capture_state_failed = "キャプチャの状態を確認できませんでし�
 completion_task_failed = "録画の完了処理が失敗しました：{error}"
 stop_task_failed = "停止タスクが失敗しました：{error}"
 control_task_failed = "キャプチャの制御タスクが失敗しました：{error}"
-restart_hide_failed = "やり直し時にCapのウィンドウを非表示にできませんでした：{error}"
+restart_hide_failed = "やり直し時にCosmoxyn Loomのウィンドウを非表示にできませんでした：{error}"
 discard_task_failed = "Studioの破棄タスクが失敗しました：{error}。後処理を確認できません"
 cancel_task_failed = "キャンセルタスクが失敗しました：{error}。後処理を確認できません。停止をやり直してください。"
 then_cleanup_unconfirmed_shortcut = "{error}。キャプチャの後処理を確認できません。Ctrl+Shift+F9で停止をやり直してください。"
@@ -3248,10 +3240,10 @@ then_use_stop_control = "{error}。録画を止めるには、録画の停止コ
 then_discard_stopped = "{error}。破棄/やり直しを中止しました。ローカルの録画は保持されています"
 then_files_preserved = "{error}。失敗した録画のファイルは保持されています。"
 then_cleanup_retry = "{error}。後処理を確認できません。停止をやり直してください。"
-low_storage_preserved = "ストレージの空き容量が不足しています。録画ファイルは{path}に保持されています。空き容量を確保してから、Capで録画を復元してください。"
+low_storage_preserved = "ストレージの空き容量が不足しています。録画ファイルは{path}に保持されています。空き容量を確保してから、Cosmoxyn Loomで録画を復元してください。"
 
 [message.permission]
-unavailable = "{permission}へのアクセスを利用できません。「システム設定」>「プライバシーとセキュリティ」>「{permission}」でCapを許可してから、デバイスをもう一度選択してください。"
+unavailable = "{permission}へのアクセスを利用できません。「システム設定」>「プライバシーとセキュリティ」>「{permission}」でCosmoxyn Loomを許可してから、デバイスをもう一度選択してください。"
 
 [message.upload]
 offline = "オフライン"

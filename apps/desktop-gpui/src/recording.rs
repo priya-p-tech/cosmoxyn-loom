@@ -1500,7 +1500,7 @@ fn finalization_storage_verdict(
     };
     if !storage.can_finalize() {
         return Err(anyhow!(
-            "Low storage. Your recording files are preserved at {}. Free up space, then recover the recording in Cap.",
+            "Low storage. Your recording files are preserved at {}. Free up space, then recover the recording in Cosmoxyn Loom.",
             project_path.display()
         ));
     }
@@ -2319,7 +2319,7 @@ async fn start_internal(
     let project_name = project_dir
         .file_stem()
         .and_then(|name| name.to_str())
-        .unwrap_or("Cap Recording")
+        .unwrap_or("Cosmoxyn Loom Recording")
         .to_string();
     let organization_id = crate::store::store_section(crate::store::RECORDING_SETTINGS)
         .get("organizationId")
@@ -2915,7 +2915,7 @@ fn project_pretty_name(project_path: &std::path::Path) -> String {
         .file_stem()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
-        .unwrap_or("Cap Recording")
+        .unwrap_or("Cosmoxyn Loom Recording")
         .to_string()
 }
 

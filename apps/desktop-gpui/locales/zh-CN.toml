@@ -740,12 +740,12 @@ add_condition = "添加条件"
 auto_name_empty = "{trigger}自动化"
 browse = "浏览"
 check_compatibility = "检查兼容性"
-compatibility_checked = "已检查兼容性：此自动化暂时还不会在 Cosmoxyn Loom 中运行。已保存的规则仍可供 Cap CLI 使用。未执行任何操作。"
+compatibility_checked = "已检查兼容性：此自动化暂时还不会在 Cosmoxyn Loom 中运行。已保存的规则仍可供命令行工具使用。未执行任何操作。"
 condition_never_matches = "对所选触发器而言，此条件永远不会满足。"
 copy_link = "将链接复制到剪贴板"
-dangerous = "在 Cap CLI 中，此自动化会以你的权限运行命令或发送网络请求。请只使用你信任的值。"
+dangerous = "在命令行工具中，此自动化会以你的权限运行命令或发送网络请求。请只使用你信任的值。"
 delete = "删除"
-description = "规则与 Cap CLI 共享。Cosmoxyn Loom 会保存这些规则，但暂时还不会运行自动化。"
+description = "规则与命令行工具共享。Cosmoxyn Loom 会保存这些规则，但暂时还不会运行自动化。"
 empty_description = "选择下方的模板一键开始，或从头创建你自己的自动化。"
 empty_title = "还没有自动化"
 enabled = "已启用"
@@ -1083,10 +1083,6 @@ instant = "Instant"
 screenshot = "截图"
 studio = "Studio"
 
-[main.plan]
-commercial = "商业版"
-personal = "个人版"
-
 [main.recording]
 cancel = "取消录制"
 paused_notice = "录制已暂停。继续录制前 Cosmoxyn Loom 会先隐藏。"
@@ -1312,7 +1308,7 @@ skip = "跳过导览"
 start = "开始使用 Cosmoxyn Loom"
 
 [onboarding.overview]
-subtitle = "无论你需要速度、专业画质，还是快速截图，Cosmoxyn Loom 都有对应的模式。"
+subtitle = "以专业画质录制，或快速截图，Cosmoxyn Loom 都有对应的模式。"
 title = "一个应用，满足所有工作流"
 
 [onboarding.toggle]
@@ -2374,18 +2370,16 @@ instant_target = "Instant 模式的录制无法编辑"
 into_itself = "无法将录制导入到它自身"
 missing_video = "缺少视频文件：{path}"
 no_duration = "导入的视频没有有效时长"
-not_a_project = "请选择一个 Cap 项目文件夹"
-source_empty = "源 Cap 项目没有录制分段"
-source_failed = "源 Cap 项目出错：{error}"
-source_recording = "源 Cap 项目仍在录制"
-source_unimportable = "源 Cap 项目没有可导入的录制分段"
+not_a_project = "请选择一个 Cosmoxyn Loom 项目文件夹"
+source_empty = "源项目没有录制分段"
+source_failed = "源项目出错：{error}"
+source_recording = "源项目仍在录制"
+source_unimportable = "源项目没有可导入的录制分段"
 unfinished_target = "导入片段前，请先完成或恢复此录制"
 unsupported_video = "不支持的视频文件：{path}"
 
 [editor.export]
 back = "返回编辑器"
-existing_link_description = "重新上传会用你最新的编辑替换此链接中的视频。拥有链接的所有人都会看到更新后的版本。"
-existing_link_title = "更新现有链接"
 failed = "导出失败"
 fps = "{fps} FPS"
 frames = { other = "{rendered} / {count} 帧" }
@@ -2396,7 +2390,6 @@ organization = "组织"
 preview = "预览"
 preview_info = "这是从你的视频渲染出的一帧。调整设置即可查看最终导出的画质。"
 preview_unavailable = "预览不可用"
-reupload = "重新上传"
 reupload_transparent = "分享链接需要不透明的背景"
 sign_in_required = "你需要登录才能分享录制"
 task_failed = "导出任务失败"
@@ -2416,15 +2409,14 @@ transparent_mov = "导出为透明 MOV。文件较大，最适合合成或剪辑
 [editor.export.cta]
 cancel_sign_in = "取消登录"
 clipboard = "导出到剪贴板"
-create_link = "创建分享链接"
+create_link = "分享到 YouTube"
 file = "导出为文件"
-reupload = "重新上传到同一链接"
 sign_in = "登录以分享"
 
 [editor.export.destination]
 clipboard = "剪贴板"
 file = "文件"
-link = "分享链接"
+link = "YouTube"
 
 [editor.export.done]
 copy_link = "复制链接"
@@ -3237,7 +3229,7 @@ capture_state_failed = "无法确认捕获状态：{error}"
 completion_task_failed = "录制收尾任务失败：{error}"
 stop_task_failed = "停止任务失败：{error}"
 control_task_failed = "捕获控制任务失败：{error}"
-restart_hide_failed = "重新开始时无法隐藏 Cap 窗口：{error}"
+restart_hide_failed = "重新开始时无法隐藏 Cosmoxyn Loom 窗口：{error}"
 discard_task_failed = "Studio 丢弃任务失败：{error}；无法确认清理已完成"
 cancel_task_failed = "取消任务失败：{error}。无法确认清理已完成；请重试停止。"
 then_cleanup_unconfirmed_shortcut = "{error}。无法确认捕获清理已完成。请按 Ctrl+Shift+F9 重试停止。"
@@ -3248,10 +3240,10 @@ then_use_stop_control = "{error}。请使用录制的停止控件来停止录制
 then_discard_stopped = "{error}；已中止丢弃/重新开始，本地录制已保留"
 then_files_preserved = "{error}。失败录制的文件已保留。"
 then_cleanup_retry = "{error}。无法确认清理已完成；请重试停止。"
-low_storage_preserved = "存储空间不足。你的录制文件已保留在 {path}。请释放空间，然后在 Cap 中恢复该录制。"
+low_storage_preserved = "存储空间不足。你的录制文件已保留在 {path}。请释放空间，然后在 Cosmoxyn Loom 中恢复该录制。"
 
 [message.permission]
-unavailable = "无法访问{permission}。请在“系统设置”>“隐私与安全性”>“{permission}”中允许 Cap，然后重新选择该设备。"
+unavailable = "无法访问{permission}。请在“系统设置”>“隐私与安全性”>“{permission}”中允许 Cosmoxyn Loom，然后重新选择该设备。"
 
 [message.upload]
 offline = "离线"

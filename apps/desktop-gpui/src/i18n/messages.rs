@@ -205,14 +205,14 @@ const WRAPPED: &[Wrapped] = &[
         translate: |error| tr::message::recording::control_task_failed(error),
     },
     Wrapped {
-        prefix: "Restart could not hide Cap windows: ",
+        prefix: "Restart could not hide Cosmoxyn Loom windows: ",
         suffix: "",
         nested: true,
         translate: |error| tr::message::recording::restart_hide_failed(error),
     },
     Wrapped {
         prefix: "Low storage. Your recording files are preserved at ",
-        suffix: ". Free up space, then recover the recording in Cap.",
+        suffix: ". Free up space, then recover the recording in Cosmoxyn Loom.",
         nested: false,
         translate: |path| tr::message::recording::low_storage_preserved(path),
     },

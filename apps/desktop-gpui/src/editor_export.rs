@@ -638,6 +638,10 @@ fn output_beside_share(
     })
 }
 
+/// The file name an export gets when the recording's own name is empty or
+/// cannot be a file name.
+const FALLBACK_EXPORT_NAME: &str = "Cosmoxyn Loom Recording";
+
 fn export_file_name(pretty_name: &str, extension: &str) -> String {
     let mut name = sanitize_filename::sanitize_with_options(
         pretty_name,
@@ -650,7 +654,7 @@ fn export_file_name(pretty_name: &str, extension: &str) -> String {
         let _ = name.pop();
     }
     if name.trim().is_empty() {
-        name = "Cap Recording".into();
+        name = FALLBACK_EXPORT_NAME.into();
     }
     format!("{name}.{extension}")
 }
@@ -707,6 +711,12 @@ fn format_estimate_range(range: [f64; 2], time: bool) -> String {
     } else {
         range_of(crate::i18n::decimal(lower), crate::i18n::decimal(upper))
     }
+}
+
+/// The "use Instant Mode next time" line under a running export, only when
+/// Instant Mode is offered at all (W22: Loom hides it).
+fn instant_mode_hint() -> Option<&'static str> {
+    crate::main_window::INSTANT_MODE_ENABLED.then(tr::editor::export::done::instant_hint)
 }
 
 fn decode_jpeg_bytes(bytes: &[u8]) -> Option<Arc<RenderImage>> {
@@ -1052,7 +1062,7 @@ impl EditorWindow {
             .summary()
             .map(|summary| summary.pretty_name.clone())
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "Cap Recording".into());
+            .unwrap_or_else(|| FALLBACK_EXPORT_NAME.into());
         let Some(ui) = self.export.as_mut() else {
             return;
         };
@@ -2066,12 +2076,10 @@ impl EditorWindow {
                 Some("icons/link.svg"),
                 true,
             ),
+            // Loom shares to YouTube, and sharing again makes a new copy
+            // (D3, D76), so there is no "reupload to the same link" here.
             ExportDestination::Link => (
-                if self.sharing.is_some() {
-                    tr::editor::export::cta::reupload()
-                } else {
-                    tr::editor::export::cta::create_link()
-                },
+                tr::editor::export::cta::create_link(),
                 Some("icons/link.svg"),
                 true,
             ),
@@ -2151,13 +2159,9 @@ impl EditorWindow {
                 ExportDestination::ALL
                     .iter()
                     .map(|dest| {
-                        let label = if *dest == ExportDestination::Link && self.sharing.is_some() {
-                            tr::editor::export::reupload()
-                        } else {
-                            dest.label()
-                        };
-                        let mut option = ui::SegmentOption::new(label, ui.destination == *dest)
-                            .disabled(*dest == ExportDestination::Link && link_disabled);
+                        let mut option =
+                            ui::SegmentOption::new(dest.label(), ui.destination == *dest)
+                                .disabled(*dest == ExportDestination::Link && link_disabled);
                         option.icon = Some(dest.icon().into());
                         option
                     })
@@ -2200,49 +2204,6 @@ impl EditorWindow {
                     }),
             )
         })
-        .when(
-            ui.destination == ExportDestination::Link && self.sharing.is_some(),
-            |field| {
-                let link = self
-                    .sharing
-                    .as_ref()
-                    .map(|sharing| sharing.link.clone())
-                    .unwrap_or_default();
-                field.child(
-                    div()
-                        .p(px(12.))
-                        .rounded(px(10.))
-                        .bg(Hsla::from(editor.card_2))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(Hsla::from(editor.text_1))
-                                .child(tr::editor::export::existing_link_title()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .line_height(px(15.))
-                                .text_color(Hsla::from(editor.text_3))
-                                .child(tr::editor::export::existing_link_description()),
-                        )
-                        .child(
-                            div()
-                                .id("reupload-existing-link")
-                                .text_size(px(11.5))
-                                .text_color(Hsla::from(editor.accent))
-                                .truncate()
-                                .cursor_pointer()
-                                .child(link.clone())
-                                .on_click(move |_, _, cx| cx.open_url(&link)),
-                        ),
-                )
-            },
-        )
         .when(
             ui.destination == ExportDestination::Link
                 && self.sharing.is_none()
@@ -3119,14 +3080,14 @@ impl EditorWindow {
                         .detach();
                     })),
                 )
-                .child(
+                .children(instant_mode_hint().map(|hint| {
                     div()
                         .max_w(px(320.))
                         .text_size(px(12.))
                         .text_color(Hsla::from(editor.text_2))
                         .text_center()
-                        .child(tr::editor::export::done::instant_hint()),
-                )
+                        .child(hint)
+                }))
             })
             .when(
                 ui.phase == ExportPhase::Done || ui.phase == ExportPhase::Failed,
@@ -3821,17 +3782,25 @@ mod tests {
         assert!(qualities.is_sorted_by(|a, b| a < b), "{qualities:?}");
     }
 
+    /// W22: Instant Mode is hidden in Loom, so the export dialog does not
+    /// suggest it.
+    #[test]
+    fn the_export_dialog_does_not_suggest_hidden_instant_mode() {
+        assert!(!crate::main_window::INSTANT_MODE_ENABLED);
+        assert_eq!(super::instant_mode_hint(), None);
+    }
+
     #[test]
     fn export_names_sanitize_titles_and_preserve_the_format_extension() {
         for extension in ["mp4", "gif", "mov"] {
             for (title, expected) in [
                 ("Sprint 1/2", "Sprint 12"),
                 (r#"a/b\c:d*e?f"g<h>i|j"#, "abcdefghij"),
-                ("\0\n", "Cap Recording"),
-                ("/\\:*?\"<>|", "Cap Recording"),
-                ("...", "Cap Recording"),
-                ("   ", "Cap Recording"),
-                ("CON", "Cap Recording"),
+                ("\0\n", "Cosmoxyn Loom Recording"),
+                ("/\\:*?\"<>|", "Cosmoxyn Loom Recording"),
+                ("...", "Cosmoxyn Loom Recording"),
+                ("   ", "Cosmoxyn Loom Recording"),
+                ("CON", "Cosmoxyn Loom Recording"),
                 ("Clip final. ", "Clip final"),
                 ("My Clip 2026", "My Clip 2026"),
                 ("你好 🎬", "你好 🎬"),

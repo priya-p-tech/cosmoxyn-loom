@@ -395,3 +395,99 @@ fn loom_messages_format_with_their_arguments() {
         "The server had a problem (bad_reply)."
     );
 }
+
+/// W22: tables whose screens Loom hides (D44, D82: the CLI, Feedback,
+/// License and Integrations pages, Instant Mode's quality row) and Instant's
+/// own crash message. Their strings may still name Cap; nothing else may.
+const HIDDEN_SURFACES: &[&str] = &[
+    "settings.cli.",
+    "settings.feedback.",
+    "settings.license.",
+    "settings.integrations.",
+    "settings.quality.instant.",
+    "message.recording.crashed_before_capture",
+];
+
+/// "Cap" as a word: not inside "Capture", "Caps" or "escape".
+fn names_cap(text: &str) -> bool {
+    text.match_indices("Cap").any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + 3..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphabetic())
+            && !after.is_some_and(|c| c.is_ascii_alphabetic())
+    }) || text.contains("cap.so")
+}
+
+#[test]
+fn names_cap_finds_the_word_only() {
+    for named in [
+        "Cap",
+        "Allow Cap in",
+        "Cap-CLI",
+        "Capの",
+        "Cap CLI",
+        "cap.so/pricing",
+        "(Cap)",
+    ] {
+        assert!(names_cap(named), "{named}");
+    }
+    for clean in [
+        "Capture",
+        "Captions",
+        "Caps Lock",
+        "escape",
+        "Cosmoxyn Loom",
+    ] {
+        assert!(!names_cap(clean), "{clean}");
+    }
+}
+
+#[test]
+fn w22_visible_strings_never_name_cap() {
+    for (code, catalog) in CATALOGS {
+        let mut table = "";
+        for line in catalog.lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            if let Some(name) = line
+                .strip_prefix('[')
+                .and_then(|line| line.strip_suffix(']'))
+            {
+                table = name;
+                continue;
+            }
+            let Some((key, value)) = line.split_once(" = ") else {
+                continue;
+            };
+            let path = format!("{table}.{key}");
+            if HIDDEN_SURFACES
+                .iter()
+                .any(|hidden| path.starts_with(hidden))
+            {
+                continue;
+            }
+            let shown = value.split_once("text = \"").map_or(value, |(_, text)| {
+                text.split_once("\", context")
+                    .map_or(text, |(text, _)| text)
+            });
+            assert!(!names_cap(shown), "{code}.toml {path} names Cap: {shown}");
+        }
+    }
+}
+
+#[test]
+fn w22_loom_english_literals() {
+    let pairs: &[(&str, &str)] = &[
+        (
+            tr::onboarding::overview::subtitle(),
+            "Record in studio quality or grab a quick screenshot — Cosmoxyn Loom has a mode for both.",
+        ),
+        (tr::editor::export::destination::link(), "YouTube"),
+        (tr::editor::export::cta::create_link(), "Share to YouTube"),
+    ];
+    for (actual, expected) in pairs {
+        assert_eq!(actual, expected);
+    }
+}

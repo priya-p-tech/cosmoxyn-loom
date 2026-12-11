@@ -938,7 +938,7 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::automations::title(), "Automations"),
         (
             tr::settings::automations::description(),
-            "Rules are shared with the Cap CLI. Cosmoxyn Loom saves these rules but does not run automations yet.",
+            "Rules are shared with the command-line tool. Cosmoxyn Loom saves these rules but does not run automations yet.",
         ),
         (tr::settings::automations::templates_title(), "Templates"),
         (
@@ -992,11 +992,11 @@ fn settings_surfaces_match_the_literals_they_replaced() {
         (tr::settings::automations::delete(), "Delete"),
         (
             tr::settings::automations::dangerous(),
-            "In the Cap CLI, this automation runs commands or sends network requests with your permissions. Only use values you trust.",
+            "In the command-line tool, this automation runs commands or sends network requests with your permissions. Only use values you trust.",
         ),
         (
             tr::settings::automations::compatibility_checked(),
-            "Compatibility checked: this automation doesn't run in Cosmoxyn Loom yet. Saved rules remain available to the Cap CLI. No actions were run.",
+            "Compatibility checked: this automation doesn't run in Cosmoxyn Loom yet. Saved rules remain available to the command-line tool. No actions were run.",
         ),
         (
             tr::settings::automations::condition_never_matches(),
