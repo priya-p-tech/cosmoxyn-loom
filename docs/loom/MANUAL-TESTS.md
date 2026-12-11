@@ -195,6 +195,7 @@ Use the Phase 5 builds against the Render server. Two company accounts (A and B)
 | MAN-05 | Windows display scaling at 150% | Picker and recorded area line up | — | — | | |
 | MAN-07 | Real YouTube channel switch to a brand channel | Next upload lands on the brand channel | | | | |
 | MAN-08 | Real Cap installed next to Cosmoxyn Loom | Separate windows, settings and recordings | | | | |
+| MAN-09 | Caption model mirror (D142). (1) On huggingface.co, signed in to the Cosmoxyn account, create the public model repo `cosmoxyn/loom-models`. (2) Create a write token and run `HF_TOKEN=<token> node scripts/loom-mirror-models.mjs --dry-run`, then run it again without `--dry-run`; it needs about 6 GB of free space in the temp folder. (3) In the app, delete the Recommended model and download it again on a slow network (for example, macOS Network Link Conditioner set to 3G, or a phone hotspot) | Step 2 ends with "Done: 11 uploaded" and the repo shows 11 model files plus README.md. Step 3: the tab shows "Downloading encoder-model.onnx: NN%", and the app log has "downloaded ... from https://huggingface.co/cosmoxyn/loom-models/..." for each file, not github.com. Turning Wi-Fi off for 30 s mid-download and back on lets the download continue from the same percent. The model works for captions | | | | Run step 2 once, on any machine |
 
 (DSK-03 is Phase 1.6; MAN-06 is Phase 4.7; DSK-18 is Phase 5.7.)
 
