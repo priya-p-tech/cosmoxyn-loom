@@ -109,7 +109,6 @@ I made 141 decisions and recorded each one with its reason in `docs/loom/DECISIO
 ## Known limits and leftovers
 
 - Window titles still say "Cap …" (D10). Renaming them affects capture exclusion, so it is listed for v1.1.
-- App icons, the DMG background and the Windows installer images are still Cap's art.
 - Speech-to-text models still download from Cap's GitHub organisation (allowed by SEC-01).
 - The search box allows up to 120 searches per minute per signed-in user. Each search is capped at 1.5 s, which is acceptable for an internal tool.
 - Nothing was run on Windows or with real capture. Those cases are SKIP or MANUAL in the scripts, not failures.

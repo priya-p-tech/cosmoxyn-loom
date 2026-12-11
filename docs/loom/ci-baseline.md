@@ -182,3 +182,14 @@ test passes in the run below.
 | `apps/desktop-gpui/src/library.rs` | 6 (`a_full_disk_inside_a_track_rebuild_…`, `bounded_recordings_…`, `bounded_screenshots_…`, `every_meta_shape_…`, `lean_recovery_…`, `recovery_scan_benchmark`) | W5, W6 | app data directory and product name |
 | `apps/desktop-gpui/src/editor_export.rs`, `upload.rs` | `cancellation_or_close_ignores_a_completed_share_export`, `completed_share_export_copies_the_link_and_shows_success`, `reusable_video_id_prefers_sharing_state` | W7, W11, W19 | Share hands off to the YouTube job; Cap uploader test-only (D119) |
 | others | `app_windows.rs::rules_that_need_more_than_a_title_never_match_our_windows`, `diagnostics.rs::unparseable_progress_lines_…`, `diagnostics.rs::urls_keep_their_host_…`, `editor_panels.rs::a_preset_adopts_its_sample_…`, `settings_pages.rs::markdown_reduces_to_clean_paragraphs`, `transcription.rs::model_paths_match_the_tauri_layout` | W5, W6, W12 | product name, bundle ID and app data paths |
+
+### Changed in W22 (branding, D143)
+
+| File | Test | Reason |
+| --- | --- | --- |
+| `apps/desktop-gpui/src/i18n/surface_tests.rs` | `main_surfaces_match_the_literals_they_replaced` | onboarding modes subtitle no longer mentions speed (Instant hidden); the two `main.plan.*` pairs removed with the plan badge |
+| `apps/desktop-gpui/src/i18n/editor_shell_surface_tests.rs` | `editor_shell_surfaces_match_the_literals_they_replaced` | export destination "YouTube" and button "Share to YouTube"; `editor.export.reupload`, `cta.reupload`, `existing_link_title`, `existing_link_description` removed (D3, D76); clip-import errors say "Cosmoxyn Loom project" / "Source project" |
+| `apps/desktop-gpui/src/i18n/editor_shell_surface_tests.rs` | `editor_shell_messages_format_like_the_code_they_replaced` | `editor.clips.error.source_failed` wording |
+| `apps/desktop-gpui/src/i18n/settings_surface_tests.rs` | `settings_surfaces_match_the_literals_they_replaced` | Automations: "the Cap CLI" became "the command-line tool" |
+| `apps/desktop-gpui/src/i18n/messages/tests.rs` | `messages_follow_the_language` | permission and low-storage messages name Cosmoxyn Loom |
+| `apps/desktop-gpui/src/editor_export.rs` | `export_names_sanitize_titles_and_preserve_the_format_extension` | fallback export name "Cosmoxyn Loom Recording" |
