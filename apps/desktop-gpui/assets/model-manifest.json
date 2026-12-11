@@ -1,0 +1,91 @@
+{
+  "_comment": "Every caption model file the desktop app can download, pinned by size and SHA-256 (D142). Read by apps/desktop-gpui/src/transcription.rs (include_str!) and scripts/loom-mirror-models.mjs. A file with several parts is joined in order by the app; each part is pinned and mirrored separately. Mirror path = <GitHub release tag>/<asset name>.",
+  "mirror": {
+    "repo": "cosmoxyn/loom-models",
+    "base": "https://huggingface.co/cosmoxyn/loom-models/resolve/main"
+  },
+  "licenses": {
+    "nvidia-parakeet-tdt-0.6b-v2": "NVIDIA Parakeet TDT 0.6B v2 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), CC-BY-4.0. ONNX export by istupakov (https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx); 8-bit encoder quantization and part splitting by Cap (https://github.com/CapSoftware/transcription-models).",
+    "openai-whisper": "OpenAI Whisper (https://github.com/openai/whisper), MIT. ggml conversion by whisper.cpp (https://huggingface.co/ggerganov/whisper.cpp), MIT; part splitting by Cap (https://github.com/CapSoftware/transcription-models).",
+    "facebook-wav2vec2": "wav2vec2-base-960h by Facebook AI (https://huggingface.co/facebook/wav2vec2-base-960h), Apache-2.0. int8 ONNX export by Xenova (https://huggingface.co/Xenova/wav2vec2-base-960h)."
+  },
+  "files": [
+    {
+      "path": "parakeet-tdt-v2/encoder-model.q8.onnx",
+      "size": 895802223,
+      "sha256": "ba57741cd5100b1a991ba96610b0e38e448c0f52c21f6ef649fd44d36c5729cb",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v2/encoder-model.q8.onnx",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/decoder_joint-model.int8.onnx",
+      "size": 18202004,
+      "sha256": "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/decoder_joint-model.int8.onnx",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/vocab.txt",
+      "size": 93939,
+      "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/vocab.txt",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/encoder-model.onnx",
+      "size": 41770866,
+      "sha256": "98a74b21b4cc0017c1e7030319a4a96f4a9506e50f0708f3a516d02a77c96bb1",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/encoder-model.onnx.data.part0",
+      "size": 1300000000,
+      "sha256": "93dad257fc93c5ed8782518f40d1900a00f5552b46fa597c86ac1a0c0e6ebd49",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx.data.part0",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/encoder-model.onnx.data.part1",
+      "size": 1135420160,
+      "sha256": "86e971be68e93c72e33124f0600843dfb6f2cf4941fa149b5fc866533e6df222",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx.data.part1",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "parakeet-tdt-v1/decoder_joint-model.onnx",
+      "size": 72520893,
+      "sha256": "e978ddf6688527182c10fde2eb4b83068421648985ef23f7a86be732be8706c1",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/decoder_joint-model.onnx",
+      "license": "nvidia-parakeet-tdt-0.6b-v2"
+    },
+    {
+      "path": "whisper-v1/ggml-small.bin",
+      "size": 487601967,
+      "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-small.bin",
+      "license": "openai-whisper"
+    },
+    {
+      "path": "whisper-v1/ggml-medium.bin.part0",
+      "size": 800000000,
+      "sha256": "23182e96dea53b763310b202c4f33a7cea3c587d3795c439035bc5bd3c103ed9",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-medium.bin.part0",
+      "license": "openai-whisper"
+    },
+    {
+      "path": "whisper-v1/ggml-medium.bin.part1",
+      "size": 733763059,
+      "sha256": "98cd5a140c0d4b457724b5c10c32309d8ec9a17ffc7f08be8867c346e71c3075",
+      "upstream": "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-medium.bin.part1",
+      "license": "openai-whisper"
+    },
+    {
+      "path": "word-aligner-v1/wav2vec2-base-960h-int8.onnx",
+      "size": 95286046,
+      "sha256": "cd5040c147381580ed73258143dd8e0c28e800a09e74ee42ee2b3e8cb4d760a3",
+      "upstream": "https://huggingface.co/Xenova/wav2vec2-base-960h/resolve/a19f851b3d42865797e410752b4c570c871e4825/onnx/model_quantized.onnx",
+      "license": "facebook-wav2vec2"
+    }
+  ]
+}

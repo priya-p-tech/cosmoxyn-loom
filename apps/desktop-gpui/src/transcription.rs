@@ -25,7 +25,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::{Read, Write},
+    io::Read,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -46,7 +46,6 @@ use ffmpeg::{
     format::{self as avformat},
     software::resampling,
 };
-use futures_util::StreamExt;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use parakeet_rs::{ParakeetTDT, TimestampMode, Transcriber};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
@@ -55,6 +54,7 @@ use crate::i18n::tr;
 use crate::{editor_timeline::clip_timeline_offsets, store};
 
 mod align;
+mod fetch;
 mod refine;
 mod verbatim;
 
@@ -517,130 +517,131 @@ const REFINEMENT_THREADS: usize = 2;
 // Downloads
 // ---------------------------------------------------------------------------
 
-/// `MODEL_DOWNLOAD_REQUEST_TIMEOUT` (`captions.rs:2247`).
-const MODEL_DOWNLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// Every model file the app downloads, pinned by size and SHA-256, shared
+/// with `scripts/loom-mirror-models.mjs` (D142).
+#[derive(Debug, serde::Deserialize)]
+struct ModelManifest {
+    mirror: ManifestMirror,
+    files: Vec<ManifestFile>,
+}
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+#[derive(Debug, serde::Deserialize)]
+struct ManifestMirror {
+    base: String,
+}
 
-/// `download_whisper_model_to_path` (`captions.rs:2105-2196`), restricted to
-/// the two Whisper entries the catalogue offers.
+#[derive(Debug, serde::Deserialize)]
+struct ManifestFile {
+    path: String,
+    size: u64,
+    sha256: String,
+    upstream: String,
+}
+
+static MODEL_MANIFEST: LazyLock<ModelManifest> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/model-manifest.json"))
+        .expect("assets/model-manifest.json is checked by the transcription tests")
+});
+
+/// The Cosmoxyn mirror, tried before the upstream URL. `LOOM_MODEL_MIRROR`
+/// at build time replaces it; an empty value turns it off.
+fn model_mirror() -> Option<&'static str> {
+    mirror_base(option_env!("LOOM_MODEL_MIRROR").unwrap_or(MODEL_MANIFEST.mirror.base.as_str()))
+}
+
+fn mirror_base(raw: &str) -> Option<&str> {
+    let base = raw.trim().trim_end_matches('/');
+    (!base.is_empty()).then_some(base)
+}
+
+fn manifest_file(path: &str) -> Result<&'static ManifestFile, String> {
+    MODEL_MANIFEST
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .ok_or_else(|| format!("{path} is not in the model manifest"))
+}
+
+fn file_sources(file: &ManifestFile, mirror: Option<&str>) -> Vec<String> {
+    mirror
+        .map(|base| format!("{base}/{}", file.path))
+        .into_iter()
+        .chain(std::iter::once(file.upstream.clone()))
+        .collect()
+}
+
+fn manifest_parts(paths: &[&str]) -> Result<Vec<fetch::Part>, String> {
+    paths
+        .iter()
+        .map(|path| {
+            let file = manifest_file(path)?;
+            Ok(fetch::Part {
+                sources: file_sources(file, model_mirror()),
+                size: file.size,
+                sha256: file.sha256.clone(),
+            })
+        })
+        .collect()
+}
+
+fn parts_size(parts: &[fetch::Part]) -> u64 {
+    parts.iter().map(|part| part.size).sum()
+}
+
+static MODEL_HTTP: LazyLock<reqwest::Client> = LazyLock::new(fetch::new_client);
+
+/// The two Whisper entries the catalogue offers, as manifest paths joined in
+/// order.
+fn whisper_model_parts(model: &str) -> Option<&'static [&'static str]> {
+    match model {
+        "small" => Some(&["whisper-v1/ggml-small.bin"]),
+        "medium" => Some(&[
+            "whisper-v1/ggml-medium.bin.part0",
+            "whisper-v1/ggml-medium.bin.part1",
+        ]),
+        _ => None,
+    }
+}
+
+/// `download_whisper_model_to_path` (`captions.rs:2105-2196`), through the
+/// resumable, verified downloader.
 async fn download_whisper_model(model: &str) -> Result<(), String> {
-    let model_parts: &[&str] = match model {
-        "small" => &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-small.bin",
-        ],
-        "medium" => &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-medium.bin.part0",
-            "https://github.com/CapSoftware/transcription-models/releases/download/whisper-v1/ggml-medium.bin.part1",
-        ],
-        _ => return Err(format!("Unknown Whisper model: {model}")),
-    };
-
-    let path = model_path(model);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create parent directories: {e}"))?;
-    }
-
-    let total_size = total_content_length(model_parts).await;
-
-    let result = write_whisper_parts(model, model_parts, &path, total_size).await;
-    if result.is_err() {
-        // An interrupted process can leave this file behind without making
-        // an incomplete download look installed on the next disk scan.
-        let _ = std::fs::remove_file(staging_path(&path));
-    }
-    result
+    let paths =
+        whisper_model_parts(model).ok_or_else(|| format!("Unknown Whisper model: {model}"))?;
+    let parts = manifest_parts(paths)?;
+    write_whisper_parts(
+        model,
+        &parts,
+        &model_path(model),
+        &fetch::FetchConfig::default(),
+    )
+    .await
 }
 
 async fn write_whisper_parts(
     model: &str,
-    model_parts: &[&str],
+    parts: &[fetch::Part],
     path: &Path,
-    total_size: u64,
+    config: &fetch::FetchConfig,
 ) -> Result<(), String> {
-    let staging = staging_path(path);
-    let mut file = File::create(&staging).map_err(|e| format!("Failed to create file: {e}"))?;
-
-    let mut downloaded: u64 = 0;
-    let part_count = model_parts.len() as f64;
-
-    for (idx, url) in model_parts.iter().enumerate() {
-        let response = HTTP
-            .get(*url)
-            .timeout(MODEL_DOWNLOAD_REQUEST_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to download model: {e}"))?;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "Failed to download model: HTTP {}",
-                response.status()
-            ));
-        }
-
-        let part_size = response.content_length().unwrap_or(0);
-        let mut downloaded_part: u64 = 0;
-        let mut stream = response.bytes_stream();
-        while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(|e| format!("Error while downloading: {e}"))?;
-
-            file.write_all(&chunk)
-                .map_err(|e| format!("Error while writing to file: {e}"))?;
-
-            downloaded = downloaded.saturating_add(chunk.len() as u64);
-            downloaded_part = downloaded_part.saturating_add(chunk.len() as u64);
-
-            let progress = if total_size > 0 {
-                (downloaded as f64 / total_size as f64) * 100.0
-            } else if part_size > 0 {
-                ((idx as f64 + downloaded_part as f64 / part_size as f64) / part_count) * 100.0
-            } else {
-                (idx as f64 / part_count) * 100.0
-            };
-
-            set_download_progress(
-                model,
-                progress,
-                tr::transcription::download::progress(format!("{progress:.0}")),
-            );
-        }
-    }
-
-    file.flush()
-        .map_err(|e| format!("Failed to flush file: {e}"))?;
-    drop(file);
-    std::fs::rename(&staging, path).map_err(|e| format!("Failed to install model: {e}"))
+    let total = parts_size(parts);
+    let progress = |done: u64| {
+        let progress = percent(done, total);
+        set_download_progress(
+            model,
+            progress,
+            tr::transcription::download::progress(format!("{progress:.0}")),
+        );
+    };
+    fetch::download_file(&MODEL_HTTP, parts, path, config, &progress).await
 }
 
-/// Downloads land here and are renamed into place once complete, so a
-/// half-written file never sits at the path that marks a model installed.
-fn staging_path(path: &Path) -> PathBuf {
-    path.with_extension("bin.downloading")
-}
-
-/// `total_content_length` (`captions.rs:2198-2218`).
-async fn total_content_length(urls: &[&str]) -> u64 {
-    let mut total: u64 = 0;
-    for url in urls {
-        let Ok(resp) = HTTP
-            .head(*url)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-        else {
-            return 0;
-        };
-        if !resp.status().is_success() {
-            return 0;
-        }
-        match resp.content_length() {
-            Some(size) => total = total.saturating_add(size),
-            None => return 0,
-        }
+fn percent(done: u64, total: u64) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        done as f64 / total as f64 * 100.0
     }
-    total
 }
 
 /// The Recommended model. Its encoder keeps 8-bit block-wise weights
@@ -648,27 +649,19 @@ async fn total_content_length(urls: &[&str]) -> u64 {
 /// also quantized every activation tensor to 8 bits with one dynamic scale,
 /// which moved its output far from the full model's and made it hear nothing
 /// on some short clips. It is named `encoder-model.onnx` because Parakeet
-/// loads that name first.
+/// loads that name first. Each entry is a file and the manifest paths of the
+/// parts joined into it.
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 const PARAKEET_TDT_INT8_MODEL_FILES: &[(&str, &[&str])] = &[
     (
         "encoder-model.onnx",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v2/encoder-model.q8.onnx",
-        ],
+        &["parakeet-tdt-v2/encoder-model.q8.onnx"],
     ),
     (
         "decoder_joint-model.int8.onnx",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/decoder_joint-model.int8.onnx",
-        ],
+        &["parakeet-tdt-v1/decoder_joint-model.int8.onnx"],
     ),
-    (
-        "vocab.txt",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/vocab.txt",
-        ],
-    ),
+    ("vocab.txt", &["parakeet-tdt-v1/vocab.txt"]),
 ];
 
 /// `PARAKEET_TDT_FULL_MODEL_FILES` (`captions.rs:2270-2296`).
@@ -676,29 +669,20 @@ const PARAKEET_TDT_INT8_MODEL_FILES: &[(&str, &[&str])] = &[
 const PARAKEET_TDT_FULL_MODEL_FILES: &[(&str, &[&str])] = &[
     (
         "encoder-model.onnx",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx",
-        ],
+        &["parakeet-tdt-v1/encoder-model.onnx"],
     ),
     (
         "encoder-model.onnx.data",
         &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx.data.part0",
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/encoder-model.onnx.data.part1",
+            "parakeet-tdt-v1/encoder-model.onnx.data.part0",
+            "parakeet-tdt-v1/encoder-model.onnx.data.part1",
         ],
     ),
     (
         "decoder_joint-model.onnx",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/decoder_joint-model.onnx",
-        ],
+        &["parakeet-tdt-v1/decoder_joint-model.onnx"],
     ),
-    (
-        "vocab.txt",
-        &[
-            "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v1/vocab.txt",
-        ],
-    ),
+    ("vocab.txt", &["parakeet-tdt-v1/vocab.txt"]),
 ];
 
 /// `PARAKEET_MODEL_CLEANUP_FILES` (`captions.rs:2298-2306`).
@@ -712,25 +696,6 @@ const PARAKEET_MODEL_CLEANUP_FILES: &[&str] = &[
     "nemo128.onnx",
     "vocab.txt",
 ];
-
-/// `PARAKEET_KNOWN_PART_SIZES` (`captions.rs:2308-2316`).
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-const PARAKEET_KNOWN_PART_SIZES: &[(&str, u64)] = &[
-    ("encoder-model.q8.onnx", 895_802_223),
-    ("decoder_joint-model.int8.onnx", 18_202_004),
-    ("encoder-model.onnx", 41_770_866),
-    ("encoder-model.onnx.data.part0", 1_300_000_000),
-    ("encoder-model.onnx.data.part1", 1_135_420_160),
-    ("decoder_joint-model.onnx", 72_520_893),
-    ("vocab.txt", 93_939),
-];
-
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-fn parakeet_known_part_size(url: &str) -> Option<u64> {
-    PARAKEET_KNOWN_PART_SIZES
-        .iter()
-        .find_map(|(name, size)| url.ends_with(name).then_some(*size))
-}
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 fn parakeet_model_files_for_dir(
@@ -751,50 +716,6 @@ fn parakeet_staging_dir(validated_dir: &Path) -> PathBuf {
             .and_then(|n| n.to_str())
             .unwrap_or("model")
     ))
-}
-
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-async fn parakeet_model_file_sizes(
-    model_files: &'static [(&'static str, &'static [&'static str])],
-) -> Result<Vec<(&'static str, u64)>, String> {
-    let mut sizes = Vec::with_capacity(model_files.len());
-    for (filename, urls) in model_files {
-        let mut file_size = 0_u64;
-        for url in *urls {
-            let resp = HTTP
-                .head(*url)
-                .timeout(Duration::from_secs(30))
-                .send()
-                .await
-                .map_err(|e| format!("Failed to get size for {filename}: {e}"))?;
-
-            if !resp.status().is_success() {
-                return Err(format!(
-                    "Failed to get size for {filename}: HTTP {}",
-                    resp.status()
-                ));
-            }
-
-            let part_size = resp
-                .content_length()
-                .filter(|size| *size > 0)
-                .or_else(|| parakeet_known_part_size(url))
-                .unwrap_or(0);
-            file_size = file_size.saturating_add(part_size);
-        }
-        sizes.push((*filename, file_size));
-    }
-    Ok(sizes)
-}
-
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-fn parakeet_model_files_match(dir: &Path, expected_files: &[(&str, u64)]) -> bool {
-    expected_files.iter().all(|(filename, expected_size)| {
-        let Ok(metadata) = std::fs::metadata(dir.join(filename)) else {
-            return false;
-        };
-        metadata.is_file() && (*expected_size == 0 || metadata.len() == *expected_size)
-    })
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
@@ -824,109 +745,58 @@ fn finalize_parakeet_model_download(
     Ok(())
 }
 
-/// `download_parakeet_model_to_dir` (`captions.rs:2455-2565`): staged into a
-/// sibling `.downloading` directory, size-verified, then renamed into place.
+/// `download_parakeet_model_to_dir` (`captions.rs:2455-2565`): each file is
+/// fetched and verified into a sibling `.downloading` directory, which keeps
+/// finished files and partial ranges across failures, then moved into place.
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 async fn download_parakeet_model(model: &str) -> Result<(), String> {
     let validated_dir = model_path(model);
-    std::fs::create_dir_all(&validated_dir)
-        .map_err(|e| format!("Failed to create model directory: {e}"))?;
-
     let model_files = parakeet_model_files_for_dir(&validated_dir);
-    let expected_file_sizes = parakeet_model_file_sizes(model_files).await?;
-
-    let staging_dir = parakeet_staging_dir(&validated_dir);
-    if parakeet_model_files_match(&staging_dir, &expected_file_sizes) {
-        tracing::info!("Finalizing previously completed Parakeet model download");
-        finalize_parakeet_model_download(&validated_dir, &staging_dir, model_files)?;
-        invalidate_parakeet_cache_for_dir(&validated_dir);
-        return Ok(());
-    }
-
-    if staging_dir.exists() {
-        std::fs::remove_dir_all(&staging_dir)
-            .map_err(|e| format!("Failed to clean staging directory: {e}"))?;
-    }
-    std::fs::create_dir_all(&staging_dir)
-        .map_err(|e| format!("Failed to create staging directory: {e}"))?;
-
-    let total_size = expected_file_sizes
+    let files = model_files
         .iter()
-        .fold(0_u64, |acc, (_, size)| acc.saturating_add(*size));
-
-    let mut downloaded_total: u64 = 0;
-
-    let download_result: Result<(), String> = async {
-        for (idx, (filename, urls)) in model_files.iter().enumerate() {
-            let file_path = staging_dir.join(filename);
-            let mut file = File::create(&file_path)
-                .map_err(|e| format!("Failed to create {filename}: {e}"))?;
-
-            for url in *urls {
-                tracing::info!("Downloading {filename} part from {url}");
-
-                let response = HTTP
-                    .get(*url)
-                    .timeout(MODEL_DOWNLOAD_REQUEST_TIMEOUT)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Failed to download {filename}: {e}"))?;
-
-                if !response.status().is_success() {
-                    return Err(format!(
-                        "Failed to download {filename}: HTTP {}",
-                        response.status()
-                    ));
-                }
-
-                let mut stream = response.bytes_stream();
-                while let Some(chunk_result) = stream.next().await {
-                    let chunk =
-                        chunk_result.map_err(|e| format!("Download error for {filename}: {e}"))?;
-                    file.write_all(&chunk)
-                        .map_err(|e| format!("Write error for {filename}: {e}"))?;
-
-                    downloaded_total = downloaded_total.saturating_add(chunk.len() as u64);
-
-                    let progress = if total_size > 0 {
-                        (downloaded_total as f64 / total_size as f64) * 100.0
-                    } else {
-                        ((idx as f64 + 0.5) / model_files.len() as f64) * 100.0
-                    };
-
-                    set_download_progress(
-                        model,
-                        progress,
-                        tr::transcription::download::file_progress(
-                            filename,
-                            format!("{progress:.0}"),
-                        ),
-                    );
-                }
-            }
-
-            file.flush()
-                .map_err(|e| format!("Failed to flush {filename}: {e}"))?;
-
-            tracing::info!("Finished downloading {filename}");
-        }
-        Ok(())
-    }
-    .await;
-
-    if let Err(e) = &download_result {
-        tracing::warn!("Download failed, cleaning up staging directory: {e}");
-        let _ = std::fs::remove_dir_all(&staging_dir);
-        return Err(e.clone());
-    }
-
-    if !parakeet_model_files_match(&staging_dir, &expected_file_sizes) {
-        let _ = std::fs::remove_dir_all(&staging_dir);
-        return Err("Downloaded model files did not match expected sizes".to_string());
-    }
-
+        .map(|(filename, paths)| Ok((*filename, manifest_parts(paths)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let staging_dir = parakeet_staging_dir(&validated_dir);
+    write_parakeet_files(model, &files, &staging_dir, &fetch::FetchConfig::default()).await?;
     finalize_parakeet_model_download(&validated_dir, &staging_dir, model_files)?;
     invalidate_parakeet_cache_for_dir(&validated_dir);
+    Ok(())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+async fn write_parakeet_files(
+    model: &str,
+    files: &[(&str, Vec<fetch::Part>)],
+    staging_dir: &Path,
+    config: &fetch::FetchConfig,
+) -> Result<(), String> {
+    std::fs::create_dir_all(staging_dir)
+        .map_err(|e| format!("Failed to create staging directory: {e}"))?;
+    let total: u64 = files.iter().map(|(_, parts)| parts_size(parts)).sum();
+    let mut finished = 0;
+    for (filename, parts) in files {
+        let dest = staging_dir.join(filename);
+        if fetch::file_matches(&dest, parts).await {
+            tracing::info!("{filename} is already downloaded");
+        } else {
+            if dest.exists() {
+                std::fs::remove_file(&dest)
+                    .map_err(|e| format!("Failed to replace {filename}: {e}"))?;
+            }
+            tracing::info!("Downloading {filename}");
+            let progress = |done: u64| {
+                let progress = percent(finished + done, total);
+                set_download_progress(
+                    model,
+                    progress,
+                    tr::transcription::download::file_progress(filename, format!("{progress:.0}")),
+                );
+            };
+            fetch::download_file(&MODEL_HTTP, parts, &dest, config, &progress).await?;
+            tracing::info!("Finished downloading {filename}");
+        }
+        finished += parts_size(parts);
+    }
     Ok(())
 }
 
@@ -939,15 +809,12 @@ async fn download_parakeet_model(_model: &str) -> Result<(), String> {
 // Word aligner
 // ---------------------------------------------------------------------------
 
-/// wav2vec2-base-960h (Apache-2.0) as an int8 ONNX export, pinned to a commit
-/// and checked by hash. It only refines the timing of words an engine already
+/// wav2vec2-base-960h (Apache-2.0) as an int8 ONNX export, pinned in the
+/// model manifest. It only refines the timing of words an engine already
 /// heard, in English, so a missing or failed download just keeps the engine's
 /// own timings.
 const ALIGNER_FILE: &str = "word-aligner-wav2vec2-base-960h-int8.onnx";
-const ALIGNER_URL: &str = "https://huggingface.co/Xenova/wav2vec2-base-960h/resolve/a19f851b3d42865797e410752b4c570c871e4825/onnx/model_quantized.onnx";
-const ALIGNER_SHA256: &str = "cd5040c147381580ed73258143dd8e0c28e800a09e74ee42ee2b3e8cb4d760a3";
-const ALIGNER_BYTES: u64 = 95_286_046;
-const ALIGNER_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const ALIGNER_MANIFEST_PATH: &str = "word-aligner-v1/wav2vec2-base-960h-int8.onnx";
 
 static ALIGNER_DOWNLOAD: Mutex<()> = Mutex::new(());
 
@@ -956,55 +823,21 @@ fn aligner_path() -> PathBuf {
 }
 
 fn aligner_installed(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == ALIGNER_BYTES)
+    manifest_file(ALIGNER_MANIFEST_PATH)
+        .is_ok_and(|file| std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == file.size))
 }
 
 async fn download_aligner(path: &Path) -> Result<(), String> {
-    use sha2::Digest as _;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {parent:?}: {e}"))?;
-    }
-    let staging = path.with_extension("onnx.downloading");
-    let result = async {
-        let response = HTTP
-            .get(ALIGNER_URL)
-            .timeout(ALIGNER_DOWNLOAD_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to download the word aligner: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "Failed to download the word aligner: HTTP {}",
-                response.status()
-            ));
-        }
-        let mut file =
-            File::create(&staging).map_err(|e| format!("Failed to create {staging:?}: {e}"))?;
-        let mut hasher = sha2::Sha256::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| format!("Error while downloading: {e}"))?;
-            hasher.update(&chunk);
-            file.write_all(&chunk)
-                .map_err(|e| format!("Error while writing the word aligner: {e}"))?;
-        }
-        file.flush()
-            .map_err(|e| format!("Failed to flush the word aligner: {e}"))?;
-        let digest = hasher.finalize();
-        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        if hex != ALIGNER_SHA256 {
-            return Err(format!(
-                "The word aligner download is corrupt (sha256 {hex})"
-            ));
-        }
-        std::fs::rename(&staging, path)
-            .map_err(|e| format!("Failed to install the word aligner: {e}"))
-    }
-    .await;
-    if result.is_err() {
-        let _ = std::fs::remove_file(&staging);
-    }
-    result
+    let parts = manifest_parts(&[ALIGNER_MANIFEST_PATH])?;
+    fetch::download_file(
+        &MODEL_HTTP,
+        &parts,
+        path,
+        &fetch::FetchConfig::default(),
+        &|_| {},
+    )
+    .await
+    .map_err(|error| format!("Failed to download the word aligner: {error}"))
 }
 
 /// The aligner, downloaded on first use. `None` when it cannot be had now:
@@ -2674,6 +2507,8 @@ mod download_tests;
 #[cfg(test)]
 mod eval;
 #[cfg(test)]
+mod fetch_tests;
+#[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]
 mod verify_tests;
@@ -2681,6 +2516,107 @@ mod verify_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_downloadable_file_is_pinned_in_the_manifest() {
+        let mut referenced: Vec<&str> = ["small", "medium"]
+            .into_iter()
+            .flat_map(|model| whisper_model_parts(model).unwrap().iter().copied())
+            .collect();
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+        for (_, parts) in PARAKEET_TDT_INT8_MODEL_FILES
+            .iter()
+            .chain(PARAKEET_TDT_FULL_MODEL_FILES)
+        {
+            referenced.extend(parts.iter().copied());
+        }
+        referenced.push(ALIGNER_MANIFEST_PATH);
+
+        for path in &referenced {
+            let file = manifest_file(path).unwrap();
+            assert!(file.size > 0, "{path}");
+            assert_eq!(file.sha256.len(), 64, "{path}");
+            assert!(
+                file.sha256
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                "{path}"
+            );
+            assert!(file.upstream.starts_with("https://"), "{path}");
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+        for file in &MODEL_MANIFEST.files {
+            assert!(
+                referenced.contains(&file.path.as_str()),
+                "{} is pinned but never downloaded",
+                file.path
+            );
+        }
+        let github = "https://github.com/CapSoftware/transcription-models/releases/download/";
+        for file in &MODEL_MANIFEST.files {
+            if let Some(release_path) = file.upstream.strip_prefix(github) {
+                assert_eq!(release_path, file.path, "mirror path keeps the release tag");
+            }
+        }
+    }
+
+    #[test]
+    fn pinned_sizes_match_the_published_files() {
+        let size = |path: &str| manifest_file(path).unwrap().size;
+        assert_eq!(size("parakeet-tdt-v2/encoder-model.q8.onnx"), 895_802_223);
+        assert_eq!(
+            size("whisper-v1/ggml-medium.bin.part0") + size("whisper-v1/ggml-medium.bin.part1"),
+            1_533_763_059,
+            "ggml-medium.bin on huggingface.co/ggerganov/whisper.cpp"
+        );
+        assert_eq!(
+            size("parakeet-tdt-v1/encoder-model.onnx.data.part0")
+                + size("parakeet-tdt-v1/encoder-model.onnx.data.part1"),
+            2_435_420_160
+        );
+        let aligner = manifest_file(ALIGNER_MANIFEST_PATH).unwrap();
+        assert_eq!(aligner.size, 95_286_046);
+        assert_eq!(
+            aligner.sha256,
+            "cd5040c147381580ed73258143dd8e0c28e800a09e74ee42ee2b3e8cb4d760a3"
+        );
+        assert!(
+            aligner
+                .upstream
+                .contains("a19f851b3d42865797e410752b4c570c871e4825")
+        );
+    }
+
+    #[test]
+    fn the_mirror_is_tried_before_the_upstream_url() {
+        let file = manifest_file("parakeet-tdt-v2/encoder-model.q8.onnx").unwrap();
+        assert_eq!(
+            file_sources(file, Some("https://mirror.example/resolve/main")),
+            [
+                "https://mirror.example/resolve/main/parakeet-tdt-v2/encoder-model.q8.onnx",
+                "https://github.com/CapSoftware/transcription-models/releases/download/parakeet-tdt-v2/encoder-model.q8.onnx",
+            ]
+        );
+        assert_eq!(file_sources(file, None), vec![file.upstream.as_str()]);
+        assert_eq!(
+            MODEL_MANIFEST.mirror.base,
+            "https://huggingface.co/cosmoxyn/loom-models/resolve/main"
+        );
+        assert_eq!(
+            mirror_base(" https://m.example/x/ "),
+            Some("https://m.example/x")
+        );
+        assert_eq!(mirror_base(""), None);
+        if option_env!("LOOM_MODEL_MIRROR").is_none() {
+            assert_eq!(model_mirror(), Some(MODEL_MANIFEST.mirror.base.as_str()));
+        }
+        let parts = manifest_parts(&["whisper-v1/ggml-small.bin"]).unwrap();
+        assert_eq!(
+            parts[0].sources.last(),
+            Some(&manifest_file("whisper-v1/ggml-small.bin").unwrap().upstream)
+        );
+        assert!(manifest_parts(&["nope/missing.bin"]).is_err());
+    }
 
     #[test]
     fn parakeet_keeps_the_languages_it_can_write() {
@@ -3066,15 +3002,15 @@ mod tests {
             ],
         );
         assert!(parakeet_model_installed(&recommended));
-        let encoder_urls = PARAKEET_TDT_INT8_MODEL_FILES
+        let encoder_parts = PARAKEET_TDT_INT8_MODEL_FILES
             .iter()
             .find(|(file, _)| *file == "encoder-model.onnx")
-            .map(|(_, urls)| *urls)
+            .map(|(_, parts)| *parts)
             .unwrap();
         assert!(
-            encoder_urls
+            encoder_parts
                 .iter()
-                .all(|url| parakeet_known_part_size(url).is_some() && !url.contains(".int8."))
+                .all(|part| manifest_file(part).is_ok() && !part.contains(".int8."))
         );
 
         let full = install(
