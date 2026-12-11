@@ -324,4 +324,129 @@ mod tests {
         assert!(REPO_URL.starts_with("https://"));
         assert!(!REPO_URL.ends_with('/'));
     }
+
+    /// W22 (D143): every app icon is the Cosmoxyn Loom logo, a purple tile,
+    /// not Cap's white-and-blue rings. The mean colour of the opaque pixels
+    /// tells them apart: Cap's is about (210, 225, 255), Loom's (117, 76, 185).
+    fn assert_loom_art(label: &str, png: &[u8], size: u32) {
+        let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+            .unwrap_or_else(|error| panic!("{label}: {error}"))
+            .to_rgba8();
+        assert_eq!(image.dimensions(), (size, size), "{label}");
+        let (mut red, mut green, mut blue, mut count) = (0u64, 0u64, 0u64, 0u64);
+        for pixel in image.pixels().filter(|pixel| pixel[3] > 200) {
+            red += u64::from(pixel[0]);
+            green += u64::from(pixel[1]);
+            blue += u64::from(pixel[2]);
+            count += 1;
+        }
+        assert!(count > 0, "{label}: no opaque pixels");
+        let (red, green, blue) = (red / count, green / count, blue / count);
+        assert!(
+            green < 120 && blue > green + 60 && red > green,
+            "{label}: mean colour ({red}, {green}, {blue}) is not the Loom logo"
+        );
+    }
+
+    #[test]
+    fn w22_app_icons_are_the_loom_logo() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (path, size) in [
+            ("icons/32x32.png", 32),
+            ("icons/128x128.png", 128),
+            ("icons/128x128@2x.png", 256),
+            ("icons/icon.png", 512),
+            ("icons/Square310x310Logo.png", 310),
+            ("assets/dock-icon.png", 512),
+            // The Windows tray shows this one in colour; the macOS tray uses
+            // the monochrome mode glyphs, which stay.
+            ("assets/tray/tray-default-icon.png", 424),
+        ] {
+            let bytes = std::fs::read(root.join(path)).expect(path);
+            assert_loom_art(path, &bytes, size);
+        }
+    }
+
+    #[test]
+    fn w22_windows_icon_frames_are_the_loom_logo() {
+        let ico = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.ico"))
+            .expect("icon.ico");
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let mut sizes = Vec::new();
+        for index in 0..count {
+            let entry = &ico[6 + 16 * index..22 + 16 * index];
+            let size = if entry[0] == 0 {
+                256
+            } else {
+                u32::from(entry[0])
+            };
+            let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            assert_loom_art(
+                &format!("icon.ico {size}"),
+                &ico[offset..offset + length],
+                size,
+            );
+            sizes.push(size);
+        }
+        sizes.sort_unstable();
+        assert_eq!(sizes, [16, 24, 32, 48, 64, 256]);
+    }
+
+    #[test]
+    fn w22_macos_icon_frames_are_the_loom_logo() {
+        let icns =
+            std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/macos/icon.icns"))
+                .expect("icon.icns");
+        assert_eq!(&icns[..4], b"icns");
+        let mut offset = 8;
+        let mut checked = Vec::new();
+        let mut kinds = Vec::new();
+        while offset + 8 <= icns.len() {
+            let kind = std::str::from_utf8(&icns[offset..offset + 4])
+                .unwrap()
+                .to_string();
+            let length =
+                u32::from_be_bytes(icns[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            let body = &icns[offset + 8..offset + length];
+            let size = match kind.as_str() {
+                "ic04" => Some(16),
+                "ic05" | "ic11" => Some(32),
+                "ic12" => Some(64),
+                "ic07" => Some(128),
+                "ic08" | "ic13" => Some(256),
+                "ic09" | "ic14" => Some(512),
+                "ic10" => Some(1024),
+                _ => None,
+            };
+            kinds.push(kind.clone());
+            if let Some(size) = size
+                && body.starts_with(b"\x89PNG")
+            {
+                assert_loom_art(&format!("icon.icns {kind}"), body, size);
+                checked.push(size);
+            }
+            offset += length;
+        }
+        checked.sort_unstable();
+        checked.dedup();
+        // iconutil stores 16x16 (`ic04`) as raw ARGB, not PNG.
+        assert_eq!(checked, [32, 64, 128, 256, 512, 1024]);
+        assert!(kinds.iter().any(|kind| kind == "ic04"), "{kinds:?}");
+    }
+
+    /// The in-app mark is the server's favicon with a 1x display size, so
+    /// there is one source for the logo.
+    #[test]
+    fn w22_in_app_mark_is_the_loom_favicon() {
+        let favicon = include_str!("../../../loom-server/public/favicon.svg");
+        let mark = include_str!("../assets/icons/logo-mark.svg");
+        let sized = favicon.replacen(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\" viewBox",
+            1,
+        );
+        assert_ne!(sized, favicon, "favicon root element changed");
+        assert_eq!(mark, sized);
+    }
 }
