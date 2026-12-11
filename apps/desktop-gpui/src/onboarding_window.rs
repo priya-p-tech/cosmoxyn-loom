@@ -1205,10 +1205,19 @@ impl OnboardingWindow {
         let logo_y = -24. * logo_leave * travel;
         let logo_opacity = ease(beat(m.t, 0.6, 1.2)) * (1. - logo_leave);
 
-        let logo = img("onboarding/wordmark.svg")
-            .w(px(120.))
+        // The Loom mark and name in place of Cap's wordmark (W22, D143).
+        let logo = div()
             .h(px(40.))
-            .object_fit(ObjectFit::Contain);
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.))
+            .child(img("icons/logo-mark.svg").size(px(36.)).flex_shrink_0())
+            .child(
+                copy(crate::app_identity::APP_NAME, 20., ink)
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap(),
+            );
 
         let shadow = |color: u32, y: f32, blur: f32, spread: f32, inset: bool| gpui::BoxShadow {
             color: rgba(color).into(),

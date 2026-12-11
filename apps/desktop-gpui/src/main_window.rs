@@ -102,6 +102,48 @@ fn take_pending_recording_inputs(
 
 pub(crate) const INSTANT_MODE_ENABLED: bool = false;
 
+/// `render_body`'s `px(13.)`.
+const BODY_PADDING_X: f32 = 13.;
+/// The Loom mark in the header row.
+const HEADER_MARK_SIZE: f32 = 28.;
+const HEADER_GAP: f32 = 6.;
+const HEADER_WORDMARK_SIZE: f32 = 14.;
+/// The mode pill with all three modes: three 34px buttons, 2px gaps and 3px
+/// padding each side. Instant is hidden today, so this is an upper bound.
+const MODE_PILL_MAX_WIDTH: f32 = 3. * 34. + 2. * 2. + 2. * 3.;
+/// Room left between the name and the pill so the row never touches.
+const HEADER_MIN_SPACING: f32 = 12.;
+const SHORT_WORDMARK: &str = "Loom";
+
+/// A deliberately generous width for one line of Geist Medium: 0.7em per
+/// character. The real advance of "Cosmoxyn Loom" at 14px is 110px (0.6em).
+fn estimated_text_width(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * 0.7
+}
+
+/// The full product name when it fits in `available` pixels, else "Loom".
+fn wordmark_for(available: f32) -> &'static str {
+    let name = crate::app_identity::APP_NAME;
+    if estimated_text_width(name, HEADER_WORDMARK_SIZE) <= available {
+        name
+    } else {
+        SHORT_WORDMARK
+    }
+}
+
+/// The header's name: what is left of the row after the mark, the widest
+/// mode pill and the spacing between them.
+fn header_wordmark() -> &'static str {
+    wordmark_for(
+        MAIN_WINDOW_WIDTH
+            - 2. * BODY_PADDING_X
+            - HEADER_MARK_SIZE
+            - HEADER_GAP
+            - MODE_PILL_MAX_WIDTH
+            - HEADER_MIN_SPACING,
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Instant,
@@ -1027,7 +1069,6 @@ pub struct MainWindow {
     recovery_pending: bool,
     recovery_scan_task: Option<Task<()>>,
     recovery_action_task: Option<Task<()>>,
-    plan: PlanBadge,
     /// Display/window thumbnails and app icons for the target cards. See
     /// `target_thumbnails::ThumbnailCache` for why this is per-view rather
     /// than an app global.
@@ -1047,27 +1088,6 @@ pub struct MainWindow {
     prewarm_task: Option<gpui::Task<()>>,
     keyboard_nav: bool,
     _keyboard_nav: gpui::Subscription,
-}
-
-/// `createLicenseQuery` (`utils/queries.ts:257-273`): pro from the auth
-/// plan first, then a commercial license, then personal.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PlanBadge {
-    Personal,
-    Pro,
-    Commercial,
-}
-
-impl PlanBadge {
-    fn current() -> Self {
-        if crate::store::auth_snapshot().is_upgraded() {
-            Self::Pro
-        } else if crate::store::commercial_license().is_some() {
-            Self::Commercial
-        } else {
-            Self::Personal
-        }
-    }
 }
 
 impl MainWindow {
@@ -1316,7 +1336,6 @@ impl MainWindow {
             recovery_pending: false,
             recovery_scan_task: None,
             recovery_action_task: None,
-            plan: PlanBadge::current(),
             thumbnails: target_thumbnails::ThumbnailCache::default(),
             display_thumbnail_task: None,
             window_thumbnail_task: None,
@@ -1911,7 +1930,7 @@ impl MainWindow {
         };
         if !recover
             && !crate::platform::confirm_dialog(
-                "Cap",
+                crate::app_identity::APP_NAME,
                 tr::main::delete_recording_confirm(),
                 tr::common::yes(),
                 tr::common::no(),
@@ -4396,7 +4415,6 @@ impl MainWindow {
     }
 
     pub(crate) fn show_recorder(&mut self, cx: &mut Context<Self>) {
-        self.plan = PlanBadge::current();
         cx.notify();
         if self.panel.is_some() {
             self.close_panel(cx);
@@ -5267,7 +5285,7 @@ impl MainWindow {
     ) {
         cx.spawn_in(window, async move |_, cx| {
             if !crate::platform::confirm_dialog(
-                "Cap",
+                crate::app_identity::APP_NAME,
                 tr::main::delete_recording_confirm(),
                 tr::common::yes(),
                 tr::common::no(),
@@ -5309,7 +5327,7 @@ impl MainWindow {
         let key = app_windows::screenshot_editor_key(&bundle);
         cx.spawn_in(window, async move |_this, cx| {
             if !crate::platform::confirm_dialog(
-                "Cap",
+                crate::app_identity::APP_NAME,
                 tr::main::delete_screenshot_confirm(),
                 tr::common::yes(),
                 tr::common::no(),
@@ -6574,15 +6592,15 @@ impl MainWindow {
             .mt(px(4.))
             .flex_shrink_0()
             .child(
-                // `flex items-center space-x-1` around the logo and its badge.
+                // The Loom mark and the product name (W22, D143). Cap's plan
+                // badge is gone: Loom has no plans.
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(HEADER_GAP))
                     .when(!recording_clip, |this| {
-                        this.child(self.render_logo())
-                            .child(self.render_plan_badge())
+                        this.child(self.render_logo()).child(self.render_wordmark())
                     })
                     .when(recording_clip, |this| {
                         this.child(
@@ -6617,67 +6635,25 @@ impl MainWindow {
             )
     }
 
-    /// The plan badge: Personal is `text-[0.6rem] ml-2 rounded-lg border
-    /// border-gray-5 px-1 py-0.5 bg-gray-3 hover:bg-gray-5`, a button; Pro and
-    /// Commercial are a non-interactive span on `--blue-400`. Which one
-    /// applies is [`PlanBadge::current`], the license query's resolution.
-    fn render_plan_badge(&self) -> impl IntoElement {
-        let theme = self.theme;
-
-        let badge = div()
-            .id("plan-badge")
-            .flex()
-            .items_center()
+    /// The Loom mark goes through `img()`, not `svg()`: `svg()` keeps only
+    /// the alpha and tints it one colour, which would flatten the gradient
+    /// tile, the threads and the play button into a silhouette. `img()`
+    /// rasterises through resvg at `SMOOTH_SVG_SCALE_FACTOR` (2x), so the
+    /// SVG declares a 40px size: an 80px raster for 56 device pixels.
+    fn render_logo(&self) -> impl IntoElement {
+        img("icons/logo-mark.svg")
+            .size(px(HEADER_MARK_SIZE))
             .flex_shrink_0()
-            .ml(px(8.))
-            .px(px(4.))
-            .py(px(2.))
-            .rounded(px(8.))
-            .text_size(px(9.6));
-
-        match self.plan {
-            PlanBadge::Personal => badge
-                .border_1()
-                .border_color(theme.body_border(5))
-                .bg(theme.body_fill(3))
-                .text_color(theme.gray_12)
-                .child(tr::main::plan::personal())
-                .hover(|style| style.bg(theme.body_hover_fill(5)))
-                .on_click(|_, _, cx| {
-                    cx.open_url(crate::auth::PRICING_URL);
-                }),
-            PlanBadge::Pro | PlanBadge::Commercial => badge
-                .bg(theme.blue_9)
-                .text_color(gpui::white())
-                .child(if self.plan == PlanBadge::Commercial {
-                    tr::main::plan::commercial()
-                } else {
-                    "Pro"
-                }),
-        }
     }
 
-    /// This goes through `img()`, not `svg()`. The two take different paths in
-    /// gpui: `svg()` keeps only the alpha and tints it with one colour, which
-    /// would flatten the badge, the three blue rings and the wordmark into a
-    /// single silhouette, whereas `img()` rasterises through resvg and keeps
-    /// the colour. `img()` also renders at `SMOOTH_SVG_SCALE_FACTOR` (2x), so
-    /// the 103px-wide source becomes a 206px raster -- more than the 168 device
-    /// pixels an 84px lockup needs on a 2x display. Keep the SVG's declared
-    /// size at 1x: the sprite sampler has no mipmaps, so a 4x source shrinks
-    /// about 5x on screen and its edges alias.
-    ///
-    /// The app ships two files rather than recolouring one, so this picks the
-    /// same way it does.
-    fn render_logo(&self) -> impl IntoElement {
-        img(if self.theme.is_dark() {
-            "icons/logo-full-dark.svg"
-        } else {
-            "icons/logo-full.svg"
-        })
-        .w(px(84.))
-        .h(px(84. * 40. / 103.))
-        .flex_shrink_0()
+    fn render_wordmark(&self) -> impl IntoElement {
+        div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(px(HEADER_WORDMARK_SIZE))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.gray_12)
+            .child(header_wordmark())
     }
 
     fn clear_mode_hover(&mut self) {
@@ -7951,6 +7927,51 @@ mod instant_mode_tests {
                 serde_json::json!({ "mode": slug })
             ));
             assert_eq!(Mode::from_store(), expected, "{slug}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod loom_header_tests {
+    use super::*;
+
+    /// W22: the header is the Loom mark and the product name. The full name
+    /// is used only while it fits next to the widest mode pill (all three
+    /// modes) without truncating.
+    #[test]
+    fn the_header_names_cosmoxyn_loom_when_it_fits() {
+        assert_eq!(header_wordmark(), "Cosmoxyn Loom");
+        let content = MAIN_WINDOW_WIDTH - 2. * BODY_PADDING_X;
+        let left = HEADER_MARK_SIZE
+            + HEADER_GAP
+            + estimated_text_width(header_wordmark(), HEADER_WORDMARK_SIZE);
+        assert!(
+            left + MODE_PILL_MAX_WIDTH + HEADER_MIN_SPACING <= content,
+            "{left} + {MODE_PILL_MAX_WIDTH} does not fit in {content}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_would_truncate_falls_back_to_loom() {
+        assert_eq!(wordmark_for(10_000.), "Cosmoxyn Loom");
+        assert_eq!(wordmark_for(40.), "Loom");
+    }
+
+    /// The mark is the Loom logo (`loom-server/public/favicon.svg`), not
+    /// Cap's lockup, and there is no plan badge source left in the header.
+    #[test]
+    fn the_header_draws_the_loom_mark_and_no_plan_badge() {
+        let source = include_str!("main_window.rs");
+        let header = &source[source.find("fn render_logo_row").expect("logo row")..];
+        let header = &header[..header.find("fn clear_mode_hover").expect("end")];
+        assert!(header.contains("\"icons/logo-mark.svg\""));
+        for gone in [
+            "logo-full",
+            "plan-badge",
+            "render_plan_badge",
+            "PRICING_URL",
+        ] {
+            assert!(!header.contains(gone), "{gone} is still in the header");
         }
     }
 }
