@@ -1650,9 +1650,53 @@ pub fn seed_recording_marker_hotkey() {
 
 // -- Transcription hints --------------------------------------------------------
 
-/// `DEFAULT_TRANSCRIPTION_HINTS` (`apps/desktop/src/utils/general-settings.ts`).
-pub const DEFAULT_TRANSCRIPTION_HINTS: &[&str] =
+/// `DEFAULT_TRANSCRIPTION_HINTS` (`apps/desktop/src/utils/general-settings.ts`),
+/// with Loom's own terms instead of Cap's sample (W22, D143).
+pub const DEFAULT_TRANSCRIPTION_HINTS: &[&str] = &["Cosmoxyn", "Cosmoxyn Loom"];
+
+/// Cap's shipped sample list. A store holding exactly this was never edited.
+const CAP_SAMPLE_TRANSCRIPTION_HINTS: &[&str] =
     &["Cap", "TypeScript", "My Brand Name", "mywebsite.com"];
+
+/// Set once [`migrate_cap_sample_transcription_hints`] has run.
+const TRANSCRIPTION_HINTS_MIGRATED: &str = "loomTranscriptionHintsMigrated";
+
+/// One time: a stored list that is exactly Cap's sample (the same four terms
+/// in any order) becomes Loom's defaults. Any other list is the user's and is
+/// left alone; no list at all already reads as Loom's defaults, so nothing is
+/// written then.
+pub fn migrate_cap_sample_transcription_hints() {
+    let settings = store_section(GENERAL_SETTINGS);
+    let Some(stored) = settings.get("transcriptionHints").and_then(Value::as_array) else {
+        return;
+    };
+    if settings
+        .get(TRANSCRIPTION_HINTS_MIGRATED)
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return;
+    }
+    let mut terms: Vec<&str> = stored.iter().filter_map(Value::as_str).collect();
+    let mut sample = CAP_SAMPLE_TRANSCRIPTION_HINTS.to_vec();
+    terms.sort_unstable();
+    sample.sort_unstable();
+    if terms.len() == stored.len()
+        && terms == sample
+        && !set_store_setting(
+            GENERAL_SETTINGS,
+            "transcriptionHints",
+            Value::from(DEFAULT_TRANSCRIPTION_HINTS.to_vec()),
+        )
+    {
+        return;
+    }
+    set_store_setting(
+        GENERAL_SETTINGS,
+        TRANSCRIPTION_HINTS_MIGRATED,
+        Value::Bool(true),
+    );
+}
 
 /// `normalizeTranscriptionHints`: strip NULs, trim, drop empties and
 /// duplicates, first occurrence wins.
@@ -3257,6 +3301,98 @@ mod tests {
             );
             assert!(transcription_hints().is_empty());
         }
+    }
+
+    /// W22: Loom's defaults name Loom, not Cap's sample terms.
+    #[test]
+    fn loom_transcription_hint_defaults_name_cosmoxyn() {
+        assert_eq!(DEFAULT_TRANSCRIPTION_HINTS, ["Cosmoxyn", "Cosmoxyn Loom"]);
+        let _store = TempStore::new("hints-loom-default", Some(r#"{ "general_settings": {} }"#));
+        assert_eq!(transcription_hints(), ["Cosmoxyn", "Cosmoxyn Loom"]);
+    }
+
+    /// W22: transcription's own fallback (no stored list) is the same list,
+    /// not a second copy of Cap's sample.
+    #[test]
+    fn transcription_falls_back_to_the_store_defaults() {
+        let source = include_str!("transcription.rs");
+        assert!(!source.contains(concat!("\"My Brand", " Name\"")));
+        assert!(source.contains("store::DEFAULT_TRANSCRIPTION_HINTS"));
+    }
+
+    /// W22: a list that is exactly Cap's sample, in any order, was never
+    /// chosen by the user, so it becomes Loom's defaults once.
+    #[test]
+    fn caps_sample_hints_are_replaced_once_in_any_order() {
+        for stored in [
+            r#"["Cap", "TypeScript", "My Brand Name", "mywebsite.com"]"#,
+            r#"["mywebsite.com", "Cap", "My Brand Name", "TypeScript"]"#,
+        ] {
+            let store = TempStore::new(
+                "hints-cap-sample",
+                Some(&format!(
+                    r#"{{ "general_settings": {{ "transcriptionHints": {stored}, "theme": "dark" }} }}"#
+                )),
+            );
+            migrate_cap_sample_transcription_hints();
+            assert_eq!(
+                transcription_hints(),
+                ["Cosmoxyn", "Cosmoxyn Loom"],
+                "{stored}"
+            );
+            let after = store.read();
+            assert_eq!(after["general_settings"]["theme"], "dark");
+            assert_eq!(
+                after["general_settings"][TRANSCRIPTION_HINTS_MIGRATED],
+                true
+            );
+
+            // One time only: a user who later types Cap's sample back keeps it.
+            assert!(set_store_setting(
+                GENERAL_SETTINGS,
+                "transcriptionHints",
+                serde_json::json!(["Cap", "TypeScript", "My Brand Name", "mywebsite.com"]),
+            ));
+            migrate_cap_sample_transcription_hints();
+            assert_eq!(
+                transcription_hints(),
+                ["Cap", "TypeScript", "My Brand Name", "mywebsite.com"]
+            );
+        }
+    }
+
+    /// W22: anything else -- a subset, a superset, an edited term, an empty
+    /// list, no list -- is the user's and stays exactly as stored.
+    #[test]
+    fn customised_hints_are_left_alone() {
+        for stored in [
+            r#"["Cap", "TypeScript", "My Brand Name"]"#,
+            r#"["Cap", "TypeScript", "My Brand Name", "mywebsite.com", "Acme"]"#,
+            r#"["Cap", "TypeScript", "My Brand", "mywebsite.com"]"#,
+            r#"["cap", "typescript", "my brand name", "mywebsite.com"]"#,
+            r#"["Cap", "Cap", "TypeScript", "My Brand Name", "mywebsite.com"]"#,
+            r#"[]"#,
+        ] {
+            let contents =
+                format!(r#"{{ "general_settings": {{ "transcriptionHints": {stored} }} }}"#);
+            let store = TempStore::new("hints-custom", Some(&contents));
+            let before: Value = serde_json::from_str::<Value>(&contents).unwrap()
+                ["general_settings"]["transcriptionHints"]
+                .clone();
+            migrate_cap_sample_transcription_hints();
+            assert_eq!(
+                store.read()["general_settings"]["transcriptionHints"],
+                before,
+                "{stored}"
+            );
+        }
+        let store = TempStore::new("hints-none", Some(r#"{ "general_settings": {} }"#));
+        migrate_cap_sample_transcription_hints();
+        assert!(
+            store.read()["general_settings"]
+                .get("transcriptionHints")
+                .is_none()
+        );
     }
 
     /// The hotkeys map round-trips through the exact JSON the Tauri app's

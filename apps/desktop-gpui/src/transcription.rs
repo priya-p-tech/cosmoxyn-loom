@@ -1399,9 +1399,10 @@ fn build_initial_prompt(transcription_hints: &[String]) -> Option<String> {
 }
 
 fn default_transcription_hints() -> Vec<String> {
-    ["Cap", "TypeScript", "My Brand Name", "mywebsite.com"]
-        .map(str::to_string)
-        .to_vec()
+    store::DEFAULT_TRANSCRIPTION_HINTS
+        .iter()
+        .map(|hint| (*hint).to_string())
+        .collect()
 }
 
 /// `general_settings.transcriptionHints`, with the Rust store's own default
