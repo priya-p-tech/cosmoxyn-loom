@@ -89,7 +89,7 @@ for name in LOOM_SERVER_URL LOOM_GOOGLE_DESKTOP_CLIENT_ID LOOM_GOOGLE_DESKTOP_CL
 	[[ -n "${!name:-}" ]] || fail "$name is not set (add it to .env.loom). A release never ships an ad-hoc or unconfigured build."
 done
 node scripts/loom-release-env.mjs check-server-url
-security find-identity -v -p codesigning | grep -Fq "\"$MACOS_SIGNING_IDENTITY\"" ||
+security find-identity -v -p codesigning | grep -F "\"$MACOS_SIGNING_IDENTITY\"" > /dev/null ||
 	fail "signing identity \"$MACOS_SIGNING_IDENTITY\" is not in the keychain"
 
 dist="$root/dist/loom-$version"
