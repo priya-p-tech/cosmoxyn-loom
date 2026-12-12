@@ -19,7 +19,7 @@ export default defineConfig({
 	testMatch:
 		process.env.LOOM_LINKS === "1"
 			? ["links.spec.ts"]
-			: ["signin.spec.ts", "api.spec.ts", "watch.spec.ts"],
+			: ["signin.spec.ts", "api.spec.ts", "watch.spec.ts", "home.spec.ts"],
 	workers: 1,
 	fullyParallel: false,
 	retries: 0,

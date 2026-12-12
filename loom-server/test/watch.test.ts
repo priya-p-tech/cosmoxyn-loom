@@ -434,7 +434,7 @@ describe("watch page", () => {
 			const response = await get("/", sessionHeader(ana.cookie));
 			expect(response.statusCode).toBe(200);
 			expect(response.body).toContain("ana@cosmoxyn.com");
-			expect(response.body).toContain("Open a watch link from Slack.");
+			expect(response.body).toContain('data-testid="tab-mine"');
 			expect(response.body).toContain(
 				'<form method="post" action="/auth/web/signout"',
 			);

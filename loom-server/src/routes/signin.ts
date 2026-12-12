@@ -7,6 +7,7 @@ import {
 	type GoogleClient,
 	type GoogleIdentity,
 } from "../auth/google.js";
+import { safePictureUrl } from "../auth/picture.js";
 import {
 	cookieName,
 	cookieOptions,
@@ -34,6 +35,7 @@ import {
 	googleErrorPage,
 	notCompanyPage,
 } from "../views/auth-pages.js";
+import type { HomeTab } from "../views/home-page.js";
 
 export interface SigninDeps {
 	db: Db;
@@ -46,6 +48,9 @@ const PORT_RE = /^\d{1,5}$/;
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
 const NEXT_RE = /^\/v\/[A-Za-z0-9_-]{16}(\?t=\d{1,5})?$/;
+const HOME_NEXT_RE =
+	/^\/(?:\?tab=team(?:&q=(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+)?)?$/;
+const NEXT_MAX = 200;
 
 type Platform = "desktop" | "web";
 
@@ -109,8 +114,26 @@ function parsePlatform(raw: string | undefined): Platform | undefined {
 	return raw === "desktop" || raw === "web" ? raw : undefined;
 }
 
+function decodesCleanly(value: string): boolean {
+	try {
+		decodeURIComponent(value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function validNext(raw: string | undefined): string {
-	return raw !== undefined && NEXT_RE.test(raw) ? raw : "/";
+	if (raw === undefined || raw.length > NEXT_MAX) return "/";
+	if (NEXT_RE.test(raw)) return raw;
+	return HOME_NEXT_RE.test(raw) && decodesCleanly(raw) ? raw : "/";
+}
+
+export function homeNext(tab: HomeTab, q: string): string {
+	if (tab !== "team") return "/";
+	if (q === "") return "/?tab=team";
+	const next = `/?tab=team&q=${encodeURIComponent(q)}`;
+	return validNext(next) === next ? next : "/?tab=team";
 }
 
 function retryHref(payload: StatePayload): string {
@@ -185,7 +208,7 @@ export const signinRoutes: FastifyPluginAsync<SigninDeps> = async (
 		const email = identity.email.toLowerCase();
 		const profile = {
 			name: identity.name,
-			pictureUrl: identity.picture,
+			pictureUrl: safePictureUrl(identity.picture),
 			lastSeenAt: now,
 		};
 		const run = async () => {

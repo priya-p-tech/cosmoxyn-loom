@@ -7,6 +7,9 @@ export const AUTH_PAGE_CSP =
 export const WATCH_PAGE_CSP =
 	"default-src 'self'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src 'self' data: https://i.ytimg.com https://lh3.googleusercontent.com; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+export const HOME_PAGE_CSP =
+	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com https://lh3.googleusercontent.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
 const HSTS = "max-age=15552000";
 
 export function registerSecurityHeaders(

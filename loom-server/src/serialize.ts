@@ -1,4 +1,5 @@
 import type { ObjectId } from "mongodb";
+import { safePictureUrl } from "./auth/picture.js";
 import type { CommentDoc, TranscriptSegment, UserDoc, VideoDoc } from "./db.js";
 
 export interface UserJson {
@@ -13,7 +14,7 @@ export function toUserJson(user: UserDoc): UserJson {
 		id: user._id.toHexString(),
 		email: user.email,
 		name: user.name,
-		pictureUrl: user.pictureUrl,
+		pictureUrl: safePictureUrl(user.pictureUrl),
 	};
 }
 

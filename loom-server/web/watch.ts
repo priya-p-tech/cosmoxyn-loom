@@ -1,4 +1,5 @@
-import { ApiFailure, type BannerState, createApi } from "./api.js";
+import { ApiFailure, createApi } from "./api.js";
+import { createBanner } from "./banner.js";
 import {
 	COMMENT_MAX,
 	type CommentJson,
@@ -7,7 +8,7 @@ import {
 	type UserJson,
 	upsertComment,
 } from "./comments.js";
-import { byTestId, h } from "./dom.js";
+import { byTestId } from "./dom.js";
 import { formatDate, formatTime } from "./format.js";
 import { createFreshness } from "./freshness.js";
 import { renderMarkers } from "./markers.js";
@@ -97,50 +98,10 @@ function main() {
 		return `/auth/web/start?next=${encodeURIComponent(next)}`;
 	}
 
-	function showBanner(state: BannerState) {
-		if (state.kind === "hidden") {
-			banner.hidden = true;
-			banner.replaceChildren();
-			banner.className = "status-banner";
-			return;
-		}
-		banner.hidden = false;
-		banner.className = `status-banner is-${state.kind}`;
-		if (state.kind === "waking") {
-			banner.replaceChildren(
-				h("span", { class: "spinner", "aria-hidden": "true" }),
-				"Waking the server…",
-			);
-		} else if (state.kind === "offline") {
-			const retry = h(
-				"button",
-				{ type: "button", class: "button", "data-testid": "banner-retry" },
-				"Retry",
-			);
-			retry.addEventListener("click", state.retry);
-			banner.replaceChildren(
-				h("span", {}, "Couldn't reach the server."),
-				retry,
-			);
-		} else if (state.kind === "expired") {
-			banner.replaceChildren(
-				h("span", {}, "Your sign-in expired. Your draft is kept."),
-				h(
-					"a",
-					{
-						class: "button",
-						href: signInAgainHref(),
-						"data-testid": "signin-again",
-					},
-					"Sign In Again",
-				),
-			);
-		} else {
-			banner.replaceChildren(
-				h("span", {}, "Too many requests, try again in a minute."),
-			);
-		}
-	}
+	const showBanner = createBanner(banner, {
+		expiredText: "Your sign-in expired. Your draft is kept.",
+		signInHref: signInAgainHref,
+	});
 
 	const api = createApi({ banner: { show: showBanner } });
 	const freshness = createFreshness();

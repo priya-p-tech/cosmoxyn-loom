@@ -192,14 +192,18 @@ loom-server/
 │  │  ├─ desktop.ts             /api/desktop/plan, /organizations, /user/profile(/image), /api/me, /api/auth/signout
 │  │  ├─ videos.ts              /api/videos (POST, GET), /api/videos/:id (GET, PATCH, DELETE)
 │  │  ├─ comments.ts            /api/videos/:id/comments (GET, POST), /api/comments/:id (PATCH, DELETE)
-│  │  └─ watch.ts               GET /, /v/:id, /static/*, /robots.txt, /favicon.ico
+│  │  └─ watch.ts               GET / (home or sign-in, D144), /v/:id, /static/*, /robots.txt, /favicon.ico
 │  └─ views/
 │     ├─ layout.ts              page(title, body, { csp }) → string
 │     ├─ auth-pages.ts          signInPage, notCompanyPage, cancelledPage, badLinkPage, disabledPage, googleErrorPage
-│     └─ watch-page.ts          watchPage(data), notFoundPage
+│     ├─ watch-page.ts          watchPage(data), notFoundPage, signInPage, signOutForm
+│     └─ home-page.ts           homePage(user, data), HOME_PAGE_SIZE (D144)
 ├─ web/                         browser TypeScript compiled to public/js/
 │  ├─ tsconfig.json
 │  ├─ watch.ts                  entry: reads #loom-data, wires player, markers, composer, comments, transcript, polling
+│  ├─ home.ts                   entry for GET / signed in: tabs, debounced search, Load More, cards (D144)
+│  ├─ library.ts                pure helpers for home.ts: thumbnailUrl, watchHref, listPath, homePath, commentLabel
+│  ├─ banner.ts                 status banner shared by watch.ts and home.ts
 │  ├─ player.ts                 loads the IFrame API, wraps YT.Player, maps errors
 │  ├─ api.ts                    fetch wrapper: 90 s budget, "Waking the server…", 401 → "Sign in again"
 │  ├─ comments.ts               render the list, threads, edit, delete, reply
@@ -230,6 +234,7 @@ loom-server/
    ├─ signin.spec.ts            SI-01..SI-15
    ├─ api.spec.ts               API-01..API-18
    ├─ watch.spec.ts             WP-20..WP-35
+   ├─ home.spec.ts              HP-01..HP-08 (D144)
    └─ links.spec.ts             LNK (W19; skipped unless LOOM_LINKS=1)
 ```
 
@@ -408,7 +413,7 @@ resolvePrincipal(request):
 6. `302 Location: buildGoogleAuthUrl({ state, nonce })` =
    `GOOGLE_AUTH_URL?client_id=<GOOGLE_WEB_CLIENT_ID>&redirect_uri=<PUBLIC_BASE_URL>/auth/google/callback&response_type=code&scope=openid%20email%20profile&hd=<WORKSPACE_DOMAIN>&state=<state>&nonce=<nonce>&prompt=select_account&access_type=online` (SV-03).
 
-**`GET /auth/web/start?next=<path>`** (auth none). The same flow with `k: "web"`. `x = validNext(next)`, where `validNext` accepts only `^/v/[A-Za-z0-9_-]{16}(\?t=\d{1,5})?$` and returns `"/"` otherwise. This stops open redirects such as `//evil.com` and `https://evil.com` (WP-04).
+**`GET /auth/web/start?next=<path>`** (auth none). The same flow with `k: "web"`. `x = validNext(next)`, where `validNext` accepts only `^/v/[A-Za-z0-9_-]{16}(\?t=\d{1,5})?$` and returns `"/"` otherwise. This stops open redirects such as `//evil.com` and `https://evil.com` (WP-04). **(D144)** It also accepts the home page: exactly `/`, `/?tab=team`, or `/?tab=team&q=<v>` where `<v>` is one or more unreserved characters (`A-Za-z0-9_.!~*'()-`) or upper-case `%XX` escapes that decode as UTF-8 (`^/(?:\?tab=team(?:&q=(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+)?)?$`). Any `next` over 200 characters, another parameter, another order, a fragment, `+`, a space or a lower-case escape gives `/`.
 
 **State format (`src/security/state.ts`):** `"v1." + b64url(JSON(payload)) + "." + hmac(deriveKey(secret,"state"), "v1." + b64url(JSON(payload)))`. `verifyState(raw, now)` returns `{ ok: true, payload }`, `{ ok: false, reason: "malformed" | "bad_signature" | "expired" }`. A state is expired when `now - iat > 600 s` or when `iat > now + 60 s`.
 
@@ -548,7 +553,7 @@ A deleted top-level comment that still has live replies is returned as `{ ..., "
 #### Watch page and static files (HTML)
 | Method + path | Auth | Behaviour |
 |---|---|---|
-| `GET /` | cookie optional | Signed in: "Signed in as <email>. Open a watch link from Slack." plus a Sign out button. Otherwise `signInPage(next="/")`. |
+| `GET /?tab=mine\|team&q=<text>` | cookie optional | **(D144)** Signed out: `signInPage(next)` with the auth CSP, where `next` is `/`, `/?tab=team` or `/?tab=team&q=<encodeURIComponent(q)>` (`homeNext`; falls back to `/?tab=team` when it would fail `validNext`). Signed in: `homePage`. Header with the logo, the avatar (Google picture or initials), name, email and Sign Out. Tabs "My videos" (default, `owner=me`) and "Team videos" (all live videos, search box). `tab` other than `team` means My videos. `q` is used only on the team tab, is trimmed, and is ignored when it is not a single value or longer than 100 code points. The first page (24 videos, `HOME_PAGE_SIZE`) comes from the same `listVideos` as `GET /api/videos` and is embedded as `#loom-data` (`{ me, tab, q, pageSize, list: { items: VideoJson[], nextCursor } }`); `web/home.ts` renders the cards and calls `GET /api/videos?[owner=me&]limit=24[&q=][&cursor=]` with the cookie for tab changes, search (300 ms debounce, `history.replaceState` to `homePath`) and Load More. Headers: `HOME_PAGE_CSP` (section 6.5), `Referrer-Policy: strict-origin-when-cross-origin`, `Cache-Control: no-store`. |
 | `GET /v/:id?t=<sec>` | cookie | **No valid session:** `200 signInPage(next="/v/<id>[?t=]")`. The page is identical for known, unknown and deleted IDs; it carries no title, owner or YouTube ID, and has `<meta property="og:title" content="Cosmoxyn Loom: sign in to watch">` for Slack unfurls (WP-01, WP-02). **Valid session, but the video is unknown or deleted:** `404 notFoundPage` "This video doesn't exist or was deleted." **Otherwise:** `200 watchPage` (section 7). `t` is used only when it is an integer 0–43200. |
 | `GET /static/:file` and `/static/js/:file` | none, no rate limit | Serves only `site.css` and `js/*.js` files matching `^[a-z-]+\.js$`, read from `public/`. `Cache-Control: public, max-age=300`. Unknown files give 404. |
 | `GET /dashboard` | none | `302 Location: /` (GAPS G08). The unmodified desktop account card opens `{server}/dashboard` (`settings_window.rs:2006-2010`, desktop-a 7.7). |
@@ -559,7 +564,8 @@ Every HTML response has `Cache-Control: no-store` and `X-Robots-Tag: noindex`. `
 
 ### 6.5 Security headers (`src/security/headers.ts`, `onSend`)
 - All responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`. When `cookieSecure`: `Strict-Transport-Security: max-age=15552000`.
-- Sign-in pages, `/` and error pages: `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`.
+- Sign-in pages (including `/` signed out) and error pages: `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`.
+- Home page (`/` signed in, D144): `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com https://lh3.googleusercontent.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. No `data:`: the initials avatar is text.
 - Watch page: `Content-Security-Policy: default-src 'self'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src 'self' data: https://i.ytimg.com https://lh3.googleusercontent.com; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
 - **Referrer-Policy:** `no-referrer` on `/api/desktop/session/request`, `/auth/*` and the callback. **`strict-origin-when-cross-origin` on `/v/*`.** Never use `no-referrer` there: YouTube embeds without a referrer fail with player error 153.
 
@@ -722,7 +728,7 @@ export default defineConfig({
 import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
 	testDir: "e2e",
-	testMatch: process.env.LOOM_LINKS === "1" ? ["links.spec.ts"] : ["signin.spec.ts", "api.spec.ts", "watch.spec.ts"],
+	testMatch: process.env.LOOM_LINKS === "1" ? ["links.spec.ts"] : ["signin.spec.ts", "api.spec.ts", "watch.spec.ts", "home.spec.ts"],
 	workers: 1,
 	fullyParallel: false,
 	retries: 0,
@@ -899,6 +905,21 @@ Manual, after deploy (add to the 04 manual tables):
 | WP-M3 | Slack unfurl of a watch link | shows "Cosmoxyn Loom: sign in to watch"; no title, no thumbnail |
 | WP-M4 | Leave the page open more than 20 min (Render asleep), then post a comment | "Waking the server…", then posted |
 
+### 10.4b HP: home page (W23, D144)
+Vitest (`test/home.test.ts`, `web/home.test.ts`): `safePictureUrl` keeps and drops; `validNext` home cases and open-redirect cases; `homeNext`; signed-out `/` keeps the sign-in page, the auth CSP and `next`; the list API gives 401 without a session; web sign-in lands on `/?tab=team&q=…`; the home CSP, `Referrer-Policy` and `no-store`; other pages keep their CSP; header markup (logo, name, email, initials, sign out, no inline script, handler or style); escaping of the title and name in the markup and in `#loom-data`; My videos vs Team videos scoping; search by title and transcript, regex characters as text, `q` ignored on My videos and when too long; cookie GET of the list API without `Origin`; paging with the API cursor and a cursor from another scope refused; the picture stored, replaced, dropped, and a bad stored URL never served (page and `/api/me`); `thumbnailUrl`, `watchHref`, `commentLabel`, `ownerLabel`, `homePath`, `parseHomeSearch`, `listPath`.
+
+Playwright (`e2e/home.spec.ts`, every test routes YouTube hosts and checks that nothing leaves 127.0.0.1):
+| ID | Test | Expected |
+|---|---|---|
+| HP-01 | Signed out `/`, Sign in with Google as a new user | lands on `/`; name, email, initials, Sign Out; My videos empty state and "Download the app" link; Sign Out returns to the sign-in page |
+| HP-02 | Own and others' videos | My videos shows only own cards (duration, comment count, relative date with a title, thumbnail URL); Team videos shows all with owners; typing "invoice" sends one search and puts `q` in the URL; nonsense gives "No videos match"; reload keeps tab and search |
+| HP-03 | 30 videos | 24 cards, Load More adds 6, the button hides, focus moves to the first new card |
+| HP-04 | Click a team card | lands on `/v/<id>`; the logo link goes back to `/` |
+| HP-05 | Keyboard | Tab order skip link → logo → Sign Out → selected tab; ArrowLeft/Right, Home, End switch tabs; Tab reaches the first card with a 2 px+ solid outline; Enter opens it |
+| HP-06 | HTML in title and name | shown as text, no `window.__xss` |
+| HP-07 | Signed out `/?tab=team&q=invoice%20flow`, sign in | lands back on that URL with the search applied |
+| HP-08 | Cookies cleared, then switch tab | "Sign In Again" links to `/auth/web/start?next=%2F%3Ftab%3Dteam` |
+
 ### 10.5 CT: contract tests (doc 04 "Contract tests"; `test/contract.test.ts`; W4)
 | ID | Test | Expected |
 |---|---|---|
@@ -912,7 +933,7 @@ The desktop's W14 tests (DT-19) should load these fixtures with `include_str!(".
 ---
 
 ## 11. `.github/workflows/loom-server.yml` — **SUPERSEDED, do not create** (GAPS G19)
-The server jobs live in `.github/workflows/loom-ci.yml` (cli-ci.md Appendix B, job `server`), which calls `scripts/loom-ci-local.sh --ci --only env,secret-scan,server-lint,server-typecheck,server-test,e2e-web`. The `e2e-web` step there runs `npm run test:e2e` (all of `signin.spec.ts`, `api.spec.ts`, `watch.spec.ts`) and uploads `loom-server/playwright-report` and `loom-server/test-results` on failure with `retention-days: 14`. The text below is kept only as the reference the `loom-ci.yml` server job must match.
+The server jobs live in `.github/workflows/loom-ci.yml` (cli-ci.md Appendix B, job `server`), which calls `scripts/loom-ci-local.sh --ci --only env,secret-scan,server-lint,server-typecheck,server-test,e2e-web`. The `e2e-web` step there runs `npm run test:e2e` (all of `signin.spec.ts`, `api.spec.ts`, `watch.spec.ts`, `home.spec.ts`) and uploads `loom-server/playwright-report` and `loom-server/test-results` on failure with `retention-days: 14`. The text below is kept only as the reference the `loom-ci.yml` server job must match.
 
 Original triggers: `push` and `pull_request` on `paths: [loom-server/**, render.yaml, .github/workflows/loom-server.yml]`, and `workflow_dispatch`. Both jobs set `defaults.run.working-directory: loom-server`.
 - Job `server-test` (`ubuntu-latest`): `actions/checkout@v4`, `actions/setup-node@v4` with `node-version: 22`, `cache: npm`, `cache-dependency-path: loom-server/package-lock.json`; then `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`.

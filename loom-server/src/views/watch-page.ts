@@ -41,15 +41,8 @@ export function signInPage(next: string, workspaceDomain: string): string {
 	);
 }
 
-function signOutForm(label: string): string {
+export function signOutForm(label: string): string {
 	return `<form method="post" action="/auth/web/signout" class="signout"><button type="submit" class="button-quiet">${escapeHtml(label)}</button></form>`;
-}
-
-export function homePage(email: string): string {
-	return page(
-		"Signed in",
-		`<h1>You're signed in</h1><p>Signed in as <strong>${escapeHtml(email)}</strong>. Open a watch link from Slack.</p>${signOutForm("Sign Out")}`,
-	);
 }
 
 export function notFoundPage(): string {

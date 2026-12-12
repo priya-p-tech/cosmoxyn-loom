@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { type Db, type Filter, MongoServerError, ObjectId } from "mongodb";
+import { type Db, MongoServerError, ObjectId } from "mongodb";
 import {
 	authenticated,
 	requireAuth,
@@ -7,31 +7,25 @@ import {
 } from "../auth/principal.js";
 import type { Clock } from "../clock.js";
 import type { Config } from "../config.js";
-import {
-	collections,
-	type TranscriptSegment,
-	type UserDoc,
-	type VideoDoc,
-} from "../db.js";
+import { collections, type TranscriptSegment, type VideoDoc } from "../db.js";
 import { ApiError } from "../errors.js";
 import {
 	type CreateVideoBody,
 	CreateVideoSchema,
-	LIST_LIMIT_MAX,
 	ListVideosQuerySchema,
 	PatchVideoSchema,
 	TRANSCRIPT_MAX,
 	VIDEO_BODY_LIMIT,
 	WATCH_ID_RE,
 } from "../schemas.js";
-import { randomToken, sha256Hex } from "../security/crypto.js";
-import { decodeCursor, encodeCursor } from "../security/cursor.js";
+import { randomToken } from "../security/crypto.js";
 import {
 	toVideoDetailJson,
 	toVideoJson,
 	type VideoSummaryDoc,
 } from "../serialize.js";
-import { codePointLength, escapeRegex } from "../text.js";
+import { codePointLength } from "../text.js";
+import { listVideos } from "../video-list.js";
 
 export interface VideoDeps {
 	db: Db;
@@ -39,7 +33,6 @@ export interface VideoDeps {
 	clock: Clock;
 }
 
-const SEARCH_MAX_TIME_MS = 1500;
 const RECORDED_AT_MAX_SKEW_MS = 24 * 60 * 60 * 1000;
 const WATCH_ID_ATTEMPTS = 3;
 const CONFLICT_MESSAGE =
@@ -137,10 +130,6 @@ function duplicateKeyField(error: unknown): string | null {
 	return "unknown";
 }
 
-function listFingerprint(q: string, ownerId: string | null, limit: number) {
-	return sha256Hex(JSON.stringify([q, ownerId, limit])).slice(0, 16);
-}
-
 function notFound(): ApiError {
 	return new ApiError(404, "not_found");
 }
@@ -157,16 +146,6 @@ export const videoRoutes: FastifyPluginAsync<VideoDeps> = async (
 	const requireSameOrigin = sameOriginGuard(config);
 	const read = { preHandler: requireAuth };
 	const write = { preHandler: [requireAuth, requireSameOrigin] };
-
-	async function ownersById(ids: ObjectId[]) {
-		const unique = [
-			...new Map(ids.map((id) => [id.toHexString(), id])).values(),
-		];
-		const users = await c.users.find({ _id: { $in: unique } }).toArray();
-		return new Map<string, UserDoc>(
-			users.map((user) => [user._id.toHexString(), user]),
-		);
-	}
 
 	async function ownerOf(video: VideoSummaryDoc) {
 		return (await c.users.findOne({ _id: video.ownerId })) ?? undefined;
@@ -253,74 +232,7 @@ export const videoRoutes: FastifyPluginAsync<VideoDeps> = async (
 	app.get("/api/videos", read, async (request) => {
 		const { user } = authenticated(request);
 		const query = ListVideosQuerySchema.parse(request.query ?? {});
-		const q = query.q ?? "";
-		const mine = query.owner === "me";
-		const limit = query.limit ?? LIST_LIMIT_MAX;
-		const fingerprint = listFingerprint(
-			q,
-			mine ? user._id.toHexString() : null,
-			limit,
-		);
-
-		const filter: Filter<VideoDoc> = { deletedAt: null };
-		const and: Filter<VideoDoc>[] = [];
-		if (mine) filter.ownerId = user._id;
-		if (q !== "") {
-			const pattern = escapeRegex(q);
-			and.push({
-				$or: [
-					{ title: { $regex: pattern, $options: "i" } },
-					{ transcript: { $regex: pattern, $options: "i" } },
-				],
-			});
-		}
-		if (query.cursor !== undefined) {
-			const cursor = decodeCursor(
-				config.stateSigningSecret,
-				query.cursor,
-				fingerprint,
-			);
-			if (cursor === null) throw new ApiError(400, "invalid_cursor");
-			const at = new Date(cursor.t);
-			and.push({
-				$or: [
-					{ createdAt: { $lt: at } },
-					{ createdAt: at, _id: { $lt: new ObjectId(cursor.i) } },
-				],
-			});
-		}
-		if (and.length > 0) filter.$and = and;
-
-		const rows: VideoSummaryDoc[] = await c.videos
-			.find(filter, {
-				projection: { transcript: 0, transcriptSegments: 0 },
-			})
-			.sort({ createdAt: -1, _id: -1 })
-			.limit(limit + 1)
-			.maxTimeMS(SEARCH_MAX_TIME_MS)
-			.toArray();
-
-		const page = rows.slice(0, limit);
-		const last = page.at(-1);
-		const nextCursor =
-			rows.length > limit && last !== undefined
-				? encodeCursor(config.stateSigningSecret, {
-						t: last.createdAt.getTime(),
-						i: last._id.toHexString(),
-						f: fingerprint,
-					})
-				: null;
-		const owners = await ownersById(page.map((video) => video.ownerId));
-		return {
-			items: page.map((video) =>
-				toVideoJson(video, {
-					publicBaseUrl: config.publicBaseUrl,
-					viewerId: user._id,
-					owner: owners.get(video.ownerId.toHexString()),
-				}),
-			),
-			nextCursor,
-		};
+		return listVideos(db, config, user, query);
 	});
 
 	app.get<{ Params: { id: string } }>(

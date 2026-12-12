@@ -7,16 +7,14 @@ import { listComments } from "../comment-list.js";
 import type { Config } from "../config.js";
 import { collections } from "../db.js";
 import { ApiError } from "../errors.js";
-import { DURATION_MAX_SEC, WATCH_ID_RE } from "../schemas.js";
-import { WATCH_PAGE_CSP } from "../security/headers.js";
+import { DURATION_MAX_SEC, SEARCH_MAX, WATCH_ID_RE } from "../schemas.js";
+import { HOME_PAGE_CSP, WATCH_PAGE_CSP } from "../security/headers.js";
 import { toVideoDetailJson } from "../serialize.js";
-import {
-	homePage,
-	notFoundPage,
-	signInPage,
-	watchPage,
-} from "../views/watch-page.js";
-import { validNext } from "./signin.js";
+import { codePointLength } from "../text.js";
+import { listVideos } from "../video-list.js";
+import { HOME_PAGE_SIZE, type HomeTab, homePage } from "../views/home-page.js";
+import { notFoundPage, signInPage, watchPage } from "../views/watch-page.js";
+import { homeNext, validNext } from "./signin.js";
 
 export interface WatchDeps {
 	db: Db;
@@ -37,6 +35,14 @@ function parseStartAt(raw: unknown): number | null {
 	if (typeof raw !== "string" || !START_RE.test(raw)) return null;
 	const value = Number(raw);
 	return value <= DURATION_MAX_SEC ? value : null;
+}
+
+function parseHomeQuery(raw: unknown): { tab: HomeTab; q: string } {
+	const query = (raw ?? {}) as Record<string, unknown>;
+	const tab: HomeTab = query.tab === "team" ? "team" : "mine";
+	if (tab !== "team" || typeof query.q !== "string") return { tab, q: "" };
+	const q = query.q.trim();
+	return { tab, q: codePointLength(q) <= SEARCH_MAX ? q : "" };
 }
 
 function sendHtml(reply: FastifyReply, status: number, html: string) {
@@ -109,10 +115,33 @@ export const watchRoutes: FastifyPluginAsync<WatchDeps> = async (
 
 	app.get("/", async (request, reply) => {
 		const principal = request.principal;
-		if (principal.kind === "session") {
-			return sendHtml(reply, 200, homePage(principal.user.email));
+		const { tab, q } = parseHomeQuery(request.query);
+		if (principal.kind !== "session") {
+			return sendHtml(
+				reply,
+				200,
+				signInPage(homeNext(tab, q), config.workspaceDomain),
+			);
 		}
-		return sendHtml(reply, 200, signInPage("/", config.workspaceDomain));
+		const { user } = principal;
+		const list = await listVideos(db, config, user, {
+			owner: tab === "mine" ? "me" : undefined,
+			q,
+			limit: HOME_PAGE_SIZE,
+		});
+		const html = homePage(user, {
+			me: { name: user.name, email: user.email },
+			tab,
+			q,
+			pageSize: HOME_PAGE_SIZE,
+			list,
+		});
+		return reply
+			.header("content-security-policy", HOME_PAGE_CSP)
+			.header("referrer-policy", "strict-origin-when-cross-origin")
+			.code(200)
+			.type("text/html; charset=utf-8")
+			.send(html);
 	});
 
 	app.get<{ Params: { id: string }; Querystring: { t?: unknown } }>(

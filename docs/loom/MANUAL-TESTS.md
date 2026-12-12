@@ -209,6 +209,7 @@ Use the Phase 5 builds against the Render server. Two company accounts (A and B)
 | WP-M2 | Personal Gmail in a private window opens the watch link | Sign-in page only, then "Use your company account" | | | |
 | WP-M3 | Slack unfurl of a watch link | Shows "Cosmoxyn Loom: sign in to watch"; no title, no thumbnail | | | |
 | WP-M4 | Leave the page open more than 20 min (Render asleep), then post a comment | "Waking the server…", then posted | | | |
+| HP-M1 | Open `https://cosmoxyn-loom-api.onrender.com/` signed out, sign in with a company account, then use the home page (D144) | Lands back on `/`; header shows the logo, your Google picture (initials if you have not signed in since W23, or if the picture host is not `lh3`), name, email and Sign Out; My videos lists only your videos with real YouTube thumbnails, durations, dates (hover shows the full date) and comment counts; Team videos lists everyone's with owner names; a search finds a word that is only in a transcript and keeps `?tab=team&q=` in the URL; Load More appears with more than 24 videos; a card opens the watch page; Tab and the arrow keys move through the tabs with a visible focus ring; light and dark mode both readable; no CSP errors in the console | | | |
 
 ---
 
