@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
 	cat <<'USAGE'
-Usage: scripts/loom-release-local.sh X.Y.Z [--windows-dir DIR] [--no-publish] [--skip-ci]
+Usage: scripts/loom-release-local.sh X.Y.Z [--windows-dir DIR | --mac-only] [--no-publish] [--skip-ci]
 
 Builds and signs both Mac releases on the build Mac from the pushed tag loom-vX.Y.Z,
 adds the Windows files made by scripts/loom-build-windows.ps1 (--windows-dir), then
@@ -19,6 +19,7 @@ fail() {
 
 version=""
 windows_dir=""
+mac_only=0
 publish=1
 run_ci=1
 while [[ $# -gt 0 ]]; do
@@ -31,6 +32,10 @@ while [[ $# -gt 0 ]]; do
 		[[ $# -ge 2 ]] || fail "--windows-dir needs a folder"
 		windows_dir="$2"
 		shift 2
+		;;
+	--mac-only)
+		mac_only=1
+		shift
 		;;
 	--no-publish)
 		publish=0
@@ -55,6 +60,7 @@ done
 }
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "version must be X.Y.Z, got $version"
 [[ "$(uname -s)" == "Darwin" ]] || fail "run this on the build Mac"
+if [[ "$mac_only" -eq 1 && -n "$windows_dir" ]]; then fail "--mac-only and --windows-dir cannot be combined"; fi
 if [[ -n "$windows_dir" && ! -d "$windows_dir" ]]; then fail "$windows_dir is not a folder"; fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -114,21 +120,25 @@ build_mac() {
 build_mac aarch64-apple-darwin apple-silicon arm64
 build_mac x86_64-apple-darwin intel x86_64
 
-if [[ -z "$windows_dir" ]]; then
+if [[ -z "$windows_dir" && "$mac_only" -eq 0 ]]; then
 	echo "Mac files are in $dist. Build Windows with scripts/loom-build-windows.ps1, then run again with --windows-dir <folder>."
 	exit 0
 fi
+if [[ "$mac_only" -eq 0 ]]; then
 for name in "Cosmoxyn-Loom-$version-windows-x64-setup.exe" "Cosmoxyn-Loom-$version-windows-x64.zip"; do
 	[[ -s "$windows_dir/$name" ]] || fail "$windows_dir/$name is missing"
 	cp "$windows_dir/$name" "$dist/$name"
 done
+fi
+mode_args=()
+if [[ "$mac_only" -eq 1 ]]; then mode_args+=(--mac-only); fi
 
-node scripts/loom-release-notes.mjs --version "$version" --tag "$tag" --out "$dist/RELEASE_NOTES.md"
-node scripts/loom-package-release.mjs finalize --version "$version" --dist "$dist" --install-md INSTALL.md --notes "$dist/RELEASE_NOTES.md"
-node scripts/loom-package-release.mjs verify --dist "$dist" --version "$version"
+node scripts/loom-release-notes.mjs --version "$version" --tag "$tag" --out "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
+node scripts/loom-package-release.mjs finalize --version "$version" --dist "$dist" --install-md INSTALL.md --notes "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
+node scripts/loom-package-release.mjs verify --dist "$dist" --version "$version" "${mode_args[@]}"
 
 if [[ "$publish" -eq 1 ]]; then
-	node scripts/loom-publish-draft.mjs --tag "$tag" --version "$version" --dist "$dist" --notes "$dist/RELEASE_NOTES.md"
+	node scripts/loom-publish-draft.mjs --tag "$tag" --version "$version" --dist "$dist" --notes "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
 else
 	echo "Release files are in $dist (not published: --no-publish)."
 fi

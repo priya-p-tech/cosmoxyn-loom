@@ -324,3 +324,16 @@ test("placeholder check still flags real placeholders", () => {
 		);
 	}
 });
+
+test("Mac-only notes name only available downloads", () => {
+	const notes = renderNotes({
+		section: extractVersionSection(changelog, "1.2.0"),
+		repo: "owner/repo",
+		tag: "loom-v1.2.0",
+		previous: null,
+		macOnly: true,
+	});
+	assert.match(notes, /mac-apple-silicon\.dmg/);
+	assert.match(notes, /mac-intel\.dmg/);
+	assert.doesNotMatch(notes, /Windows|windows|all-platforms/);
+});

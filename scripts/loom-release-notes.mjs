@@ -127,7 +127,7 @@ function list(items) {
 		: "- None.";
 }
 
-export function renderNotes({ section, repo, tag, previous }) {
+export function renderNotes({ section, repo, tag, previous, macOnly = false }) {
 	const version = section.version;
 	const files = releaseFiles(version);
 	const parts = [`# ${releaseTitle(version)}`, section.summary];
@@ -144,17 +144,25 @@ export function renderNotes({ section, repo, tag, previous }) {
 			"| --- | --- |",
 			`| Mac with Apple Silicon (M1–M4) | ${files.macAppleSiliconDmg} |`,
 			`| Mac with Intel | ${files.macIntelDmg} |`,
-			`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
-			`| Everything in one file | ${files.allPlatformsZip} |`,
+			...(!macOnly
+				? [`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`]
+				: []),
+			...(!macOnly
+				? [`| Everything in one file | ${files.allPlatformsZip} |`]
+				: []),
 		].join("\n"),
 		'Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple\nSilicon; "Processor … Intel" means Intel.',
 		[
 			"## Install or update",
 			"**Mac:** open the .dmg and drag Cosmoxyn Loom to Applications. The first\ntime, macOS blocks it: go to System Settings › Privacy & Security and click\nOpen Anyway.",
-			"**Windows:** run the setup .exe. SmartScreen warns once: click More info,\nthen Run anyway.",
+			...(!macOnly
+				? [
+						"**Windows:** run the setup .exe. SmartScreen warns once: click More info,\nthen Run anyway.",
+					]
+				: []),
 			"**Updating:** install the new version over the old one. Your sign-in,\nsettings and recordings stay.",
 		].join("\n\n"),
-		`## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`. Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`,
+		`## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`.${macOnly ? "" : ` Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`}`,
 		previous
 			? `**Full changelog:** https://github.com/${repo}/compare/${previous}...${tag}`
 			: "**Full changelog:** first release",
@@ -185,7 +193,7 @@ function gitTags(root) {
 
 export async function main(args) {
 	const { options } = parseArgs(args, {
-		flags: ["check"],
+		flags: ["check", "mac-only"],
 		values: ["version", "tag", "repo", "out", "changelog", "previous"],
 	});
 	const version =
@@ -204,7 +212,13 @@ export async function main(args) {
 		version,
 	);
 	const previous = options.previous ?? previousTag(gitTags(repoRoot), version);
-	const notes = renderNotes({ section, repo, tag, previous });
+	const notes = renderNotes({
+		section,
+		repo,
+		tag,
+		previous,
+		macOnly: options["mac-only"],
+	});
 	const problems = checkNotes(notes);
 	if (problems.length > 0) throw new Error(problems.join("\n"));
 	if (options.check) {

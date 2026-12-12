@@ -183,3 +183,36 @@ test("the summary lists names and sizes", () => {
 		"| File | Size (MB) |\n| --- | --- |\n| a.dmg | 3.0 |\n",
 	);
 });
+
+test("Mac-only draft uploads and checks only Mac assets", () => {
+	const { dist, notes } = makeDist();
+	const macAssets = releaseFileList("1.2.0", true).map((name) => ({
+		name,
+		size: 1,
+	}));
+	const { gh, calls } = fakeGh([
+		"missing",
+		{ ...finalView, assets: macAssets },
+	]);
+	publishDraft({
+		tag: "loom-v1.2.0",
+		version: "1.2.0",
+		dist,
+		notes,
+		macOnly: true,
+		gh,
+	});
+	const create = calls.find((args) => args[1] === "create");
+	assert.equal(
+		create.filter((arg) => arg.startsWith(dist)).length,
+		macAssets.length + 1,
+	);
+	assert.deepEqual(
+		checkDraft({ ...finalView, assets: macAssets }, "1.2.0", true),
+		[],
+	);
+	assert.notDeepEqual(
+		checkDraft({ ...finalView, assets: assets() }, "1.2.0", true),
+		[],
+	);
+});
