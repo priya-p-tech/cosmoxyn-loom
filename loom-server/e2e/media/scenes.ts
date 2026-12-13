@@ -17,7 +17,6 @@ export type SlideSpec =
 	| { kind: "app"; variant: "youtube" | "export" }
 	| { kind: "code" }
 	| { kind: "chart" }
-	| { kind: "quotes" }
 	| { kind: "wireframe" };
 
 export const TAGLINE = "Record. Share to YouTube. Talk about it in context.";
@@ -109,7 +108,7 @@ h2{font-size:66px;line-height:1.05;font-weight:780;letter-spacing:-.025em}
 .panel{background:#211f2d;border:1.5px solid rgb(255 255 255/.08);border-radius:16px;padding:22px 26px;display:flex;align-items:center;gap:18px;font-size:26px}
 .av{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#8b85ff,#c026d3);display:grid;place-items:center;font-weight:750;font-size:22px;color:#fff;flex:none}
 .badge{margin-left:auto;font-size:21px;font-weight:700;padding:7px 16px;border-radius:999px;background:rgb(74 222 128/.15);color:#86efac}
-.pill{font-size:22px;font-weight:650;padding:8px 18px;border-radius:999px;background:rgb(139 133 255/.22);color:#c7c4ff;margin-left:auto}
+.btnx{font-size:22px;font-weight:650;padding:10px 20px;border-radius:12px;background:rgb(255 255 255/.08);color:#e4e4ea}
 .muted{color:rgb(255 255 255/.6)}
 .progress{height:22px;border-radius:999px;background:rgb(255 255 255/.1);overflow:hidden;flex:1}
 .progress i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#8b85ff,#67e8f9)}
@@ -125,9 +124,6 @@ h2{font-size:66px;line-height:1.05;font-weight:780;letter-spacing:-.025em}
 .kpi em{font-style:normal;color:#86efac;font-weight:700;margin-left:8px}
 .bars{display:flex;align-items:flex-end;gap:22px;height:190px;margin-top:30px;padding:0 6px;border-bottom:2px solid rgb(255 255 255/.15)}
 .bars i{flex:1;border-radius:10px 10px 0 0;background:linear-gradient(180deg,#67e8f9,#8b85ff)}
-.quotes{display:flex;gap:26px;margin-top:46px}
-.quote{flex:1;padding:34px;border-radius:24px;background:rgb(255 255 255/.08);border:1.5px solid rgb(255 255 255/.12);font-size:32px;line-height:1.35;font-weight:600;display:flex;flex-direction:column;justify-content:space-between;height:330px}
-.quote small{font-size:24px;font-weight:600;color:#a5f3fc}
 .wf{position:absolute;inset:60px 80px 110px;border-radius:22px;background:#f4f2ff;background-image:radial-gradient(#d9d5f5 2px,transparent 2px);background-size:28px 28px;overflow:hidden}
 .wf .b{position:absolute;border:3px solid #4c4a6e;border-radius:12px;background:#fff}
 .wf .fill{background:#e8e5ff}
@@ -172,7 +168,7 @@ function slideBody(spec: SlideSpec): string {
 				.join("")}</ul></div>`;
 		case "app":
 			return spec.variant === "youtube"
-				? `<div class="win"><div class="bar-top"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="name">Settings</span></div><div class="win-body"><div class="side"><div>General</div><div>Recordings</div><div class="on">YouTube</div><div>Shortcuts</div><div>Account</div></div><div class="main"><h3>YouTube</h3><div class="panel"><span class="av">PP</span><span><b>Priya Patel</b><br><span class="muted">Your channel</span></span><span class="badge">Connected</span></div><div class="panel">New shares upload as<span class="pill">Unlisted</span></div><div class="panel muted">Videos go to your own channel. Only people with the link can find them.</div></div></div></div>`
+				? `<div class="win"><div class="bar-top"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="name">Settings</span></div><div class="win-body"><div class="side"><div>General</div><div>Recordings</div><div class="on">YouTube</div><div>Team videos</div><div>Shortcuts</div></div><div class="main"><h3>YouTube</h3><div class="panel muted">Videos you share upload to this channel as Unlisted.</div><div class="panel"><span class="av">PP</span><span><b>Priya Patel</b><br><span class="muted">Google account: priya.patel@cosmoxyn.com</span></span><span class="badge">Connected Dec 10, 2026</span></div><div class="panel"><span class="btnx">Switch channel</span><span class="btnx">Disconnect</span></div></div></div></div>`
 				: `<div class="win"><div class="bar-top"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="name">Export</span></div><div class="win-body"><div class="main"><h3>Exporting recording…</h3><div class="panel"><div class="progress"><i style="width:99%"></i></div><b>99%</b></div><div class="log">[export] encoded 5,412 / 5,412 frames<br>[export] video track finished<br><span class="w">[mux] waiting for audio track…</span><br><span class="w">[mux] waiting for audio track…</span><br><span class="w">[mux] waiting for audio track…</span></div></div></div></div>`;
 		case "code":
 			return `<div class="win"><div class="bar-top"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="name">upload-queue.ts</span></div><div class="code">${[
@@ -196,8 +192,6 @@ function slideBody(spec: SlideSpec): string {
 			]
 				.map((value) => `<i style="height:${value * 1.3}%"></i>`)
 				.join("")}</div></div>`;
-		case "quotes":
-			return `<div class="content"><h2>What pilot teams said</h2><div class="quotes"><div class="quote">“Comments on the exact second saved us a meeting.”<small>Support team</small></div><div class="quote">“Search found the call where we decided it.”<small>Sales team</small></div><div class="quote">“Setup took two minutes.”<small>Design team</small></div></div></div>`;
 		case "wireframe":
 			return `<div class="wf"><div class="b fill" style="left:30px;top:26px;right:30px;height:54px"></div><div class="b fill" style="left:30px;top:104px;width:640px;height:330px;display:grid;place-items:center"><svg width="90" height="90" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="#4c4a6e"/></svg></div><div class="ln2" style="left:40px;top:456px;width:620px;background:#dcd8f6"></div><i style="position:absolute;left:150px;top:450px;width:24px;height:24px;border-radius:50%;background:#8b85ff;border:3px solid #fff"></i><i style="position:absolute;left:380px;top:450px;width:24px;height:24px;border-radius:50%;background:#8b85ff;border:3px solid #fff"></i><div class="b" style="left:30px;top:492px;width:640px;height:60px"></div><div class="b" style="left:700px;top:104px;right:30px;height:448px"></div><div class="ln2" style="left:724px;top:128px;width:150px;background:#8b85ff"></div><div class="ln2" style="left:890px;top:128px;width:130px"></div>${[
 				170, 220, 270, 320, 370, 420, 470,
@@ -239,9 +233,11 @@ export const FAKE_PLAYER_JS = `(function () {
 			".fp-shade{position:absolute;left:0;right:0;bottom:0;height:20%;background:linear-gradient(180deg,transparent,rgba(5,4,12,.78))}",
 			".fp-big{position:absolute;left:50%;top:50%;width:76px;height:76px;margin:-38px 0 0 -38px;border-radius:50%;background:rgba(17,17,20,.72);border:2px solid rgba(255,255,255,.35);display:grid;place-items:center;transition:opacity .2s,transform .2s}",
 			".fp.started .fp-big{opacity:0;transform:scale(1.25)}",
-			".fp-controls{position:absolute;left:16px;right:16px;bottom:12px;display:flex;align-items:center;gap:14px;color:#fff;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}",
+			".fp-controls{position:absolute;left:16px;right:16px;bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:14px;color:#fff;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}",
 			".fp-btn{width:30px;height:30px;display:grid;place-items:center;flex:none}",
-			".fp-track{position:relative;flex:1;height:6px;border-radius:999px;background:rgba(255,255,255,.25);cursor:pointer}",
+			// The track spans the same 8 px inset as the comment markers under the
+			// player, so a marker sits right under the playhead.
+			".fp-track{position:absolute;left:8px;right:8px;bottom:52px;height:6px;border-radius:999px;background:rgba(255,255,255,.25);cursor:pointer}",
 			".fp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#8b85ff,#67e8f9)}",
 			".fp-knob{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(139,133,255,.35)}",
 			".fp-time{min-width:96px;text-align:right;opacity:.92}"
@@ -258,7 +254,7 @@ export const FAKE_PLAYER_JS = `(function () {
 		root.className = "fp";
 		root.id = el.id;
 		root.setAttribute("data-testid", "fake-player");
-		root.innerHTML = '<img class="fp-frame" alt=""><div class="fp-shade"></div><div class="fp-big">' + BIG + '</div><div class="fp-controls"><span class="fp-btn">' + PLAY + '</span><div class="fp-track"><div class="fp-fill"></div><div class="fp-knob"></div></div><span class="fp-time"></span></div>';
+		root.innerHTML = '<img class="fp-frame" alt=""><div class="fp-shade"></div><div class="fp-big">' + BIG + '</div><div class="fp-track"><div class="fp-fill"></div><div class="fp-knob"></div></div><div class="fp-controls"><span class="fp-btn">' + PLAY + '</span><span class="fp-time"></span></div>';
 		el.replaceWith(root);
 		this._events = options.events || {};
 		this._id = options.videoId;

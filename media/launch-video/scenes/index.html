@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cosmoxyn Loom v0.1.0 launch video</title>
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="frame"></div>
+<script src="lib.js"></script>
+<script src="timeline.js"></script>
+<script src="s1-hook.js"></script>
+<script src="s2-record.js"></script>
+<script src="s3-export.js"></script>
+<script src="s4-gate.js"></script>
+<script src="s5-moment.js"></script>
+<script src="s6-search.js"></script>
+<script src="s7-proof.js"></script>
+<script src="s8-endcard.js"></script>
+<script>
+V.boot().then(() => {
+	const t = Number(new URLSearchParams(location.search).get("t") || 0);
+	window.__setTime(t);
+}).catch((error) => {
+	window.__bootError = String(error && error.stack || error);
+	console.error(error);
+});
+</script>
+</body>
+</html>

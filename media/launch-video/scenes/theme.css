@@ -1,0 +1,228 @@
+/* Brand tokens: loom-server/public/favicon.svg and site.css (dark), and the
+   desktop editor palette from apps/desktop-gpui/src/theme.rs (EditorPalette::dark). */
+:root {
+	--frame-w: 1920px;
+	--frame-h: 1080px;
+
+	/* logo gradient */
+	--brand-1: #1e1b4b;
+	--brand-2: #5b21b6;
+	--brand-3: #c026d3;
+	--thread-pink: #f0abfc;
+	--thread-cyan: #67e8f9;
+
+	/* web, dark (site.css) */
+	--web-bg: #111114;
+	--web-surface: #1b1b20;
+	--web-surface-2: #25252c;
+	--web-text: #f1f1f4;
+	--web-muted: #a3a3ae;
+	--web-border: #31313a;
+	--web-accent: #8b85ff;
+	--web-accent-soft: #26244a;
+
+	/* desktop editor, dark (EditorPalette::dark) */
+	--ed-window: #131315;
+	--ed-card: #1b1b1e;
+	--ed-card-2: #202024;
+	--ed-stage: #121214;
+	--ed-line: rgb(255 255 255 / 8%);
+	--ed-line-strong: rgb(255 255 255 / 13%);
+	--ed-text-1: #f4f4f5;
+	--ed-text-2: #9a9aa3;
+	--ed-text-3: #62626a;
+	--ed-ctl: rgb(255 255 255 / 6%);
+	--ed-ctl-hover: rgb(255 255 255 / 9%);
+	--ed-ctl-active: rgb(255 255 255 / 13%);
+	--ed-accent: #0a84ff;
+	--ed-accent-2: #3d9bff;
+
+	/* desktop recorder, dark (Theme::dark) */
+	--gray-1: #111111;
+	--gray-2: #1c1c1c;
+	--gray-3: #282828;
+	--gray-11: #a1a1a1;
+	--gray-12: #eeeeee;
+	--blue-9: #0090ff;
+	--blue-10: #3b9eff;
+	--red-9: #e5484d;
+
+	--font:
+		-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+		"Segoe UI", system-ui, sans-serif;
+	--mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+* {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+html,
+body {
+	width: var(--frame-w);
+	height: var(--frame-h);
+	overflow: hidden;
+	background: #0b0a16;
+	font-family: var(--font);
+	color: #fff;
+	-webkit-font-smoothing: antialiased;
+}
+
+#frame {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	background: #0b0a16;
+}
+
+.scene {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	visibility: hidden;
+}
+
+.cosmic {
+	background:
+		radial-gradient(60% 80% at 12% 8%, rgb(91 33 182 / 55%) 0%, transparent 60%),
+		radial-gradient(
+			50% 70% at 92% 96%,
+			rgb(192 38 211 / 35%) 0%,
+			transparent 60%
+		),
+		radial-gradient(
+			40% 50% at 85% 10%,
+			rgb(103 232 249 / 12%) 0%,
+			transparent 60%
+		), linear-gradient(160deg, #13112c 0%, #0b0a16 60%, #120a20 100%);
+}
+
+.abs {
+	position: absolute;
+}
+
+/* web captures */
+.shot {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	background: var(--web-bg);
+}
+.shot .page {
+	position: absolute;
+	left: 0;
+	top: 0;
+	transform-origin: 0 0;
+}
+.shot .page.cap img {
+	position: absolute;
+	left: 0;
+	top: 0;
+	display: block;
+}
+
+/* cursor */
+.cursor {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 40px;
+	height: 50px;
+	z-index: 50;
+	filter: drop-shadow(0 3px 5px rgb(0 0 0 / 55%));
+	pointer-events: none;
+}
+.ripple {
+	position: absolute;
+	width: 64px;
+	height: 64px;
+	margin: -32px 0 0 -32px;
+	border-radius: 50%;
+	border: 4px solid var(--thread-cyan);
+	background: rgb(103 232 249 / 18%);
+	z-index: 49;
+	pointer-events: none;
+}
+
+/* focus ring drawn by the video (not part of the UI) */
+.spot {
+	position: absolute;
+	border-radius: 14px;
+	border: 4px solid var(--thread-cyan);
+	box-shadow:
+		0 0 0 6px rgb(103 232 249 / 18%),
+		0 0 40px rgb(103 232 249 / 45%);
+	pointer-events: none;
+	z-index: 40;
+}
+
+/* captions */
+#captions {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 922px;
+	height: 100px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 100;
+	pointer-events: none;
+}
+.caption {
+	max-width: 1700px;
+	padding: 18px 38px 20px;
+	border-radius: 22px;
+	background: rgb(12 10 26 / 96%);
+	border: 1.5px solid rgb(255 255 255 / 14%);
+	box-shadow: 0 18px 50px rgb(0 0 0 / 50%);
+	font-size: 44px;
+	font-weight: 650;
+	line-height: 1.2;
+	letter-spacing: -0.01em;
+	word-spacing: 0.04em;
+	color: #fff;
+	text-align: center;
+	white-space: nowrap;
+}
+.caption em {
+	font-style: normal;
+	color: var(--thread-cyan);
+}
+
+/* desktop (macOS-style) chrome around the app mocks */
+.mac-window {
+	position: absolute;
+	border-radius: 14px;
+	overflow: hidden;
+	box-shadow:
+		0 30px 90px rgb(0 0 0 / 60%),
+		0 0 0 1px rgb(255 255 255 / 10%);
+}
+.lights {
+	display: flex;
+	gap: 8px;
+}
+.lights i {
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: #ff5f57;
+}
+.lights i:nth-child(2) {
+	background: #febc2e;
+}
+.lights i:nth-child(3) {
+	background: #28c840;
+}
+.icon {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+}
+.icon svg {
+	width: 100%;
+	height: 100%;
+}

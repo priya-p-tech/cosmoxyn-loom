@@ -318,26 +318,41 @@ export const VIDEOS: DemoVideo[] = [
 		frames: [{ at: 0, slide: { kind: "code" } }],
 	},
 	{
-		key: "pilot",
+		key: "billing",
 		owner: "sara",
-		title: "Pilot feedback recap",
+		title: "Billing process walkthrough",
 		durationSec: 435,
 		agoMin: 2 * DAY + 4 * HOUR,
-		commentCount: 9,
-		youtubeVideoId: "cxDemoPil07",
+		commentCount: 4,
+		youtubeVideoId: "cxDemoBil07",
 		transcript: lines(
 			[
-				[0, "Quick recap of what the pilot teams told us."],
-				[25, "People love comments pinned to the moment in the video."],
-				[60, "The top ask is a faster way to find old recordings."],
+				[0, "This is how we handle billing questions each month."],
+				[25, "First, open the customer's account and check their plan."],
+				[60, "Then compare the charges with the usage report."],
 				[
 					94,
-					"Finance now records every invoice dispute and links the exact moment in the ticket.",
+					"For an invoice dispute, record your screen and link the exact moment in the ticket.",
 				],
 			],
 			435,
 		),
-		frames: [{ at: 0, slide: { kind: "quotes" } }],
+		frames: [
+			{
+				at: 0,
+				slide: {
+					kind: "list",
+					eyebrow: "Finance",
+					title: "Billing process",
+					items: [
+						{ text: "Check the customer's plan", done: true },
+						{ text: "Compare charges with usage", done: true },
+						{ text: "Record the disputed screen", done: false },
+						{ text: "Link the moment in the ticket", done: false },
+					],
+				},
+			},
+		],
 	},
 	{
 		key: "metrics",
