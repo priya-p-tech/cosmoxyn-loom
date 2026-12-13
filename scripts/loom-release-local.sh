@@ -99,6 +99,9 @@ mkdir -p "$dist"
 
 build_mac() {
 	local target="$1" arch="$2" lipo="$3"
+	# Xcode 27's strip leaves proc-macro dylibs that macOS 27 dyld refuses
+	# ("mis-aligned LINKEDIT string pool"), so build-time crates stay unstripped (D149).
+	export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=false
 	local bundle="apps/desktop-gpui/target/$target/release/bundle"
 	rm -rf target/native-deps target/Frameworks
 	rustup target add "$target" --toolchain 1.88.0

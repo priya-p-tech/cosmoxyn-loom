@@ -98,7 +98,7 @@ test("builds Apple Silicon, Intel and Windows on standard runners", () => {
 	assert.deepEqual([...new Set(runners)].sort(), [
 		"macos-latest",
 		"ubuntu-latest",
-		"windows-latest",
+		"windows-2022",
 	]);
 });
 

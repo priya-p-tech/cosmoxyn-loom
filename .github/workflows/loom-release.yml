@@ -1,7 +1,7 @@
 name: loom-release
 
 # Manual runs only (D147). The Mac builds are made locally with
-# scripts/loom-release-local.sh; this workflow builds Windows on windows-latest
+# scripts/loom-release-local.sh; this workflow builds Windows on windows-2022 (as Cap; the windows-2025-vs2026 image's newer LLVM breaks ffmpeg-sys-next bindings)
 # (platforms: windows, the default) and uploads loom-<version>-windows. Download that
 # artifact and pass its folder to loom-release-local.sh --windows-dir to make the draft.
 # platforms: all also builds both Macs here and drafts the release (needs the Mac
@@ -247,7 +247,7 @@ jobs:
   build-windows:
     name: Windows x64
     needs: validate
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 300
     defaults:
       run:

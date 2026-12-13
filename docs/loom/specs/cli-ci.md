@@ -434,7 +434,7 @@ the original draft.
 |---|---|---|---|
 | `validate` | `ubuntu-latest`, no secrets | checkout `refs/tags/$LOOM_TAG` (fetch-depth 0); `node scripts/loom-release-validate.mjs`; `node scripts/loom-release-notes.mjs --check` | tag not `^loom-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`; tag commit not an ancestor of `origin/loom` (`git merge-base --is-ancestor`); `apps/desktop-gpui/Cargo.toml` `[package].version` ≠ tag version; `apps/cli/Cargo.toml` version ≠ it; `Cargo.lock` / `apps/desktop-gpui/Cargo.lock` entries for `cap` / `cap-desktop-gpui` ≠ it; no dated `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`; notes contain `TODO`, `TBD`, `XXX`, `<placeholder>` or an empty summary; a **published** release for the tag already exists. Outputs `version`, `sha`. |
 | `build-macos` | `macos-latest` × matrix `{aarch64-apple-darwin, apple-silicon, arm64}`, `{x86_64-apple-darwin, intel, x86_64}` | check config + secrets; free disk; rustup 1.88.0 + 1.95.0 with target; Node 22; Bun 1.4.4; `bun install --frozen-lockfile`; rust-cache (both workspaces); temp keychain import; `node scripts/setup.js`; `./scripts/build-desktop-binaries.sh $TARGET`; `node scripts/bundle-gpui.mjs $TARGET --bundles app,dmg`; sign DMG; verify; smoke; package; upload artifact; always delete keychain | any of `LOOM_SERVER_URL`, `LOOM_GOOGLE_DESKTOP_CLIENT_ID`, `LOOM_GOOGLE_DESKTOP_CLIENT_SECRET`, `MACOS_SIGNING_IDENTITY`, `MACOS_SIGNING_CERT_P12`, `MACOS_SIGNING_CERT_PASSWORD` empty; identity not valid in the temp keychain; verify/smoke fails |
-| `build-windows` | `windows-latest` | `git config --global core.longpaths true`; pagefile 16–24 GB (`al-cheb/configure-pagefile-action`, as `desktop-release.yml:370-376`); same toolchain/JS/cache; `setup.js`; sidecars; `bundle-gpui.mjs x86_64-pc-windows-msvc --bundles nsis` (unsigned, one step, no SignPath split); verify installer; silent-install smoke; package | config empty; installer missing files; smoke fails |
+| `build-windows` | `windows-2022` (D149) | `git config --global core.longpaths true`; pagefile 16–24 GB (`al-cheb/configure-pagefile-action`, as `desktop-release.yml:370-376`); same toolchain/JS/cache; `setup.js`; sidecars; `bundle-gpui.mjs x86_64-pc-windows-msvc --bundles nsis` (unsigned, one step, no SignPath split); verify installer; silent-install smoke; package | config empty; installer missing files; smoke fails |
 | `release` | `ubuntu-latest`, `permissions: contents: write` | download artifacts; `loom-release-notes.mjs`; `loom-package-release.mjs finalize`; `loom-publish-draft.mjs` | any of the 8 files missing; release already published |
 
 Both Mac targets build on `macos-latest` (Apple Silicon), like Cap builds its Intel app on an arm runner
@@ -1052,7 +1052,7 @@ jobs:
   build-windows:
     name: Windows x64
     needs: validate
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 300
     defaults:
       run:
