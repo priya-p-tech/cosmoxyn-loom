@@ -73,6 +73,8 @@ scripts/seo/
 !/docs/loom/
 !/docs/assets/
 !/docs/CAP-README.md
+!/docs/FEATURES.md
+!/docs/releases/
 /.growth-agent/
 
 # OpenCode commands (local)
