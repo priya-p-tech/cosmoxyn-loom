@@ -30,7 +30,7 @@
 
 ## The problem
 
-We are a small team, and we explain a lot of work with short screen videos: a bug, a design, a plan. Loom does this well, but its team features are on paid plans, for each person. A YouTube link is free, but it has no place for the team to talk about the video. A video in Google Drive is the same. So we took Cap, the open-source screen recorder, and built the rest: a share button that goes to YouTube, and a watch page that only our company can open.
+We are a small team, and we explain a lot of work with short screen videos: a bug, a design, a plan. Loom does this well, but its team features are on paid plans, for each person. A YouTube link is free, but it has no place for the team to talk about the video. Google Drive now has comments at a moment and transcripts, but you still record somewhere else, export, upload and share by hand, and every video fills your Drive storage. So we took Cap, the open-source screen recorder, and built the rest: a share button that goes to YouTube, and a watch page that only our company can open.
 
 You know these moments:
 
@@ -40,10 +40,10 @@ You know these moments:
 - You send a plain YouTube link, and now it works for anyone who gets it.
 
 <p align="center">
-  <img src="docs/assets/compare.png" width="100%" alt="Cosmoxyn Loom, Loom, a YouTube Unlisted link and a Google Drive video compared. Cost per person: Cosmoxyn Loom and YouTube are free, Loom has paid plans, Drive is included in Workspace. Videos stay in your company's Google account or YouTube channel: Cosmoxyn Loom, YouTube and Drive, not Loom. Only company accounts can watch and comment: Loom and Drive, partly Cosmoxyn Loom (see the note), not a YouTube link. Comments pinned to a moment in the video: Cosmoxyn Loom and Loom only. Searchable transcript: Cosmoxyn Loom and Loom, captions only on YouTube and Drive. Free to run: Cosmoxyn Loom, with nothing to run for YouTube and Drive. Open source: only Cosmoxyn Loom.">
+  <img src="docs/assets/compare.png" width="100%" alt="Cosmoxyn Loom, Loom, a YouTube Unlisted link and a Google Drive video compared. Cost per person: Cosmoxyn Loom and YouTube are free, Loom has paid plans, Drive is included in Workspace. Videos stay in your company's Google account or YouTube channel: Cosmoxyn Loom, YouTube and Drive, not Loom. Only company accounts can watch and comment: Loom and Drive, partly Cosmoxyn Loom (see the note), not a YouTube link. Comments pinned to a moment in the video: Cosmoxyn Loom, Loom and Drive, not a YouTube link. Screen recorder and editor built in: Cosmoxyn Loom and Loom. Free to run: Cosmoxyn Loom, with nothing to run for YouTube and Drive. Open source: only Cosmoxyn Loom.">
 </p>
 
-<sub>The watch page, the transcript and the comments need a company account. The Unlisted YouTube video itself plays for anyone who has its YouTube link. Loom is a trademark of its owner. Cosmoxyn Loom is not affiliated with Loom, YouTube or Google.</sub>
+<sub>The watch page, the transcript and the comments need a company account. The Unlisted YouTube video itself plays for anyone who has its YouTube link. Comparison as of December 2026. Loom is a trademark of its owner. Cosmoxyn Loom is not affiliated with Loom, YouTube or Google.</sub>
 
 Three tools, and the talk about the video still happens somewhere else. You need one place.
 

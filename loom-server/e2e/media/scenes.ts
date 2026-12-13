@@ -737,14 +737,8 @@ export function compareHtml(logo: string): string {
 			no,
 			yes,
 		],
-		["Comments pinned to a moment in the video", yes, yes, no, no],
-		[
-			"Searchable transcript",
-			yes,
-			yes,
-			part("Captions only"),
-			part("Captions only"),
-		],
+		["Comments pinned to a moment in the video", yes, yes, no, yes],
+		["Screen recorder and editor built in", yes, yes, no, no],
 		[
 			"Free to run (Render free + Atlas free)",
 			yes,
