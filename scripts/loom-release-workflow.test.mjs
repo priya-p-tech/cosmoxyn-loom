@@ -8,17 +8,27 @@ const workflow = readFileSync(
 );
 const lines = workflow.split("\n");
 
-test("runs only on loom-v* tags and by hand", () => {
+test("runs only by hand, so a tag push never starts a second Mac build", () => {
 	const on = workflow.slice(
 		workflow.indexOf("\non:"),
 		workflow.indexOf("\npermissions:"),
 	);
-	assert.deepEqual(on.match(/^ {2}[a-z_]+:/gm), [
-		"  push:",
-		"  workflow_dispatch:",
-	]);
-	assert.match(on, /tags:\n\s+- "loom-v\*"/);
-	assert.doesNotMatch(on, /branches|pull_request|schedule|workflow_run/);
+	assert.deepEqual(on.match(/^ {2}[a-z_]+:/gm), ["  workflow_dispatch:"]);
+	assert.doesNotMatch(
+		on,
+		/push|tags|branches|pull_request|schedule|workflow_run/,
+	);
+	assert.match(
+		on,
+		/ {6}tag:\n {8}description: .+\n {8}required: true\n {8}type: string\n/,
+	);
+	assert.match(
+		on,
+		/ {6}platforms:\n {8}description: .+\n {8}required: true\n {8}type: choice\n {8}default: windows\n {8}options:\n {10}- windows\n {10}- all\n/,
+	);
+	assert.doesNotMatch(workflow, /github\.ref_name/);
+	assert.match(workflow, /^ {2}LOOM_TAG: \$\{\{ inputs\.tag \}\}$/m);
+	assert.match(workflow, /^ {2}group: loom-release-\$\{\{ inputs\.tag \}\}$/m);
 });
 
 test("every action is pinned to a full commit SHA with its version", () => {
@@ -221,4 +231,51 @@ test("the desktop client secret is step-scoped to the config check and the two b
 		))
 			assert.doesNotMatch(step, /LOOM_GOOGLE_DESKTOP_CLIENT_SECRET/, step);
 	}
+});
+
+test("platforms windows runs only validate and build-windows; all also builds the Macs and drafts the release", () => {
+	const onlyAll = /\n {4}if: inputs\.platforms == 'all'\n/;
+	assert.match(jobBody("build-macos"), onlyAll);
+	assert.match(jobBody("release"), onlyAll);
+	assert.doesNotMatch(jobBody("validate"), /\n {4}if:/);
+	assert.doesNotMatch(jobBody("build-windows"), /\n {4}if:/);
+	assert.match(jobBody("build-windows"), /\n {4}needs: validate\n/);
+	assert.equal(workflow.match(/inputs\.platforms/g).length, 2);
+});
+
+test("the Windows job uploads loom-<version>-windows and needs no Mac settings", () => {
+	const body = jobBody("build-windows");
+	assert.match(
+		body,
+		/name: Upload packaged files\n[\s\S]*?\n {10}name: loom-\$\{\{ needs\.validate\.outputs\.version \}\}-windows\n/,
+	);
+	assert.match(
+		body,
+		/loom-package-release\.mjs windows --version "\$LOOM_VERSION" .*--out dist/,
+	);
+	assert.deepEqual(
+		[
+			...new Set(
+				[...body.matchAll(/\b(vars|secrets)\.(\w+)/g)].map((m) => m[0]),
+			),
+		].sort(),
+		[
+			"secrets.LOOM_GOOGLE_DESKTOP_CLIENT_SECRET",
+			"vars.LOOM_GOOGLE_DESKTOP_CLIENT_ID",
+			"vars.LOOM_SERVER_URL",
+		],
+	);
+	assert.doesNotMatch(body, /MACOS_|APPLE_|keychain/i);
+	const release = jobBody("release");
+	assert.match(release, /pattern: loom-\*\n/);
+});
+
+test("validate still runs on a dispatch: it checks out the input tag and needs no build secrets", () => {
+	const validate = jobBody("validate");
+	assert.doesNotMatch(validate, /secrets\.|vars\./);
+	assert.match(validate, /--tag "\$LOOM_TAG"/);
+	assert.match(
+		validate,
+		/loom-release-notes\.mjs --version "\$LOOM_VERSION" --check/,
+	);
 });

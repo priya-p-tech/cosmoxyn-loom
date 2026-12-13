@@ -1,29 +1,37 @@
 name: loom-release
 
-# GitHub Actions is disabled on the fork (owner decision, 10 Dec 2026). This file is
-# linted with actionlint only; every step calls the same scripts/loom-*.mjs helpers
-# that a local release runs.
+# Manual runs only (D145). The Mac builds are made locally with
+# scripts/loom-release-local.sh; this workflow builds Windows on windows-latest
+# (platforms: windows, the default) and uploads loom-<version>-windows. Download that
+# artifact and pass its folder to loom-release-local.sh --windows-dir to make the draft.
+# platforms: all also builds both Macs here and drafts the release (needs the Mac
+# signing secrets). Every step calls the same scripts/loom-*.mjs helpers as a local release.
 
 on:
-  push:
-    tags:
-      - "loom-v*"
   workflow_dispatch:
     inputs:
       tag:
         description: "Existing tag to build, e.g. loom-v0.1.0"
         required: true
         type: string
+      platforms:
+        description: "windows: only the Windows files, as an artifact. all: both Macs, Windows and the draft release"
+        required: true
+        type: choice
+        default: windows
+        options:
+          - windows
+          - all
 
 permissions:
   contents: read
 
 concurrency:
-  group: loom-release-${{ inputs.tag || github.ref_name }}
+  group: loom-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 env:
-  LOOM_TAG: ${{ inputs.tag || github.ref_name }}
+  LOOM_TAG: ${{ inputs.tag }}
   ROOT_TOOLCHAIN: "1.88.0"
   CAP_GPUI_RUST_TOOLCHAIN: "1.95.0"
 
@@ -62,6 +70,7 @@ jobs:
   build-macos:
     name: macOS ${{ matrix.arch }}
     needs: validate
+    if: inputs.platforms == 'all'
     runs-on: macos-latest
     timeout-minutes: 300
     strategy:
@@ -353,7 +362,7 @@ jobs:
       - name: Upload packaged files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: loom-windows-x64
+          name: loom-${{ needs.validate.outputs.version }}-windows
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -362,6 +371,7 @@ jobs:
   release:
     name: Draft GitHub release
     needs: [validate, build-macos, build-windows]
+    if: inputs.platforms == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
