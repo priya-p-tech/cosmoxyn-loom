@@ -576,3 +576,37 @@ test("CLI falls back to the CHANGELOG section without a release body file", () =
 	assert.equal(checked.status, 0, checked.stderr);
 	assert.match(checked.stdout, /from CHANGELOG\.md/);
 });
+
+test("Mac-only notes name only available downloads", () => {
+	const notes = renderNotes({
+		section: extractVersionSection(changelog, "1.2.0"),
+		repo: "owner/repo",
+		tag: "loom-v1.2.0",
+		previous: null,
+		macOnly: true,
+	});
+	assert.match(notes, /mac-apple-silicon\.dmg/);
+	assert.match(notes, /mac-intel\.dmg/);
+	assert.doesNotMatch(notes, /Windows|windows|all-platforms/);
+});
+
+test("Mac-only notes from a release body append only the Mac downloads", () => {
+	const notes = renderFromBody({
+		body: productBody,
+		version: "1.2.0",
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+		macOnly: true,
+	});
+	const rest = notes.slice(productBody.trimEnd().length);
+	assert.match(rest, /mac-apple-silicon\.dmg/);
+	assert.match(rest, /mac-intel\.dmg/);
+	assert.doesNotMatch(rest, /Windows|windows|all-platforms|certutil/);
+	assert.deepEqual(checkNotes(notes), []);
+	const cli = cliWith({ body: productBody }, ["--mac-only"]);
+	assert.equal(cli.status, 0, cli.stderr);
+	assert.doesNotMatch(
+		cli.stdout.slice(productBody.trimEnd().length),
+		/windows|all-platforms/i,
+	);
+});

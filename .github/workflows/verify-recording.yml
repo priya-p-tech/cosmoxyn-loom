@@ -246,7 +246,7 @@ jobs:
           brew install switchaudio-osx
           sudo killall coreaudiod || true
           for _ in $(seq 1 30); do
-            SwitchAudioSource -a -t output | grep -qx "BlackHole 2ch" && break
+            SwitchAudioSource -a -t output | grep -x "BlackHole 2ch" > /dev/null && break
             sleep 1
           done
           SwitchAudioSource -s "BlackHole 2ch" -t output

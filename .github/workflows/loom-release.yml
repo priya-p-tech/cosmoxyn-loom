@@ -1,6 +1,6 @@
 name: loom-release
 
-# Manual runs only (D145). The Mac builds are made locally with
+# Manual runs only (D147). The Mac builds are made locally with
 # scripts/loom-release-local.sh; this workflow builds Windows on windows-latest
 # (platforms: windows, the default) and uploads loom-<version>-windows. Download that
 # artifact and pass its folder to loom-release-local.sh --windows-dir to make the draft.
@@ -181,7 +181,7 @@ jobs:
             if [[ -n "$line" ]]; then existing+=("$line"); fi
           done < <(security list-keychains -d user)
           security list-keychains -d user -s "$keychain" "${existing[@]}"
-          if ! security find-identity -v -p codesigning "$keychain" | grep -Fq "\"$MACOS_SIGNING_IDENTITY\""; then
+          if ! security find-identity -v -p codesigning "$keychain" | grep -F "\"$MACOS_SIGNING_IDENTITY\"" > /dev/null; then
             echo "::error::Identity '$MACOS_SIGNING_IDENTITY' is not a valid code-signing identity in the imported certificate."
             exit 1
           fi

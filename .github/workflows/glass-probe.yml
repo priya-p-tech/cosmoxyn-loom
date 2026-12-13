@@ -194,7 +194,7 @@ jobs:
             cp "$GITHUB_WORKSPACE"/target/debug/*.dll "$out/" 2>/dev/null || true
           else
             cp "$bin" "$out/"
-            cp -r "$GITHUB_WORKSPACE/target/native-deps/lib" "$out/lib" 2>/dev/null || true
+            cp -R "$GITHUB_WORKSPACE/target/native-deps/lib" "$out/lib" 2>/dev/null || true
           fi
 
       - name: Upload the build

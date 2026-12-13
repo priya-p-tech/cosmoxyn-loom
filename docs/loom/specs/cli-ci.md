@@ -423,7 +423,7 @@ Rule: `loom-*.yml` must lint clean with no `ignore` entries.
 
 The YAML (Appendix A) is a thin shell; all logic is in scripts that the local release path also runs.
 
-**Superseded in part by D145 (14 Dec 2026):** the workflow is `workflow_dispatch` only (no `push: tags`), with a
+**Superseded in part by D147 (14 Dec 2026):** the workflow is `workflow_dispatch` only (no `push: tags`), with a
 `platforms` input (`windows` default, or `all`). With `windows` only `validate` and `build-windows` run and the
 Windows files are uploaded as `loom-<version>-windows` for `loom-release-local.sh --windows-dir`. Appendix A shows
 the original draft.

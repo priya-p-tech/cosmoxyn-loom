@@ -91,9 +91,13 @@ export function releaseFiles(version) {
 	};
 }
 
-export function releaseFileList(version) {
+export function releaseFileList(version, macOnly = false) {
 	const files = releaseFiles(version);
-	return RELEASE_FILE_KEYS.map((key) => files[key]);
+	return RELEASE_FILE_KEYS.filter(
+		(key) =>
+			!macOnly ||
+			!["windowsSetup", "windowsZip", "allPlatformsZip"].includes(key),
+	).map((key) => files[key]);
 }
 
 function packageSection(source) {

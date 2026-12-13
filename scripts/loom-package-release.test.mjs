@@ -413,3 +413,32 @@ test("verify needs a version it can trust", () => {
 	assert.match(several.stderr, /several versions \(1\.1\.0, 1\.2\.0\)/);
 	assert.equal(run(["verify", "--dist", mixed, "--version", "1.2"]).status, 1);
 });
+
+test("Mac-only finalization checks exactly the four Mac files", () => {
+	const { dist, installMd, notes } = finalizeInputs("mac-only");
+	const files = releaseFiles("1.2.0");
+	for (const name of releaseFileList("1.2.0", true).filter(
+		(name) => name !== files.checksums,
+	))
+		writeFileSync(path.join(dist, name), `content ${name}`);
+	const args = [
+		"finalize",
+		"--version",
+		"1.2.0",
+		"--dist",
+		dist,
+		"--install-md",
+		installMd,
+		"--notes",
+		notes,
+		"--mac-only",
+	];
+	assert.equal(run(args).status, 0);
+	assert.deepEqual(verifyChecksums(dist, "1.2.0", true), []);
+	assert.notDeepEqual(verifyChecksums(dist, "1.2.0"), []);
+	writeFileSync(path.join(dist, files.macIntelDmg), "tampered");
+	assert.match(
+		verifyChecksums(dist, "1.2.0", true).join("\n"),
+		/does not match/,
+	);
+});

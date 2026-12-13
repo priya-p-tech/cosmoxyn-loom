@@ -128,14 +128,14 @@ function list(items) {
 }
 
 // Images live on the default branch so a later screenshot refresh shows up in
-// published notes too (D145).
+// published notes too (D147).
 const ASSET_BRANCH = "loom";
 
 function assetUrl(repo, file) {
 	return `https://raw.githubusercontent.com/${repo}/${ASSET_BRANCH}/docs/assets/${file}`;
 }
 
-function downloadParts(files) {
+function downloadParts(files, macOnly = false) {
 	return [
 		[
 			"## Download",
@@ -143,23 +143,27 @@ function downloadParts(files) {
 			"| --- | --- |",
 			`| Mac with Apple Silicon (M1–M4) | ${files.macAppleSiliconDmg} |`,
 			`| Mac with Intel | ${files.macIntelDmg} |`,
-			`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
-			`| Windows, installer in a zip with the install steps | ${files.windowsZip} |`,
-			`| Everything in one file | ${files.allPlatformsZip} |`,
+			...(macOnly
+				? []
+				: [
+						`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
+						`| Windows, installer in a zip with the install steps | ${files.windowsZip} |`,
+						`| Everything in one file | ${files.allPlatformsZip} |`,
+					]),
 		].join("\n"),
 		'Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple\nSilicon; "Processor … Intel" means Intel.',
 	];
 }
 
-function checksumsPart(files) {
-	return `## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`. Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`;
+function checksumsPart(files, macOnly = false) {
+	return `## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`.${macOnly ? "" : ` Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`}`;
 }
 
 function sourcePart(repo, tag) {
 	return `**Source code:** https://github.com/${repo}/tree/${tag} (AGPL-3.0)`;
 }
 
-export function renderNotes({ section, repo, tag, previous }) {
+export function renderNotes({ section, repo, tag, previous, macOnly = false }) {
 	const version = section.version;
 	const files = releaseFiles(version);
 	const parts = [
@@ -174,13 +178,17 @@ export function renderNotes({ section, repo, tag, previous }) {
 		`## Improved\n${list(section.improved)}`,
 		`## Fixed\n${list(section.fixed)}`,
 		`## Known issues\n${list(section.knownIssues)}`,
-		...downloadParts(files),
+		...downloadParts(files, macOnly),
 		[
 			"## Install or update",
 			"**Mac:** open the .dmg and drag Cosmoxyn Loom to Applications. The first\ntime, macOS blocks it: go to System Settings › Privacy & Security and click\nOpen Anyway.",
 			'The app is signed with our own certificate but not notarized by Apple, so the\nfirst launch goes like this: open Cosmoxyn Loom from Applications and click\n**Done** on the "can\'t be opened" message. Then open System Settings › Privacy &\nSecurity, scroll to Security, click **Open Anyway**, confirm with your password\nor Touch ID, and click **Open Anyway** again. You only do this once per install.\nThe first time you record, allow Screen Recording, Microphone and Camera; macOS\nmay ask you to reopen the app after Screen Recording.',
-			"**Windows:** run the setup .exe. SmartScreen warns once: click More info,\nthen Run anyway.",
-			'The installer is not code-signed, so Windows shows "Windows protected your PC".\nClick **More info**, then **Run anyway**, and follow the installer. Cosmoxyn Loom\nopens when it finishes. The zip holds the same installer plus INSTALL.txt.',
+			...(macOnly
+				? []
+				: [
+						"**Windows:** run the setup .exe. SmartScreen warns once: click More info,\nthen Run anyway.",
+						'The installer is not code-signed, so Windows shows "Windows protected your PC".\nClick **More info**, then **Run anyway**, and follow the installer. Cosmoxyn Loom\nopens when it finishes. The zip holds the same installer plus INSTALL.txt.',
+					]),
 			"**Updating:** install the new version over the old one. Your sign-in,\nsettings and recordings stay.",
 		].join("\n\n"),
 		[
@@ -197,7 +205,7 @@ export function renderNotes({ section, repo, tag, previous }) {
 			`In the app, the Team videos page lists your teammates' videos with their\ntranscripts and comments.\n\n![Team videos in the app](${assetUrl(repo, "screenshots/team.png")})`,
 			"Anyone with the YouTube link itself can watch an Unlisted video, so the app\nnever shows it; share the watch link instead. Keep passwords, keys, customer data\nand private messages off screen while you record.",
 		].join("\n\n"),
-		checksumsPart(files),
+		checksumsPart(files, macOnly),
 		previous
 			? `**Full changelog:** https://github.com/${repo}/compare/${previous}...${tag}`
 			: "**Full changelog:** first release",
@@ -264,7 +272,7 @@ export function releaseBodyProblems(body, version) {
 	return problems;
 }
 
-export function renderFromBody({ body, version, repo, tag }) {
+export function renderFromBody({ body, version, repo, tag, macOnly = false }) {
 	const problems = releaseBodyProblems(body, version);
 	if (problems.length > 0) throw new Error(problems.join("\n"));
 	const files = releaseFiles(version);
@@ -272,8 +280,8 @@ export function renderFromBody({ body, version, repo, tag }) {
 	const parts = [
 		`# ${releaseTitle(version)}`,
 		rest,
-		...downloadParts(files),
-		checksumsPart(files),
+		...downloadParts(files, macOnly),
+		checksumsPart(files, macOnly),
 		sourcePart(repo, tag),
 	];
 	return `${parts.join("\n\n")}\n`;
@@ -301,7 +309,7 @@ function gitTags(root) {
 
 export async function main(args) {
 	const { options } = parseArgs(args, {
-		flags: ["check"],
+		flags: ["check", "mac-only"],
 		values: [
 			"version",
 			"tag",
@@ -316,7 +324,7 @@ export async function main(args) {
 		typeof options.version === "string" ? assertVersion(options.version) : null;
 	if (!version)
 		throw new Error(
-			"Usage: node scripts/loom-release-notes.mjs --version X.Y.Z [--tag loom-vX.Y.Z] [--repo owner/repo] [--changelog CHANGELOG.md] [--releases-dir docs/releases] [--previous loom-vA.B.C] [--out file] [--check]",
+			"Usage: node scripts/loom-release-notes.mjs --version X.Y.Z [--tag loom-vX.Y.Z] [--repo owner/repo] [--changelog CHANGELOG.md] [--releases-dir docs/releases] [--previous loom-vA.B.C] [--mac-only] [--out file] [--check]",
 		);
 	const tag = options.tag ?? tagForVersion(version);
 	const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO;
@@ -341,12 +349,19 @@ export async function main(args) {
 			version,
 			repo,
 			tag,
+			macOnly: options["mac-only"] === true,
 		});
 		source = path.relative(process.cwd(), bodyFile) || bodyFile;
 	} else {
 		const previous =
 			options.previous ?? previousTag(gitTags(repoRoot), version);
-		notes = renderNotes({ section, repo, tag, previous });
+		notes = renderNotes({
+			section,
+			repo,
+			tag,
+			previous,
+			macOnly: options["mac-only"] === true,
+		});
 		source = "CHANGELOG.md";
 	}
 	const problems = checkNotes(notes);

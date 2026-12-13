@@ -38,14 +38,14 @@ function viewRelease(gh, tag, fields) {
 	);
 }
 
-export function checkDraft(view, version) {
+export function checkDraft(view, version, macOnly = false) {
 	const errors = [];
 	if (!view.isDraft) errors.push("The release is not a draft");
 	if (view.name !== releaseTitle(version))
 		errors.push(
 			`The release title is "${view.name}", expected "${releaseTitle(version)}"`,
 		);
-	const expected = releaseFileList(version);
+	const expected = releaseFileList(version, macOnly);
 	const names = view.assets.map((asset) => asset.name);
 	for (const name of expected)
 		if (!names.includes(name)) errors.push(`Missing asset ${name}`);
@@ -72,10 +72,13 @@ export function publishDraft({
 	dist,
 	notes,
 	summary,
+	macOnly = false,
 	gh = runGh,
 }) {
 	const title = releaseTitle(version);
-	const files = releaseFileList(version).map((name) => path.join(dist, name));
+	const files = releaseFileList(version, macOnly).map((name) =>
+		path.join(dist, name),
+	);
 	const missing = files.filter(
 		(file) => !existsSync(file) || statSync(file).size === 0,
 	);
@@ -119,9 +122,9 @@ export function publishDraft({
 
 	const final = viewRelease(gh, tag, "assets,name,isDraft");
 	if (!final) throw new Error(`Release ${tag} was not found after upload`);
-	const errors = checkDraft(final, version);
+	const errors = checkDraft(final, version, macOnly);
 	if (errors.length > 0) throw new Error(errors.join("\n"));
-	const order = releaseFileList(version);
+	const order = releaseFileList(version, macOnly);
 	const table = `## ${title} (draft)\n\n${summaryTable(
 		[...final.assets].sort(
 			(a, b) => order.indexOf(a.name) - order.indexOf(b.name),
@@ -136,6 +139,7 @@ export function publishDraft({
 
 export async function main(args) {
 	const { options } = parseArgs(args, {
+		flags: ["mac-only"],
 		values: ["tag", "version", "dist", "notes", "summary"],
 	});
 	requireOptions(options, ["version", "dist", "notes"]);
@@ -145,6 +149,7 @@ export async function main(args) {
 		version,
 		dist: path.resolve(options.dist),
 		notes: path.resolve(options.notes),
+		macOnly: options["mac-only"],
 		summary: options.summary ?? process.env.GITHUB_STEP_SUMMARY,
 	});
 	return 0;

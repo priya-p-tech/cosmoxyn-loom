@@ -91,7 +91,7 @@ export function releaseVersionIn(names) {
 	};
 }
 
-export function verifyChecksums(dist, version) {
+export function verifyChecksums(dist, version, macOnly = false) {
 	const sums = path.join(dist, "SHA256SUMS.txt");
 	if (!existsSync(sums)) return [`${sums} is missing`];
 	let entries;
@@ -125,7 +125,7 @@ export function verifyChecksums(dist, version) {
 		problems.push(found.error);
 		return problems;
 	}
-	const expected = releaseFileList(found.version).filter(
+	const expected = releaseFileList(found.version, macOnly).filter(
 		(name) => name !== "SHA256SUMS.txt",
 	);
 	for (const name of expected)
@@ -203,56 +203,61 @@ export function packageWindows({ version, installer, installTxt, out }) {
 	console.log(`${files.windowsSetup}\n${files.windowsZip}`);
 }
 
-export function finalize({ version, dist, installMd, notes }) {
+export function finalize({ version, dist, installMd, notes, macOnly = false }) {
 	const files = releaseFiles(version);
 	const installMdPath = requireFile(installMd, "INSTALL.md");
 	const notesPath = requireFile(notes, "Release notes");
-	const allowed = new Set(releaseFileList(version));
+	const allowed = new Set(releaseFileList(version, macOnly));
+	const buildKeys = macOnly
+		? BUILD_KEYS.filter((key) => !key.startsWith("windows"))
+		: BUILD_KEYS;
 	if (path.dirname(notesPath) === path.resolve(dist))
 		allowed.add(path.basename(notesPath));
 	const present = readdirSync(dist);
 	const unexpected = present.filter((name) => !allowed.has(name));
 	if (unexpected.length > 0)
 		throw new Error(`Unexpected file(s) in ${dist}: ${unexpected.join(", ")}`);
-	const missing = BUILD_KEYS.map((key) => files[key]).filter(
-		(name) => !present.includes(name),
-	);
+	const missing = buildKeys
+		.map((key) => files[key])
+		.filter((name) => !present.includes(name));
 	if (missing.length > 0)
 		throw new Error(`Missing ${missing.join(", ")} in ${dist}`);
-	const empty = BUILD_KEYS.map((key) => files[key]).filter(
-		(name) => statSync(path.join(dist, name)).size === 0,
-	);
+	const empty = buildKeys
+		.map((key) => files[key])
+		.filter((name) => statSync(path.join(dist, name)).size === 0);
 	if (empty.length > 0) throw new Error(`Empty file(s): ${empty.join(", ")}`);
 
 	const sumsPath = path.join(dist, files.checksums);
 	const allPath = path.join(dist, files.allPlatformsZip);
 	rmSync(sumsPath, { force: true });
 	rmSync(allPath, { force: true });
-	const entries = BUILD_KEYS.map((key) => ({
+	const entries = buildKeys.map((key) => ({
 		name: files[key],
 		hash: sha256File(path.join(dist, files[key])),
 	}));
-	const staging = mkdtempSync(path.join(tmpdir(), "loom-finalize-"));
-	try {
-		const innerSums = path.join(staging, files.checksums);
-		writeFileSync(innerSums, formatChecksums(entries));
-		writeZip(allPath, [
-			{
-				name: files.macAppleSiliconDmg,
-				path: path.join(dist, files.macAppleSiliconDmg),
-			},
-			{ name: files.macIntelDmg, path: path.join(dist, files.macIntelDmg) },
-			{ name: files.windowsSetup, path: path.join(dist, files.windowsSetup) },
-			{ name: "INSTALL.md", path: installMdPath },
-			{ name: "RELEASE_NOTES.md", path: notesPath },
-			{ name: files.checksums, path: innerSums },
-		]);
-	} finally {
-		rmSync(staging, { recursive: true, force: true });
+	if (!macOnly) {
+		const staging = mkdtempSync(path.join(tmpdir(), "loom-finalize-"));
+		try {
+			const innerSums = path.join(staging, files.checksums);
+			writeFileSync(innerSums, formatChecksums(entries));
+			writeZip(allPath, [
+				{
+					name: files.macAppleSiliconDmg,
+					path: path.join(dist, files.macAppleSiliconDmg),
+				},
+				{ name: files.macIntelDmg, path: path.join(dist, files.macIntelDmg) },
+				{ name: files.windowsSetup, path: path.join(dist, files.windowsSetup) },
+				{ name: "INSTALL.md", path: installMdPath },
+				{ name: "RELEASE_NOTES.md", path: notesPath },
+				{ name: files.checksums, path: innerSums },
+			]);
+		} finally {
+			rmSync(staging, { recursive: true, force: true });
+		}
+		entries.push({ name: files.allPlatformsZip, hash: sha256File(allPath) });
 	}
-	entries.push({ name: files.allPlatformsZip, hash: sha256File(allPath) });
 	writeFileSync(sumsPath, formatChecksums(entries));
-	for (const name of releaseFileList(version)) {
+	for (const name of releaseFileList(version, macOnly)) {
 		const size = statSync(path.join(dist, name)).size;
 		console.log(`${name}  ${(size / 1024 / 1024).toFixed(1)} MB`);
 	}
@@ -266,6 +271,7 @@ const USAGE = `Usage:
 
 export async function main(args) {
 	const { positional, options } = parseArgs(args, {
+		flags: ["mac-only"],
 		values: [
 			"version",
 			"arch",
@@ -286,7 +292,11 @@ export async function main(args) {
 			options.version === undefined
 				? undefined
 				: assertVersion(options.version);
-		const problems = verifyChecksums(options.dist, version);
+		const problems = verifyChecksums(
+			options.dist,
+			version,
+			options["mac-only"],
+		);
 		if (problems.length > 0) throw new Error(problems.join("\n"));
 		const count = parseChecksums(
 			readFileSync(path.join(options.dist, "SHA256SUMS.txt"), "utf8"),
@@ -316,6 +326,7 @@ export async function main(args) {
 			dist: options.dist,
 			installMd: options["install-md"],
 			notes: options.notes,
+			macOnly: options["mac-only"],
 		});
 		return 0;
 	}
