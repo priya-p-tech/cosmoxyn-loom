@@ -279,3 +279,16 @@ test("validate still runs on a dispatch: it checks out the input tag and needs n
 		/loom-release-notes\.mjs --version "\$LOOM_VERSION" --check/,
 	);
 });
+
+test("every uploaded artifact is kept for 3 days only", () => {
+	const uploads = workflow
+		.split(/\n {6}- /)
+		.filter((step) => step.includes("actions/upload-artifact@"));
+	assert.equal(uploads.length, 2);
+	for (const step of uploads)
+		assert.match(step, /\n {10}retention-days: 3\n/, step);
+	assert.deepEqual(
+		[...workflow.matchAll(/retention-days: (\d+)/g)].map((m) => m[1]),
+		["3", "3"],
+	);
+});

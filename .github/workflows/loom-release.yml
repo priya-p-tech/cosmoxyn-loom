@@ -234,7 +234,7 @@ jobs:
           name: loom-mac-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
       - name: Delete temporary keychain and certificate
@@ -365,7 +365,7 @@ jobs:
           name: loom-${{ needs.validate.outputs.version }}-windows
           path: dist/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
   release:
