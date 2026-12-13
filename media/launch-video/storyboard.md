@@ -2,7 +2,8 @@
 
 Workflow: the product-launch-video skill (github.com/EveryInc/product-launch-video, MIT), with the owner's
 changes: HTML/CSS/JS scenes rendered frame by frame with Playwright (no Remotion), one 1920x1080 30 fps
-landscape cut (78.4 s after the review pass; the first pass was 97 s), silent, captions burned in, plus a
+landscape cut (78.4 s after the review pass; the first pass was 97 s), captions burned in and a Kokoro
+voiceover added afterwards (script in voiceover.md), plus a
 13 s GIF teaser for the README.
 
 ## Brief

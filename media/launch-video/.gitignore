@@ -1,1 +1,4 @@
 out/
+.venv/
+tts-models/
+__pycache__/

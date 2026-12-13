@@ -5,7 +5,7 @@
 //   node render/render.mjs review            ~20 peak/transition frames -> out/review/ + index.txt
 //   node render/render.mjs at 12.5 40 61.2   chosen times -> out/frames/
 //   node render/render.mjs video [--workers 4] [--from s] [--to s]
-//                                            the MP4 -> out/cosmoxyn-loom-launch.mp4
+//                                            the silent MP4 -> out/cosmoxyn-loom-launch-silent.mp4
 //
 // Playwright comes from loom-server's node_modules (see README.md).
 import { spawn } from "node:child_process";
@@ -169,7 +169,7 @@ async function review(page, scenes) {
 async function video(browser, base, duration, options) {
 	const from = Math.round((options.from ?? 0) * FPS);
 	const to = Math.round((options.to ?? duration) * FPS);
-	const out = options.out ?? join(OUT, "cosmoxyn-loom-launch.mp4");
+	const out = options.out ?? join(OUT, "cosmoxyn-loom-launch-silent.mp4");
 	const workers = options.workers ?? 4;
 	const ffmpeg = spawn(
 		"ffmpeg",

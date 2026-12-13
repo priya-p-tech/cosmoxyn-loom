@@ -9,7 +9,7 @@ FPS="${GIF_FPS:-10}"
 WIDTH="${GIF_WIDTH:-800}"
 CUT=out/teaser-cut.mp4
 OUT=out/launch-teaser.gif
-ffmpeg -loglevel error -y -ss 35.6 -t 12.9 -i out/cosmoxyn-loom-launch.mp4 \
+ffmpeg -loglevel error -y -ss 35.6 -t 12.9 -i out/cosmoxyn-loom-launch-silent.mp4 \
 	-map 0:v -c:v libx264 -crf 12 -pix_fmt yuv420p "$CUT"
 ffmpeg -loglevel error -y -i "$CUT" \
 	-vf "fps=$FPS,scale=$WIDTH:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3" \

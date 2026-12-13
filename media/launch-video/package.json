@@ -15,6 +15,8 @@
 		"frames": "node render/render.mjs at",
 		"render": "node render/render.mjs video --workers 6",
 		"gif": "sh render/gif.sh",
-		"probe": "ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height,r_frame_rate,pix_fmt -of default=nw=1 out/cosmoxyn-loom-launch.mp4"
+		"probe": "for f in out/cosmoxyn-loom-launch-silent.mp4 out/cosmoxyn-loom-launch.mp4; do echo $f; ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels,bit_rate,duration -of default=nw=1 $f; done",
+		"voiceover": ".venv/bin/python -I render/voiceover.py",
+		"loudness": "ffmpeg -hide_banner -nostats -i out/cosmoxyn-loom-launch.mp4 -map 0:a -af ebur128=peak=true -f null - 2>&1 | sed -n '/Summary/,$p'"
 	}
 }
