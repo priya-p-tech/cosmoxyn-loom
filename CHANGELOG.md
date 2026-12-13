@@ -10,6 +10,13 @@ Fixed and Known issues. `scripts/loom-release-notes.mjs` builds the release page
 
 ## Unreleased
 
+### New
+### Improved
+### Fixed
+### Known issues
+
+## [0.1.0] - 2026-12-13
+
 Summary: The first release of Cosmoxyn Loom, for Mac (Apple Silicon and Intel) and Windows. Full release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
 ### New
