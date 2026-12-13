@@ -20,6 +20,7 @@
 		"test:watch": "vitest",
 		"test:docker": "bash scripts/test-docker.sh",
 		"test:e2e": "npm run build && playwright test",
+		"media:capture": "npm run build && tsx e2e/media/capture.ts",
 		"ci": "bash scripts/ci.sh"
 	},
 	"dependencies": {

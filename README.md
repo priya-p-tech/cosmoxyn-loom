@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" width="860" alt="Cosmoxyn Loom. Record your screen, share it to your own YouTube channel, and paste a link that only your team can open.">
+  <img src="docs/assets/banner.png" width="860" alt="Cosmoxyn Loom. Record. Share to YouTube. Talk about it in context. Beside it, the watch page with a video, its comment markers and comments.">
 </p>
 
 <p align="center">
@@ -53,9 +53,9 @@ Cosmoxyn Loom records on your computer, uploads to your own YouTube channel, and
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/assets/step-1.png" width="260" alt="The Cosmoxyn Loom recording window in Studio Mode, with Display selected, the built-in camera and microphone turned on and system audio off"><br><b>1. Record</b><br>Pick a screen or a window, your camera and your mic. Trim in the editor.</td>
-    <td align="center" width="33%"><img src="docs/assets/step-2.png" width="260" alt="The Export window with YouTube selected as the destination, MP4 at 1080p, the Share to YouTube button and an upload at 64 percent"><br><b>2. Share</b><br>One click uploads it to your YouTube channel as Unlisted.</td>
-    <td align="center" width="33%"><img src="docs/assets/step-3.png" width="260" alt="Part of the watch page: the video player with comment markers under it and the comment list next to it"><br><b>3. Paste the link</b><br>Your team signs in with Google and comments on the moment.</td>
+    <td align="center" width="33%"><img src="docs/assets/step-1.png" width="260" alt="Illustration of the Cosmoxyn Loom recording window in Studio Mode, with Display selected, the built-in camera and microphone turned on and system audio off"><br><b>1. Record</b><br>Pick a screen or a window, your camera and your mic. Trim in the editor.</td>
+    <td align="center" width="33%"><img src="docs/assets/step-2.png" width="260" alt="Illustration of the Export window with YouTube selected as the destination, MP4 at 1080p, the Share to YouTube button and an upload at 64 percent"><br><b>2. Share</b><br>One click uploads it to your YouTube channel as Unlisted.</td>
+    <td align="center" width="33%"><img src="docs/assets/step-3.png" width="260" alt="Part of the watch page: the Comments tab with Sara Khan's comment at 0:41 and Arjun Mehta's reply under it"><br><b>3. Paste the link</b><br>Your team signs in with Google and comments on the moment.</td>
   </tr>
 </table>
 
@@ -122,7 +122,7 @@ The app, the watch page and the home page take only Google accounts from your co
 **So what:** you can paste the link in any channel. It works for your team and for nobody else.
 
 <p align="center">
-  <img src="docs/assets/screenshots/watch.png" width="860" alt="The watch page for Q4 roadmap walkthrough by Arjun Mehta. The player is at 2:26 of 5:04, with three comment markers under it and a box that says Comment at 2:26. On the right, the Comments tab shows five comments with their times, 0:41, 1:12 and 3:06, and replies under them.">
+  <img src="docs/assets/screenshots/watch.png" width="860" alt="The watch page for Q4 roadmap walkthrough by Arjun Mehta. The player is at 2:26 of 5:04, with three comment markers under it and a box that says Comment at 2:26. On the right, the Comments tab shows five comments with their times, 0:41, 1:00 and 3:06, and replies under them.">
 </p>
 
 ### Also in the box
