@@ -25,6 +25,13 @@ use crate::bounds::{LogicalBounds, LogicalPosition, LogicalSize, PhysicalSize};
 #[derive(Clone, Copy)]
 pub struct DisplayImpl(CGDisplay);
 
+// AppKit's NSScreen is not thread-safe. On macOS 27, `localizedName` and
+// `deviceDescription` run Swift code that crashes the process (SIGSEGV/SIGTRAP in
+// `_DictionaryStorage.deinit`) when threads ask at once while AppKit builds its
+// screen list. Display lookups come from tokio pool threads and parallel tests,
+// so every NSScreen call in this file holds this lock (tests/macos_targets.rs).
+static NS_SCREEN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl DisplayImpl {
     pub fn primary() -> Self {
         Self(CGDisplay::main())
@@ -115,11 +122,7 @@ impl DisplayImpl {
     }
 
     pub fn scale(&self) -> Option<f64> {
-        // ar pool: reached from pool-less tokio threads on a polling cadence
-        // (display lists, cursor info); drains the NSScreen temporaries.
-        objc::rc::autoreleasepool(|| {
-            Some(unsafe { NSScreen::backingScaleFactor(self.as_ns_screen()?) })
-        })
+        self.with_ns_screen(|screen| Some(unsafe { NSScreen::backingScaleFactor(screen) }))
     }
 
     pub fn refresh_rate(&self) -> f64 {
@@ -141,20 +144,16 @@ impl DisplayImpl {
         use objc::{msg_send, *};
         use std::ffi::CStr;
 
-        objc::rc::autoreleasepool(|| {
-            unsafe {
-                if let Some(ns_screen) = self.as_ns_screen() {
-                    let name: id = msg_send![ns_screen, localizedName];
-                    if !name.is_null() {
-                        let name = CStr::from_ptr(NSString::UTF8String(name))
-                            .to_string_lossy()
-                            .to_string();
-                        return Some(name);
-                    }
-                }
+        self.with_ns_screen(|ns_screen| unsafe {
+            let name: id = msg_send![ns_screen, localizedName];
+            if name.is_null() {
+                return None;
             }
-
-            None
+            Some(
+                CStr::from_ptr(NSString::UTF8String(name))
+                    .to_string_lossy()
+                    .to_string(),
+            )
         })
     }
 
@@ -164,9 +163,7 @@ impl DisplayImpl {
         use objc::runtime::YES;
         use objc::{msg_send, *};
 
-        objc::rc::autoreleasepool(|| unsafe {
-            let screen = self.as_ns_screen()?;
-
+        self.with_ns_screen(|screen| unsafe {
             let responds: runtime::BOOL =
                 msg_send![screen, respondsToSelector: sel!(auxiliaryTopLeftArea)];
             if responds != YES {
@@ -195,6 +192,20 @@ impl DisplayImpl {
                 height: height / frame.size.height,
             })
         })
+    }
+
+    /// Runs `f` with this display's NSScreen while holding `NS_SCREEN_LOCK`,
+    /// inside an autorelease pool: lookups come from pool-less tokio threads on
+    /// a polling cadence (display lists, cursor info), and the pool drains the
+    /// NSScreen temporaries. The screen pointer must not escape `f`.
+    fn with_ns_screen<R>(
+        &self,
+        f: impl FnOnce(*mut objc::runtime::Object) -> Option<R>,
+    ) -> Option<R> {
+        let _guard = NS_SCREEN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        objc::rc::autoreleasepool(|| f(self.as_ns_screen()?))
     }
 
     fn as_ns_screen(&self) -> Option<*mut objc::runtime::Object> {
