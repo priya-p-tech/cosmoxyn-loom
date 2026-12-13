@@ -102,6 +102,11 @@ build_mac() {
 	# Xcode 27's strip leaves proc-macro dylibs that macOS 27 dyld refuses
 	# ("mis-aligned LINKEDIT string pool"), so build-time crates stay unstripped (D149).
 	export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=false
+	# Xcode 27 links the x86_64 cap-cli against @rpath/libswiftCoreMedia.dylib
+	# without an LC_RPATH; the Swift runtime lives in /usr/lib/swift (D149).
+	if [[ "$target" == x86_64-apple-darwin ]]; then
+		export CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS="-C link-arg=-Wl,-rpath,/usr/lib/swift"
+	fi
 	local bundle="apps/desktop-gpui/target/$target/release/bundle"
 	rm -rf target/native-deps target/Frameworks
 	rustup target add "$target" --toolchain 1.88.0
@@ -136,12 +141,12 @@ fi
 mode_args=()
 if [[ "$mac_only" -eq 1 ]]; then mode_args+=(--mac-only); fi
 
-node scripts/loom-release-notes.mjs --version "$version" --tag "$tag" --out "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
-node scripts/loom-package-release.mjs finalize --version "$version" --dist "$dist" --install-md INSTALL.md --notes "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
-node scripts/loom-package-release.mjs verify --dist "$dist" --version "$version" "${mode_args[@]}"
+node scripts/loom-release-notes.mjs --version "$version" --tag "$tag" --out "$dist/RELEASE_NOTES.md" ${mode_args[@]+"${mode_args[@]}"}
+node scripts/loom-package-release.mjs finalize --version "$version" --dist "$dist" --install-md INSTALL.md --notes "$dist/RELEASE_NOTES.md" ${mode_args[@]+"${mode_args[@]}"}
+node scripts/loom-package-release.mjs verify --dist "$dist" --version "$version" ${mode_args[@]+"${mode_args[@]}"}
 
 if [[ "$publish" -eq 1 ]]; then
-	node scripts/loom-publish-draft.mjs --tag "$tag" --version "$version" --dist "$dist" --notes "$dist/RELEASE_NOTES.md" "${mode_args[@]}"
+	node scripts/loom-publish-draft.mjs --tag "$tag" --version "$version" --dist "$dist" --notes "$dist/RELEASE_NOTES.md" ${mode_args[@]+"${mode_args[@]}"}
 else
 	echo "Release files are in $dist (not published: --no-publish)."
 fi
