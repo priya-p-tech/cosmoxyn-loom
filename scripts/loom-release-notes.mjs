@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
 	assertVersion,
@@ -135,6 +135,30 @@ function assetUrl(repo, file) {
 	return `https://raw.githubusercontent.com/${repo}/${ASSET_BRANCH}/docs/assets/${file}`;
 }
 
+function downloadParts(files) {
+	return [
+		[
+			"## Download",
+			"| Your computer | File |",
+			"| --- | --- |",
+			`| Mac with Apple Silicon (M1–M4) | ${files.macAppleSiliconDmg} |`,
+			`| Mac with Intel | ${files.macIntelDmg} |`,
+			`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
+			`| Windows, installer in a zip with the install steps | ${files.windowsZip} |`,
+			`| Everything in one file | ${files.allPlatformsZip} |`,
+		].join("\n"),
+		'Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple\nSilicon; "Processor … Intel" means Intel.',
+	];
+}
+
+function checksumsPart(files) {
+	return `## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`. Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`;
+}
+
+function sourcePart(repo, tag) {
+	return `**Source code:** https://github.com/${repo}/tree/${tag} (AGPL-3.0)`;
+}
+
 export function renderNotes({ section, repo, tag, previous }) {
 	const version = section.version;
 	const files = releaseFiles(version);
@@ -150,17 +174,7 @@ export function renderNotes({ section, repo, tag, previous }) {
 		`## Improved\n${list(section.improved)}`,
 		`## Fixed\n${list(section.fixed)}`,
 		`## Known issues\n${list(section.knownIssues)}`,
-		[
-			"## Download",
-			"| Your computer | File |",
-			"| --- | --- |",
-			`| Mac with Apple Silicon (M1–M4) | ${files.macAppleSiliconDmg} |`,
-			`| Mac with Intel | ${files.macIntelDmg} |`,
-			`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
-			`| Windows, installer in a zip with the install steps | ${files.windowsZip} |`,
-			`| Everything in one file | ${files.allPlatformsZip} |`,
-		].join("\n"),
-		'Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple\nSilicon; "Processor … Intel" means Intel.',
+		...downloadParts(files),
 		[
 			"## Install or update",
 			"**Mac:** open the .dmg and drag Cosmoxyn Loom to Applications. The first\ntime, macOS blocks it: go to System Settings › Privacy & Security and click\nOpen Anyway.",
@@ -183,12 +197,85 @@ export function renderNotes({ section, repo, tag, previous }) {
 			`In the app, the Team videos page lists your teammates' videos with their\ntranscripts and comments.\n\n![Team videos in the app](${assetUrl(repo, "screenshots/team.png")})`,
 			"Anyone with the YouTube link itself can watch an Unlisted video, so the app\nnever shows it; share the watch link instead. Keep passwords, keys, customer data\nand private messages off screen while you record.",
 		].join("\n\n"),
-		`## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`. Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`,
+		checksumsPart(files),
 		previous
 			? `**Full changelog:** https://github.com/${repo}/compare/${previous}...${tag}`
 			: "**Full changelog:** first release",
-		`**Source code:** https://github.com/${repo}/tree/${tag} (AGPL-3.0)`,
+		sourcePart(repo, tag),
 	);
+	return `${parts.join("\n\n")}\n`;
+}
+
+// D146: docs/releases/v<version>.md, when it exists, is the release page text.
+// The script still appends the parts that must match the built files.
+export function releaseBodyPath(
+	version,
+	dir = path.join(repoRoot, "docs", "releases"),
+) {
+	return path.join(dir, `v${assertVersion(version)}.md`);
+}
+
+function splitTitle(body) {
+	const text = body.replace(/\r\n/g, "\n").trim();
+	const first = /^# .*$/m.exec(text);
+	if (first && first.index === 0)
+		return {
+			title: first[0].trimEnd(),
+			rest: text.slice(first[0].length).trim(),
+		};
+	return { title: null, rest: text };
+}
+
+const BODY_LINKS = [
+	/!?\[[^\]]*\]\(\s*<?([^)\s>]+)/g,
+	/^\s*\[[^\]]+\]:\s*<?(\S+?)>?\s*$/gm,
+	/\b(?:src|href)\s*=\s*"([^"]*)"/g,
+	/\b(?:src|href)\s*=\s*'([^']*)'/g,
+];
+
+export function releaseBodyProblems(body, version) {
+	const problems = [];
+	const expected = `# ${releaseTitle(version)}`;
+	const { title, rest } = splitTitle(body);
+	if (title !== null && title !== expected)
+		problems.push(
+			`The release body title is "${title}", expected "${expected}"`,
+		);
+	if (rest === "") {
+		problems.push("The release body is empty");
+		return problems;
+	}
+	for (const heading of ["## Download", "## Checksums"])
+		if (new RegExp(`^${heading}\\s*$`, "m").test(rest))
+			problems.push(
+				`The release body has its own "${heading}"; the script adds it`,
+			);
+	const urls = BODY_LINKS.flatMap((pattern) =>
+		[...rest.matchAll(pattern)].map((match) => ({
+			index: match.index,
+			url: match[1],
+		})),
+	).sort((a, b) => a.index - b.index);
+	for (const { url } of urls)
+		if (!/^(https:\/\/|mailto:|#)/.test(url))
+			problems.push(
+				`The release body links to "${url}"; use a full https:// URL (relative links break on the release page)`,
+			);
+	return problems;
+}
+
+export function renderFromBody({ body, version, repo, tag }) {
+	const problems = releaseBodyProblems(body, version);
+	if (problems.length > 0) throw new Error(problems.join("\n"));
+	const files = releaseFiles(version);
+	const { rest } = splitTitle(body);
+	const parts = [
+		`# ${releaseTitle(version)}`,
+		rest,
+		...downloadParts(files),
+		checksumsPart(files),
+		sourcePart(repo, tag),
+	];
 	return `${parts.join("\n\n")}\n`;
 }
 
@@ -215,13 +302,21 @@ function gitTags(root) {
 export async function main(args) {
 	const { options } = parseArgs(args, {
 		flags: ["check"],
-		values: ["version", "tag", "repo", "out", "changelog", "previous"],
+		values: [
+			"version",
+			"tag",
+			"repo",
+			"out",
+			"changelog",
+			"previous",
+			"releases-dir",
+		],
 	});
 	const version =
 		typeof options.version === "string" ? assertVersion(options.version) : null;
 	if (!version)
 		throw new Error(
-			"Usage: node scripts/loom-release-notes.mjs --version X.Y.Z [--tag loom-vX.Y.Z] [--repo owner/repo] [--changelog CHANGELOG.md] [--previous loom-vA.B.C] [--out file] [--check]",
+			"Usage: node scripts/loom-release-notes.mjs --version X.Y.Z [--tag loom-vX.Y.Z] [--repo owner/repo] [--changelog CHANGELOG.md] [--releases-dir docs/releases] [--previous loom-vA.B.C] [--out file] [--check]",
 		);
 	const tag = options.tag ?? tagForVersion(version);
 	const repo = options.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO;
@@ -232,12 +327,34 @@ export async function main(args) {
 		readFileSync(changelogPath, "utf8"),
 		version,
 	);
-	const previous = options.previous ?? previousTag(gitTags(repoRoot), version);
-	const notes = renderNotes({ section, repo, tag, previous });
+	const bodyFile = releaseBodyPath(
+		version,
+		options["releases-dir"] === undefined
+			? undefined
+			: path.resolve(options["releases-dir"]),
+	);
+	let notes;
+	let source;
+	if (existsSync(bodyFile)) {
+		notes = renderFromBody({
+			body: readFileSync(bodyFile, "utf8"),
+			version,
+			repo,
+			tag,
+		});
+		source = path.relative(process.cwd(), bodyFile) || bodyFile;
+	} else {
+		const previous =
+			options.previous ?? previousTag(gitTags(repoRoot), version);
+		notes = renderNotes({ section, repo, tag, previous });
+		source = "CHANGELOG.md";
+	}
 	const problems = checkNotes(notes);
 	if (problems.length > 0) throw new Error(problems.join("\n"));
 	if (options.check) {
-		console.log(`Release notes for ${version} are ready (${section.date}).`);
+		console.log(
+			`Release notes for ${version} are ready (${section.date}, from ${source}).`,
+		);
 		return 0;
 	}
 	if (options.out) {

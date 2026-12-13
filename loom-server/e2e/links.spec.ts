@@ -173,7 +173,7 @@ test.describe("LNK public links", () => {
 		}
 	});
 
-	test("LNK-05 the release notes follow the template", async () => {
+	test("LNK-05 the release notes follow the template or a release body", async () => {
 		test.setTimeout(120_000);
 		const release = await latestRelease();
 		const version = versionFromTag(release.tag_name);

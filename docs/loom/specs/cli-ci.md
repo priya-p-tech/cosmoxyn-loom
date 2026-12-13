@@ -518,6 +518,9 @@ Windows, `zip -X -j` on Linux):
 
 ### 4.5 Release notes (`scripts/loom-release-notes.mjs`, 07 "Release notes template")
 
+**D146 (14 Dec 2026):** when `docs/releases/v<version>.md` exists it is the release text and the script appends only
+Download, Checksums and the source link; the CHANGELOG template below is the fallback.
+
 ```
 node scripts/loom-release-notes.mjs --version X.Y.Z [--tag loom-vX.Y.Z] [--repo owner/repo] [--out file] [--check]
 ```

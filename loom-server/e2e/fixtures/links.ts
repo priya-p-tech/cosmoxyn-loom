@@ -62,9 +62,17 @@ export function parseSha256Sums(text: string): Map<string, string> {
 	return sums;
 }
 
+// Notes made from docs/releases/v<version>.md (D146) have their own sections;
+// the script always appends Download and Checksums after them.
+export const BODY_NOTE_HEADINGS = ["## Download", "## Checksums"];
+
 export function headingProblems(body: string, version: string): string[] {
 	const lines = body.split(/\r?\n/).map((line) => line.trimEnd());
-	const expected = [`# ${PRODUCT_NAME} ${version}`, ...NOTE_HEADINGS];
+	const fromChangelog = lines.includes("## New");
+	const expected = [
+		`# ${PRODUCT_NAME} ${version}`,
+		...(fromChangelog ? NOTE_HEADINGS : BODY_NOTE_HEADINGS),
+	];
 	const problems: string[] = [];
 	let cursor = 0;
 	for (const heading of expected) {
@@ -78,7 +86,11 @@ export function headingProblems(body: string, version: string): string[] {
 	const title = lines.indexOf(expected[0] ?? "");
 	const highlights = lines.indexOf("## Highlights");
 	const firstSection = lines.indexOf("## New");
-	if (highlights !== -1 && (highlights < title || highlights > firstSection)) {
+	if (
+		fromChangelog &&
+		highlights !== -1 &&
+		(highlights < title || highlights > firstSection)
+	) {
 		problems.push('"## Highlights" must come between the title and "## New"');
 	}
 	return problems;

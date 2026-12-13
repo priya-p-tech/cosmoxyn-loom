@@ -59,6 +59,43 @@ describe("LNK helpers", () => {
 		expect(placeholderProblems(body)).toEqual([]);
 	});
 
+	it("notes made from a release body file pass the heading and placeholder checks", () => {
+		const body = scriptValue(
+			'notes.renderFromBody({ body: "# Cosmoxyn Loom 1.2.3\\n\\nRecord, share, done.\\n\\n## What you get\\n- Watch links\\n", version: "1.2.3", repo: "o/r", tag: "loom-v1.2.3" })',
+		) as string;
+		expect(body).not.toContain("## New");
+		expect(headingProblems(body, "1.2.3")).toEqual([]);
+		expect(placeholderProblems(body)).toEqual([]);
+	});
+
+	it("a release body still needs the title, then Download, then Checksums", () => {
+		const good = [
+			"# Cosmoxyn Loom 1.0.0",
+			"## What you get",
+			"## Download",
+			"## Checksums",
+		].join("\n");
+		expect(headingProblems(good, "1.0.0")).toEqual([]);
+		expect(
+			headingProblems(
+				good.replace("## What you get", "## Highlights"),
+				"1.0.0",
+			),
+		).toEqual([]);
+		expect(headingProblems(good.replace("## Download\n", ""), "1.0.0")).toEqual(
+			['"## Download" is missing or out of order'],
+		);
+		expect(
+			headingProblems(
+				good.replace("## Download\n## Checksums", "## Checksums\n## Download"),
+				"1.0.0",
+			),
+		).not.toEqual([]);
+		expect(headingProblems(good, "1.0.1")).toContain(
+			'"# Cosmoxyn Loom 1.0.1" is missing or out of order',
+		);
+	});
+
 	it("headings must be present and in order", () => {
 		const good = [
 			"# Cosmoxyn Loom 1.0.0",

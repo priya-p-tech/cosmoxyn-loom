@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -9,6 +15,8 @@ import {
 	checkNotes,
 	extractVersionSection,
 	previousTag,
+	releaseBodyProblems,
+	renderFromBody,
 	renderNotes,
 } from "./loom-release-notes.mjs";
 
@@ -392,4 +400,179 @@ test("install, first-time setup and sharing are spelled out for Mac and Windows"
 	assert.match(checksums, /shasum -a 256/);
 	assert.match(checksums, /certutil -hashfile/);
 	assert.match(checksums, /\*\*Source code:\*\*/);
+});
+
+const productBody = `# Cosmoxyn Loom 1.2.0
+
+Record your screen, click Share, paste the link.
+
+![Demo](https://raw.githubusercontent.com/acme/loom/loom/docs/assets/hero.gif)
+
+## What you get
+- **Timestamp comments.** Click one to jump there. [Guide](https://github.com/acme/loom/blob/loom/INSTALL.md)
+`;
+
+test("a release body file is the main text; downloads, checksums and source are appended", () => {
+	const notes = renderFromBody({
+		body: productBody,
+		version: "1.2.0",
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+	});
+	assert.ok(notes.startsWith(productBody.trimEnd()), notes);
+	const rest = notes.slice(productBody.trimEnd().length);
+	assert.deepEqual(rest.match(/^#{1,2} .+$/gm), [
+		"## Download",
+		"## Checksums",
+	]);
+	for (const name of [
+		"Cosmoxyn-Loom-1.2.0-mac-apple-silicon.dmg",
+		"Cosmoxyn-Loom-1.2.0-mac-intel.dmg",
+		"Cosmoxyn-Loom-1.2.0-windows-x64-setup.exe",
+		"Cosmoxyn-Loom-1.2.0-windows-x64.zip",
+		"Cosmoxyn-Loom-1.2.0-all-platforms.zip",
+	])
+		assert.match(
+			rest,
+			new RegExp(`\\| ${name.replaceAll(".", "\\.")} \\|`),
+			name,
+		);
+	assert.match(rest, /Not sure which Mac you have\?/);
+	assert.match(rest, /SHA256SUMS\.txt lists every file/);
+	assert.match(
+		rest,
+		/\n\*\*Source code:\*\* https:\/\/github\.com\/acme\/loom\/tree\/loom-v1\.2\.0 \(AGPL-3\.0\)\n$/,
+	);
+	assert.doesNotMatch(notes, /## New|## Known issues/);
+	assert.deepEqual(releaseBodyProblems(productBody, "1.2.0"), []);
+	assert.deepEqual(checkNotes(notes), []);
+});
+
+test("a body without a title gets the standard one; a wrong title is refused", () => {
+	const untitled = productBody.replace("# Cosmoxyn Loom 1.2.0\n\n", "");
+	const notes = renderFromBody({
+		body: untitled,
+		version: "1.2.0",
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+	});
+	assert.match(notes, /^# Cosmoxyn Loom 1\.2\.0\n\nRecord your screen/);
+	assert.deepEqual(releaseBodyProblems(untitled, "1.2.0"), []);
+	assert.deepEqual(
+		releaseBodyProblems(
+			productBody.replace("Loom 1.2.0", "Loom 1.1.0"),
+			"1.2.0",
+		),
+		[
+			'The release body title is "# Cosmoxyn Loom 1.1.0", expected "# Cosmoxyn Loom 1.2.0"',
+		],
+	);
+});
+
+test("the release body check refuses empty text, its own Download or Checksums and relative links", () => {
+	assert.deepEqual(releaseBodyProblems("  \n", "1.2.0"), [
+		"The release body is empty",
+	]);
+	assert.deepEqual(releaseBodyProblems("# Cosmoxyn Loom 1.2.0\n", "1.2.0"), [
+		"The release body is empty",
+	]);
+	for (const heading of ["## Download", "## Checksums"])
+		assert.deepEqual(
+			releaseBodyProblems(`${productBody}\n${heading}\n- x\n`, "1.2.0"),
+			[`The release body has its own "${heading}"; the script adds it`],
+			heading,
+		);
+	for (const [line, url] of [
+		[
+			"![Home](../assets/screenshots/home.png)",
+			"../assets/screenshots/home.png",
+		],
+		["See [install](INSTALL.md).", "INSTALL.md"],
+		['<img src="docs/assets/hero.gif" alt="x">', "docs/assets/hero.gif"],
+	])
+		assert.deepEqual(
+			releaseBodyProblems(`${productBody}\n${line}\n`, "1.2.0"),
+			[
+				`The release body links to "${url}"; use a full https:// URL (relative links break on the release page)`,
+			],
+			line,
+		);
+	assert.deepEqual(
+		releaseBodyProblems(`${productBody}\nJump to [setup](#setup).\n`, "1.2.0"),
+		[],
+	);
+});
+
+function cliWith(files, args) {
+	const dir = mkdtempSync(path.join(scratch, "body-"));
+	const releases = path.join(dir, "releases");
+	mkdirSync(releases);
+	const changelogFile = path.join(dir, "CHANGELOG.md");
+	writeFileSync(changelogFile, files.changelog ?? changelog);
+	if (files.body !== undefined)
+		writeFileSync(path.join(releases, "v1.2.0.md"), files.body);
+	return spawnSync(
+		process.execPath,
+		[
+			script,
+			"--version",
+			"1.2.0",
+			"--changelog",
+			changelogFile,
+			"--releases-dir",
+			releases,
+			"--repo",
+			"acme/loom",
+			...args,
+		],
+		{ encoding: "utf8" },
+	);
+}
+
+test("CLI uses docs/releases/v<version>.md when it exists and --check validates it", () => {
+	const out = cliWith({ body: productBody }, []);
+	assert.equal(out.status, 0, out.stderr);
+	assert.ok(out.stdout.startsWith(productBody.trimEnd()));
+	assert.match(out.stdout, /## Download\n/);
+	assert.doesNotMatch(out.stdout, /## New/);
+	const checked = cliWith({ body: productBody }, ["--check"]);
+	assert.equal(checked.status, 0, checked.stderr);
+	assert.match(
+		checked.stdout,
+		/Release notes for 1\.2\.0 are ready .*v1\.2\.0\.md/,
+	);
+	const placeholder = cliWith(
+		{ body: productBody.replace("paste the link", "TODO") },
+		["--check"],
+	);
+	assert.equal(placeholder.status, 1);
+	assert.match(placeholder.stderr, /Placeholder "TODO"/);
+	const relative = cliWith(
+		{ body: `${productBody}\n![x](screenshots/x.png)\n` },
+		["--check"],
+	);
+	assert.equal(relative.status, 1);
+	assert.match(relative.stderr, /use a full https:\/\/ URL/);
+	const undated = cliWith(
+		{
+			body: productBody,
+			changelog: changelog.replace(
+				"## [1.2.0] - 2026-12-20",
+				"## Unreleased 2",
+			),
+		},
+		["--check"],
+	);
+	assert.equal(undated.status, 1);
+	assert.match(undated.stderr, /No "## \[1\.2\.0\] - YYYY-MM-DD" section/);
+});
+
+test("CLI falls back to the CHANGELOG section without a release body file", () => {
+	const out = cliWith({}, []);
+	assert.equal(out.status, 0, out.stderr);
+	assert.match(out.stdout, /^# Cosmoxyn Loom 1\.2\.0\n\nComments now jump/);
+	assert.match(out.stdout, /## New\n- Reply to a comment\./);
+	const checked = cliWith({}, ["--check"]);
+	assert.equal(checked.status, 0, checked.stderr);
+	assert.match(checked.stdout, /from CHANGELOG\.md/);
 });
