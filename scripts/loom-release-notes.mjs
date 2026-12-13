@@ -127,10 +127,22 @@ function list(items) {
 		: "- None.";
 }
 
+// Images live on the default branch so a later screenshot refresh shows up in
+// published notes too (D145).
+const ASSET_BRANCH = "loom";
+
+function assetUrl(repo, file) {
+	return `https://raw.githubusercontent.com/${repo}/${ASSET_BRANCH}/docs/assets/${file}`;
+}
+
 export function renderNotes({ section, repo, tag, previous }) {
 	const version = section.version;
 	const files = releaseFiles(version);
-	const parts = [`# ${releaseTitle(version)}`, section.summary];
+	const parts = [
+		`# ${releaseTitle(version)}`,
+		section.summary,
+		`![Cosmoxyn Loom demo](${assetUrl(repo, "hero.gif")})`,
+	];
 	if (section.highlights.length > 0)
 		parts.push(`## Highlights\n${list(section.highlights)}`);
 	parts.push(
@@ -145,14 +157,31 @@ export function renderNotes({ section, repo, tag, previous }) {
 			`| Mac with Apple Silicon (M1–M4) | ${files.macAppleSiliconDmg} |`,
 			`| Mac with Intel | ${files.macIntelDmg} |`,
 			`| Windows 10 or 11 (64-bit) | ${files.windowsSetup} |`,
+			`| Windows, installer in a zip with the install steps | ${files.windowsZip} |`,
 			`| Everything in one file | ${files.allPlatformsZip} |`,
 		].join("\n"),
 		'Not sure which Mac you have? Apple menu › About This Mac. "Chip" means Apple\nSilicon; "Processor … Intel" means Intel.',
 		[
 			"## Install or update",
 			"**Mac:** open the .dmg and drag Cosmoxyn Loom to Applications. The first\ntime, macOS blocks it: go to System Settings › Privacy & Security and click\nOpen Anyway.",
+			'The app is signed with our own certificate but not notarized by Apple, so the\nfirst launch goes like this: open Cosmoxyn Loom from Applications and click\n**Done** on the "can\'t be opened" message. Then open System Settings › Privacy &\nSecurity, scroll to Security, click **Open Anyway**, confirm with your password\nor Touch ID, and click **Open Anyway** again. You only do this once per install.\nThe first time you record, allow Screen Recording, Microphone and Camera; macOS\nmay ask you to reopen the app after Screen Recording.',
 			"**Windows:** run the setup .exe. SmartScreen warns once: click More info,\nthen Run anyway.",
+			'The installer is not code-signed, so Windows shows "Windows protected your PC".\nClick **More info**, then **Run anyway**, and follow the installer. Cosmoxyn Loom\nopens when it finishes. The zip holds the same installer plus INSTALL.txt.',
 			"**Updating:** install the new version over the old one. Your sign-in,\nsettings and recordings stay.",
+		].join("\n\n"),
+		[
+			"## First-time setup",
+			'1. **Sign in.** Click Sign in. Your browser opens Google: pick your company\n   Google account (other accounts are refused). The first sign-in of the day can\n   show "Waking the server…" for up to a minute.',
+			"2. **Create your YouTube channel.** Videos go to your own channel. If your\n   company Google account has no YouTube channel yet, open youtube.com signed in\n   with it and create one. To upload videos longer than 15 minutes, verify the\n   channel at youtube.com/verify.",
+			"3. **Connect YouTube.** In the app, open Settings › YouTube and click Connect\n   YouTube, pick the same account and allow upload access. The page then shows\n   your channel name.",
+		].join("\n"),
+		[
+			"## How sharing works",
+			"Record, stop, and click **Share**. The app uploads the video to your YouTube\nchannel as **Unlisted** and saves it on our server, which gives it a company-only\nwatch link. Settings › Recordings shows the progress; when it says Shared, click\n**Copy link** and paste the watch link in Slack. You can keep working while it\nuploads.",
+			`Teammates open the link and sign in with their company Google account. The watch\npage shows the video with its transcript (click a line to jump there) and\ncomments pinned to moments in the video, with replies.\n\n![The watch page with the transcript and timestamped comments](${assetUrl(repo, "screenshots/watch.png")})`,
+			`The web home page lists My videos and Team videos, with search.\n\n![The web home page with My videos and Team videos](${assetUrl(repo, "screenshots/home.png")})`,
+			`In the app, the Team videos page lists your teammates' videos with their\ntranscripts and comments.\n\n![Team videos in the app](${assetUrl(repo, "screenshots/team.png")})`,
+			"Anyone with the YouTube link itself can watch an Unlisted video, so the app\nnever shows it; share the watch link instead. Keep passwords, keys, customer data\nand private messages off screen while you record.",
 		].join("\n\n"),
 		`## Checksums\n${files.checksums} lists every file. Mac: \`shasum -a 256 ${files.macAppleSiliconDmg}\`. Windows:\n\`certutil -hashfile ${files.windowsSetup} SHA256\`.`,
 		previous

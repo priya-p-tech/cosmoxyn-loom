@@ -153,6 +153,8 @@ test("renders the 07 template in order", () => {
 		"## Known issues",
 		"## Download",
 		"## Install or update",
+		"## First-time setup",
+		"## How sharing works",
 		"## Checksums",
 	]);
 	assert.match(notes, /^# Cosmoxyn Loom 1\.2\.0\n\nComments now jump/);
@@ -169,6 +171,10 @@ test("renders the 07 template in order", () => {
 	assert.match(
 		notes,
 		/\| Windows 10 or 11 \(64-bit\) \| Cosmoxyn-Loom-1\.2\.0-windows-x64-setup\.exe \|/,
+	);
+	assert.match(
+		notes,
+		/\| Windows, installer in a zip with the install steps \| Cosmoxyn-Loom-1\.2\.0-windows-x64\.zip \|/,
 	);
 	assert.match(
 		notes,
@@ -323,4 +329,67 @@ test("placeholder check still flags real placeholders", () => {
 			bad,
 		);
 	}
+});
+
+test("the notes open with the demo GIF from the loom branch, after the summary", () => {
+	const notes = renderNotes({
+		section: extractVersionSection(changelog, "1.2.0"),
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+		previous: null,
+	});
+	assert.match(
+		notes,
+		/^# Cosmoxyn Loom 1\.2\.0\n\nComments now jump to the right moment\.\n\n!\[Cosmoxyn Loom demo\]\(https:\/\/raw\.githubusercontent\.com\/acme\/loom\/loom\/docs\/assets\/hero\.gif\)\n\n## Highlights/,
+	);
+	assert.deepEqual(checkNotes(notes), []);
+});
+
+test("install, first-time setup and sharing are spelled out for Mac and Windows", () => {
+	const notes = renderNotes({
+		section: extractVersionSection(changelog, "1.2.0"),
+		repo: "acme/loom",
+		tag: "loom-v1.2.0",
+		previous: null,
+	});
+	const section = (heading) => {
+		const start = notes.indexOf(`\n## ${heading}\n`);
+		assert.notEqual(start, -1, heading);
+		const end = notes.indexOf("\n## ", start + 1);
+		return notes.slice(start, end === -1 ? undefined : end);
+	};
+	const install = section("Install or update");
+	assert.match(install, /\*\*Mac:\*\*/);
+	assert.match(install, /not notarized/);
+	assert.match(install, /System Settings › Privacy & Security/);
+	assert.match(install, /Open Anyway/);
+	assert.match(install, /\*\*Windows:\*\*/);
+	assert.match(install, /SmartScreen/);
+	assert.match(install, /More info/);
+	assert.match(install, /Run anyway/);
+	assert.match(install, /\*\*Updating:\*\*/);
+	const setup = section("First-time setup");
+	assert.match(setup, /company Google account/);
+	assert.match(setup, /YouTube channel/);
+	assert.match(setup, /Connect YouTube/);
+	assert.ok(
+		setup.indexOf("Sign in") < setup.indexOf("YouTube channel") &&
+			setup.indexOf("YouTube channel") < setup.indexOf("Connect YouTube"),
+		"sign in, create a channel, then connect",
+	);
+	const sharing = section("How sharing works");
+	assert.match(sharing, /Unlisted/);
+	assert.match(sharing, /watch link/);
+	for (const shot of ["watch", "home", "team"])
+		assert.match(
+			sharing,
+			new RegExp(
+				`!\\[[^\\]]+\\]\\(https://raw\\.githubusercontent\\.com/acme/loom/loom/docs/assets/screenshots/${shot}\\.png\\)`,
+			),
+			shot,
+		);
+	const checksums = section("Checksums");
+	assert.match(checksums, /shasum -a 256/);
+	assert.match(checksums, /certutil -hashfile/);
+	assert.match(checksums, /\*\*Source code:\*\*/);
 });
